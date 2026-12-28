@@ -7,23 +7,23 @@ public struct TrackListView: View {
     public var body: some View {
         VStack(spacing: 0) {
             // Sticky Column Header
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Text("#")
-                    .frame(width: 28, alignment: .center)
+                    .frame(width: 24, alignment: .center)
                 Text("")
                     .frame(width: 38)
                 Text("Track / Artist", comment: "Track list column header for track title and artist")
-                    .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+                    .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
                 Text("Album", comment: "Track list column header for album name")
-                    .frame(width: 165, alignment: .leading)
+                    .frame(width: 130, alignment: .leading)
                 Text("Year", comment: "Track list column header for release year")
-                    .frame(width: 56, alignment: .leading)
+                    .frame(width: 46, alignment: .leading)
                 Text("Genre", comment: "Track list column header for music genre")
-                    .frame(width: 105, alignment: .leading)
+                    .frame(width: 86, alignment: .leading)
                 Text("Format", comment: "Track list column header for audio format and duration")
-                    .frame(width: 82, alignment: .trailing)
+                    .frame(width: 62, alignment: .trailing)
                 Text("Status", comment: "Track list column header for lookup or save status")
-                    .frame(width: 124, alignment: .trailing)
+                    .frame(width: 118, alignment: .trailing)
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
@@ -114,7 +114,7 @@ private struct TrackRowView: View {
     var body: some View {
         let diff = track.modifiedFields
 
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             // Index or Play button on hover
             ZStack {
                 if isHovered || isPlaying {
@@ -133,7 +133,7 @@ private struct TrackRowView: View {
                         .monospacedDigit()
                 }
             }
-            .frame(width: 28, alignment: .center)
+            .frame(width: 24, alignment: .center)
 
             // Artwork thumbnail + modified sparkle dot
             ZStack(alignment: .topTrailing) {
@@ -167,14 +167,14 @@ private struct TrackRowView: View {
                     .foregroundStyle(diff.contains(.artist) ? TC.accent.opacity(0.85) : .secondary)
                     .lineLimit(1)
             }
-            .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
 
             // Album
             Text(track.draft.album.isEmpty ? "—" : track.draft.album)
                 .font(.system(size: 12))
                 .foregroundStyle(diff.contains(.album) ? TC.accent : (track.draft.album.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
                 .lineLimit(1)
-                .frame(width: 165, alignment: .leading)
+                .frame(width: 130, alignment: .leading)
 
             // Year
             Text(track.draft.year.isEmpty ? "—" : track.draft.year)
@@ -182,14 +182,14 @@ private struct TrackRowView: View {
                 .monospacedDigit()
                 .foregroundStyle(diff.contains(.year) ? TC.accent : (track.draft.year.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
                 .lineLimit(1)
-                .frame(width: 56, alignment: .leading)
+                .frame(width: 46, alignment: .leading)
 
             // Genre
             Text(track.draft.genre.isEmpty ? "—" : track.draft.genre)
                 .font(.system(size: 11.5))
                 .foregroundStyle(diff.contains(.genre) ? TC.accent : (track.draft.genre.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
                 .lineLimit(1)
-                .frame(width: 105, alignment: .leading)
+                .frame(width: 86, alignment: .leading)
 
             // Format & Duration
             VStack(alignment: .trailing, spacing: 2) {
@@ -201,11 +201,11 @@ private struct TrackRowView: View {
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.tertiary)
             }
-            .frame(width: 82, alignment: .trailing)
+            .frame(width: 62, alignment: .trailing)
 
             // Lookup / Change Status Pill
             statusBadge
-                .frame(width: 124, alignment: .trailing)
+                .frame(width: 118, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

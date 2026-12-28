@@ -121,7 +121,9 @@ public struct RenameFilesSheet: View {
                         Button(preset.rawValue) {
                             template = preset.rawValue
                         }
-                        .font(.system(size: 10.5, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 5).fill(TC.surfaceSubtle))

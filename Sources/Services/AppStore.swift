@@ -569,7 +569,12 @@ public final class AppStore {
                 for track in dirtyTracks {
                     group.addTask {
                         do {
-                            try AudioTagEngine.saveTrack(metadata: track.draft, format: track.format, to: track.url)
+                            try AudioTagEngine.saveTrack(
+                                metadata: track.draft,
+                                changedFields: track.modifiedFields,
+                                format: track.format,
+                                to: track.url
+                            )
                             return (track.id, nil)
                         } catch {
                             return (track.id, error)

@@ -133,6 +133,29 @@ pub struct SaveTrackInput {
     pub id: String,
     pub path: String,
     pub metadata: AudioMetadata,
+    /// Only these fields are written, everything else in the file is preserved
+    pub modified_fields: Vec<TagField>,
+}
+
+/// Mirrors the keys of `AudioMetadata` in `types.ts`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TagField {
+    Title,
+    Artist,
+    Album,
+    AlbumArtist,
+    Year,
+    Genre,
+    TrackNumber,
+    TrackTotal,
+    DiscNumber,
+    DiscTotal,
+    Bpm,
+    Comment,
+    Composer,
+    Isrc,
+    Artwork,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

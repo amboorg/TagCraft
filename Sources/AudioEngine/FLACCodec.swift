@@ -1,14 +1,6 @@
 import Foundation
 
 public enum FLACCodec {
-    private static let managedKeys: Set<String> = [
-        "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "ALBUM ARTIST",
-        "DATE", "YEAR", "GENRE",
-        "TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS",
-        "DISCNUMBER", "DISCTOTAL", "TOTALDISCS",
-        "BPM", "COMMENT", "DESCRIPTION", "COMPOSER", "ISRC"
-    ]
-
     public static func read(from url: URL) throws -> (AudioMetadata, AudioProperties?) {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count >= 4,
@@ -55,11 +47,12 @@ public enum FLACCodec {
                     props = p
                 }
             case 4: // VORBIS_COMMENT
-                let pairs = parseVorbisComment(blockData)
-                applyVorbisComments(pairs, to: &meta)
+                if let block = VorbisCommentBlock(blockData) {
+                    applyVorbisComments(block, to: &meta)
+                }
             case 6: // PICTURE
                 if let (picType, art) = parseFLACPicture(blockData) {
-                    let priority = (picType == 3) ? 10 : (picType == 0 ? 5 : 1)
+                    let priority = picturePriority(picType)
                     if priority > bestArtPriority {
                         bestArtPriority = priority
                         meta.artwork = art
@@ -73,7 +66,8 @@ public enum FLACCodec {
         return (meta, props)
     }
 
-    public static func write(metadata: AudioMetadata, to url: URL) throws {
+    /// Applies only `changedFields`; all other blocks and comments are kept byte for byte
+    public static func write(metadata: AudioMetadata, changedFields: Set<TagField>, to url: URL) throws {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count >= 4,
               data[0] == 0x66, data[1] == 0x4C, data[2] == 0x61, data[3] == 0x43
@@ -81,181 +75,249 @@ public enum FLACCodec {
             throw AudioTagError.invalidFileFormat("File is not a valid FLAC")
         }
 
-        var preservedBlocks: [(UInt8, Data)] = []
-        var preservedComments: [(String, String)] = []
+        var blocks: [(type: UInt8, data: Data)] = []
         var cursor = 4
         var isLast = false
 
-        while !isLast && cursor + 4 <= data.count {
+        while !isLast {
+            guard cursor + 4 <= data.count else {
+                throw AudioTagError.corruptedFile("Corrupted FLAC metadata, file left unchanged")
+            }
             let headerByte = data[cursor]
             isLast = (headerByte & 0x80) != 0
-            let blockType = headerByte & 0x7F
             let blockSize = (Int(data[cursor + 1]) << 16) | (Int(data[cursor + 2]) << 8) | Int(data[cursor + 3])
             cursor += 4
             guard cursor + blockSize <= data.count else {
-                throw AudioTagError.corruptedFile("Corrupted FLAC metadata block")
+                throw AudioTagError.corruptedFile("Corrupted FLAC metadata block, file left unchanged")
             }
-            let blockData = data.subdata(in: cursor..<(cursor + blockSize))
+            let blockType = headerByte & 0x7F
+            if blockType != 1 { // padding is rebuilt below
+                blocks.append((blockType, data.subdata(in: cursor..<(cursor + blockSize))))
+            }
             cursor += blockSize
+        }
 
-            switch blockType {
-            case 4: // VORBIS_COMMENT -> preserve unmanaged tags
-                let existing = parseVorbisComment(blockData)
-                preservedComments = existing.filter { !managedKeys.contains($0.0.uppercased()) }
-            case 1, 6: // PADDING & PICTURE -> will rebuild
-                break
-            default:
-                preservedBlocks.append((blockType, blockData))
+        // Audio must start with a frame sync code right after the metadata
+        guard blocks.first?.type == 0, cursor + 2 <= data.count,
+              data[cursor] == 0xFF, (data[cursor + 1] & 0xFC) == 0xF8
+        else {
+            throw AudioTagError.corruptedFile("No FLAC audio found after the metadata, file left unchanged")
+        }
+
+        // Comments
+        var comments = VorbisCommentBlock()
+        let commentIndex = blocks.firstIndex { $0.type == 4 }
+        if let commentIndex {
+            guard let parsed = VorbisCommentBlock(blocks[commentIndex].data) else {
+                throw AudioTagError.corruptedFile("Corrupted FLAC comment block, file left unchanged")
+            }
+            comments = parsed
+        }
+        comments.update(metadata: metadata, changedFields: changedFields)
+        if changedFields.contains(.artwork) {
+            comments.removeAll(["METADATA_BLOCK_PICTURE"]) // FLAC keeps pictures in their own blocks
+        }
+        if let commentIndex {
+            blocks[commentIndex].data = comments.encoded()
+        } else {
+            blocks.insert((4, comments.encoded()), at: 1)
+        }
+
+        // Cover art: replace the picture shown in the UI, keep the others
+        if changedFields.contains(.artwork) {
+            if let art = metadata.artwork?.normalizedForEmbedding() {
+                let newBlock: (type: UInt8, data: Data) = (6, buildFLACPictureBlock(art))
+                var best: (index: Int, priority: Int)?
+                for (i, block) in blocks.enumerated() where block.type == 6 {
+                    guard let (type, _) = parseFLACPicture(block.data) else { continue }
+                    if picturePriority(type) > (best?.priority ?? -1) { best = (i, picturePriority(type)) }
+                }
+                if let best { blocks[best.index] = newBlock } else { blocks.append(newBlock) }
+            } else {
+                blocks.removeAll { $0.type == 6 }
             }
         }
-
-        let audioFrames = data.subdata(in: cursor..<data.count)
-
-        var newBlocks: [(UInt8, Data)] = preservedBlocks
-        let commentBlock = buildVorbisCommentBlock(metadata: metadata, extraComments: preservedComments)
-        newBlocks.append((4, commentBlock))
-
-        if let art = metadata.artwork?.normalizedForEmbedding() {
-            let picBlock = buildFLACPictureBlock(art)
-            newBlocks.append((6, picBlock))
-        }
-
-        // Add padding block
-        newBlocks.append((1, Data(repeating: 0, count: 1024)))
+        blocks.append((1, Data(repeating: 0, count: 1024)))
 
         var output = Data(capacity: data.count + 65536)
         output.append(contentsOf: [0x66, 0x4C, 0x61, 0x43]) // "fLaC"
-
-        for (index, (blockType, blockData)) in newBlocks.enumerated() {
-            let lastFlag: UInt8 = (index == newBlocks.count - 1) ? 0x80 : 0x00
-            let size = blockData.count
-            output.append(lastFlag | (blockType & 0x7F))
-            output.append(UInt8((size >> 16) & 0xFF))
-            output.append(UInt8((size >> 8) & 0xFF))
-            output.append(UInt8(size & 0xFF))
-            output.append(blockData)
+        for (index, block) in blocks.enumerated() {
+            let size = block.data.count
+            guard size < 1 << 24 else {
+                throw AudioTagError.writeFailed("FLAC metadata block exceeds the 16 MB format limit")
+            }
+            output.append((index == blocks.count - 1 ? 0x80 : 0x00) | block.type)
+            output.append(contentsOf: [UInt8((size >> 16) & 0xFF), UInt8((size >> 8) & 0xFF), UInt8(size & 0xFF)])
+            output.append(block.data)
         }
-
-        output.append(audioFrames)
+        output.append(data.subdata(in: cursor..<data.count))
         try AtomicFileWriter.write(output, to: url)
     }
 
     // MARK: - Vorbis Comment Shared Helpers
 
-    public static func parseVorbisComment(_ data: Data) -> [(String, String)] {
-        guard data.count >= 8 else { return [] }
-        var offset = 0
-        let vendorLen = readLE32(data, at: offset)
-        offset += 4
-        guard offset + vendorLen + 4 <= data.count else { return [] }
-        offset += vendorLen
+    /// Lower-priority pictures are only shown when there is no front cover
+    static func picturePriority(_ type: UInt32) -> Int {
+        type == 3 ? 10 : (type == 0 ? 5 : 1)
+    }
 
-        let count = readLE32(data, at: offset)
-        offset += 4
-        var result: [(String, String)] = []
+    /// Vorbis comments with every entry kept as raw bytes, so untouched entries survive unchanged
+    struct VorbisCommentBlock {
+        private(set) var vendor = Data("TagCraft 1.0".utf8)
+        private(set) var entries: [Data] = []
+        /// Bytes after the last entry (Vorbis framing bit, Opus extension data)
+        private(set) var trailer = Data()
 
-        for _ in 0..<count {
-            guard offset + 4 <= data.count else { break }
-            let len = readLE32(data, at: offset)
+        init() {}
+
+        /// Returns nil when the block is damaged
+        init?(_ data: Data) {
+            var offset = 0
+            func readChunk() -> Data? {
+                guard offset + 4 <= data.count else { return nil }
+                let length = FLACCodec.readLE32(data, at: offset)
+                guard offset + 4 + length <= data.count else { return nil }
+                defer { offset += 4 + length }
+                return data.subdata(in: (offset + 4)..<(offset + 4 + length))
+            }
+            guard let vendor = readChunk(), offset + 4 <= data.count else { return nil }
+            self.vendor = vendor
+            let count = FLACCodec.readLE32(data, at: offset)
             offset += 4
-            guard len >= 0, offset + len <= data.count else { break }
-            let entryData = data.subdata(in: offset..<(offset + len))
-            offset += len
-            if let str = String(data: entryData, encoding: .utf8),
-               let eq = str.firstIndex(of: "=") {
-                let key = String(str[..<eq])
-                let val = String(str[str.index(after: eq)...])
-                result.append((key, val))
+            for _ in 0..<count {
+                guard let entry = readChunk() else { return nil }
+                entries.append(entry)
+            }
+            trailer = data.subdata(in: offset..<data.count)
+        }
+
+        func encoded() -> Data {
+            var block = Data()
+            block.append(contentsOf: FLACCodec.encodeLE32(vendor.count))
+            block.append(vendor)
+            block.append(contentsOf: FLACCodec.encodeLE32(entries.count))
+            for entry in entries {
+                block.append(contentsOf: FLACCodec.encodeLE32(entry.count))
+                block.append(entry)
+            }
+            block.append(trailer)
+            return block
+        }
+
+        private static func key(of entry: Data) -> String? {
+            guard let eq = entry.firstIndex(of: 0x3D) else { return nil }
+            return String(data: entry.subdata(in: entry.startIndex..<eq), encoding: .ascii)?.uppercased()
+        }
+
+        /// Non-empty values of the first of `keys` that has any
+        func values(_ keys: [String]) -> [String] {
+            for key in keys {
+                let found = entries.compactMap { entry -> String? in
+                    guard Self.key(of: entry) == key, let eq = entry.firstIndex(of: 0x3D) else { return nil }
+                    let raw = entry.subdata(in: (eq + 1)..<entry.endIndex)
+                    let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) ?? ""
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+                if !found.isEmpty { return found }
+            }
+            return []
+        }
+
+        mutating func removeAll(_ keys: [String]) {
+            entries.removeAll { Self.key(of: $0).map(keys.contains) ?? false }
+        }
+
+        /// Replaces all entries of `keys` with `values` stored under `key`, keeping the position
+        mutating func set(_ key: String, _ values: [String], replacing keys: [String]) {
+            let position = entries.firstIndex { Self.key(of: $0).map(keys.contains) ?? false } ?? entries.count
+            removeAll(keys)
+            let new = values.filter { !$0.isEmpty }.map { Data("\(key)=\($0)".utf8) }
+            entries.insert(contentsOf: new, at: min(position, entries.count))
+        }
+
+        mutating func update(metadata: AudioMetadata, changedFields: Set<TagField>) {
+            func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
+            func setText(_ field: TagField, _ value: String, _ keys: [String]) {
+                guard changedFields.contains(field) else { return }
+                // A field that held several values is shown joined; store it as several values again
+                let isMultiple = values(keys).count > 1
+                set(keys[0], isMultiple ? ID3Codec.splitMultiValue(value) : [trimmed(value)], replacing: keys)
+            }
+            setText(.title, metadata.title, ["TITLE"])
+            setText(.artist, metadata.artist, ["ARTIST"])
+            setText(.album, metadata.album, ["ALBUM"])
+            setText(.albumArtist, metadata.albumArtist, ["ALBUMARTIST", "ALBUM ARTIST"])
+            setText(.genre, metadata.genre, ["GENRE"])
+            setText(.bpm, metadata.bpm, ["BPM"])
+            setText(.composer, metadata.composer, ["COMPOSER"])
+            setText(.isrc, metadata.isrc, ["ISRC"])
+            if changedFields.contains(.year) {
+                set("DATE", [ID3Codec.extractYear(metadata.year)], replacing: ["DATE", "YEAR"])
+            }
+            if changedFields.contains(.comment) {
+                // DESCRIPTION is only shown, and therefore only edited, when there is no COMMENT
+                let key = values(["COMMENT"]).isEmpty && !values(["DESCRIPTION"]).isEmpty ? "DESCRIPTION" : "COMMENT"
+                set(key, [trimmed(metadata.comment)], replacing: [key])
+            }
+            // "3/12" may live in one entry, so number and total are always rewritten together
+            if !changedFields.isDisjoint(with: [.trackNumber, .trackTotal]) {
+                set("TRACKNUMBER", [trimmed(metadata.trackNumber)], replacing: ["TRACKNUMBER"])
+                set("TRACKTOTAL", [trimmed(metadata.trackTotal)], replacing: ["TRACKTOTAL", "TOTALTRACKS"])
+            }
+            if !changedFields.isDisjoint(with: [.discNumber, .discTotal]) {
+                set("DISCNUMBER", [trimmed(metadata.discNumber)], replacing: ["DISCNUMBER"])
+                set("DISCTOTAL", [trimmed(metadata.discTotal)], replacing: ["DISCTOTAL", "TOTALDISCS"])
             }
         }
-        return result
-    }
 
-    public static func applyVorbisComments(_ pairs: [(String, String)], to meta: inout AudioMetadata) {
-        for (rawKey, value) in pairs {
-            let key = rawKey.uppercased()
-            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            switch key {
-            case "TITLE": meta.title = trimmed
-            case "ARTIST": meta.artist = trimmed
-            case "ALBUM": meta.album = trimmed
-            case "ALBUMARTIST", "ALBUM ARTIST": meta.albumArtist = trimmed
-            case "DATE", "YEAR":
-                if meta.year.isEmpty || key == "DATE" {
-                    meta.year = ID3Codec.extractYear(trimmed)
-                }
-            case "GENRE": meta.genre = trimmed
-            case "TRACKNUMBER":
-                let (num, tot) = ID3Codec.splitSlashPair(trimmed)
-                meta.trackNumber = num
-                if !tot.isEmpty { meta.trackTotal = tot }
-            case "TRACKTOTAL", "TOTALTRACKS": meta.trackTotal = trimmed
-            case "DISCNUMBER":
-                let (num, tot) = ID3Codec.splitSlashPair(trimmed)
-                meta.discNumber = num
-                if !tot.isEmpty { meta.discTotal = tot }
-            case "DISCTOTAL", "TOTALDISCS": meta.discTotal = trimmed
-            case "BPM": meta.bpm = trimmed
-            case "COMMENT", "DESCRIPTION":
-                if meta.comment.isEmpty { meta.comment = trimmed }
-            case "COMPOSER": meta.composer = trimmed
-            case "ISRC": meta.isrc = trimmed
-            case "METADATA_BLOCK_PICTURE":
-                if meta.artwork == nil,
-                   let decoded = Data(base64Encoded: trimmed),
-                   let (_, art) = parseFLACPicture(decoded) {
-                    meta.artwork = art
-                }
-            default:
-                break
+        /// Position and content of the embedded picture shown in the UI (Ogg only)
+        func displayedPicture() -> (index: Int, artwork: ArtworkData)? {
+            var best: (index: Int, artwork: ArtworkData, priority: Int)?
+            for (i, entry) in entries.enumerated() where Self.key(of: entry) == "METADATA_BLOCK_PICTURE" {
+                guard let eq = entry.firstIndex(of: 0x3D),
+                      let decoded = Data(
+                          base64Encoded: entry.subdata(in: (eq + 1)..<entry.endIndex),
+                          options: .ignoreUnknownCharacters
+                      ),
+                      let (type, art) = FLACCodec.parseFLACPicture(decoded)
+                else { continue }
+                let priority = FLACCodec.picturePriority(type)
+                if priority > (best?.priority ?? -1) { best = (i, art, priority) }
             }
+            return best.map { ($0.index, $0.artwork) }
+        }
+
+        /// Replaces the displayed picture and keeps the others; nil removes all of them
+        mutating func setPicture(_ artwork: ArtworkData?) {
+            guard let artwork else { return removeAll(["METADATA_BLOCK_PICTURE"]) }
+            let base64 = FLACCodec.buildFLACPictureBlock(artwork).base64EncodedString()
+            let entry = Data("METADATA_BLOCK_PICTURE=\(base64)".utf8)
+            if let index = displayedPicture()?.index { entries[index] = entry } else { entries.append(entry) }
         }
     }
 
-    public static func buildVorbisCommentBlock(
-        metadata: AudioMetadata,
-        extraComments: [(String, String)],
-        embedBase64Picture: Bool = false
-    ) -> Data {
-        var entries: [(String, String)] = extraComments
-        func add(_ k: String, _ v: String) {
-            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { entries.append((k, t)) }
-        }
+    static func applyVorbisComments(_ block: VorbisCommentBlock, to meta: inout AudioMetadata) {
+        func text(_ keys: String...) -> String { ID3Codec.joinMultiValue(block.values(keys)) }
+        func first(_ keys: String...) -> String { block.values(keys).first ?? "" }
 
-        add("TITLE", metadata.title)
-        add("ARTIST", metadata.artist)
-        add("ALBUM", metadata.album)
-        add("ALBUMARTIST", metadata.albumArtist)
-        add("DATE", ID3Codec.extractYear(metadata.year))
-        add("GENRE", metadata.genre)
-        add("TRACKNUMBER", metadata.trackNumber)
-        add("TRACKTOTAL", metadata.trackTotal)
-        add("DISCNUMBER", metadata.discNumber)
-        add("DISCTOTAL", metadata.discTotal)
-        add("BPM", metadata.bpm)
-        add("COMMENT", metadata.comment)
-        add("COMPOSER", metadata.composer)
-        add("ISRC", metadata.isrc)
-
-        if embedBase64Picture, let art = metadata.artwork?.normalizedForEmbedding() {
-            let picData = buildFLACPictureBlock(art)
-            entries.append(("METADATA_BLOCK_PICTURE", picData.base64EncodedString()))
-        }
-
-        let vendor = Data("TagCraft 1.0".utf8)
-        var block = Data()
-        block.append(contentsOf: encodeLE32(vendor.count))
-        block.append(vendor)
-        block.append(contentsOf: encodeLE32(entries.count))
-
-        for (k, v) in entries {
-            let line = Data("\(k)=\(v)".utf8)
-            block.append(contentsOf: encodeLE32(line.count))
-            block.append(line)
-        }
-        return block
+        meta.title = text("TITLE")
+        meta.artist = text("ARTIST")
+        meta.album = text("ALBUM")
+        meta.albumArtist = text("ALBUMARTIST", "ALBUM ARTIST")
+        meta.year = ID3Codec.extractYear(first("DATE", "YEAR"))
+        meta.genre = text("GENRE")
+        meta.bpm = first("BPM")
+        meta.comment = first("COMMENT", "DESCRIPTION")
+        meta.composer = text("COMPOSER")
+        meta.isrc = text("ISRC")
+        (meta.trackNumber, meta.trackTotal) = ID3Codec.splitSlashPair(first("TRACKNUMBER"))
+        (meta.discNumber, meta.discTotal) = ID3Codec.splitSlashPair(first("DISCNUMBER"))
+        let trackTotal = first("TRACKTOTAL", "TOTALTRACKS")
+        if !trackTotal.isEmpty { meta.trackTotal = trackTotal }
+        let discTotal = first("DISCTOTAL", "TOTALDISCS")
+        if !discTotal.isEmpty { meta.discTotal = discTotal }
+        if meta.artwork == nil { meta.artwork = block.displayedPicture()?.artwork }
     }
 
     public static func parseFLACPicture(_ data: Data) -> (UInt32, ArtworkData)? {

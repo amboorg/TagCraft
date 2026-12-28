@@ -1,15 +1,6 @@
 import Foundation
 
 public enum OggCodec {
-    private static let managedKeys: Set<String> = [
-        "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "ALBUM ARTIST",
-        "DATE", "YEAR", "GENRE",
-        "TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS",
-        "DISCNUMBER", "DISCTOTAL", "TOTALDISCS",
-        "BPM", "COMMENT", "DESCRIPTION", "COMPOSER", "ISRC",
-        "METADATA_BLOCK_PICTURE"
-    ]
-
     private struct OggPage {
         let headerType: UInt8
         let granule: Data // 8 bytes
@@ -36,99 +27,92 @@ public enum OggCodec {
         return table
     }()
 
+    private static let vorbisSignature = Data([0x03]) + Data("vorbis".utf8)
+    private static let opusSignature = Data("OpusTags".utf8)
+
+    private static func commentSignature(of packet: Data) -> Data? {
+        [vorbisSignature, opusSignature].first { packet.starts(with: $0) }
+    }
+
     public static func read(from url: URL) throws -> AudioMetadata {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let pages = parsePages(from: data, maxPages: 32)
+        let pages = parsePages(from: data, stopAfterCommentPacket: true).pages
         guard pages.count >= 2 else { return AudioMetadata() }
 
-        let (commentPacket, _, _, _) = extractSecondPacket(from: pages)
-        guard let packet = commentPacket else { return AudioMetadata() }
-
         var meta = AudioMetadata()
-        if packet.count > 7,
-           packet[0] == 0x03,
-           String(data: packet.subdata(in: 1..<7), encoding: .ascii) == "vorbis" {
-            let pairs = FLACCodec.parseVorbisComment(packet.subdata(in: 7..<packet.count))
-            FLACCodec.applyVorbisComments(pairs, to: &meta)
-        } else if packet.count > 8,
-                  String(data: packet.subdata(in: 0..<8), encoding: .ascii) == "OpusTags" {
-            let pairs = FLACCodec.parseVorbisComment(packet.subdata(in: 8..<packet.count))
-            FLACCodec.applyVorbisComments(pairs, to: &meta)
+        if let packet = extractSecondPacket(from: pages).0,
+           let signature = commentSignature(of: packet),
+           let block = FLACCodec.VorbisCommentBlock(packet.subdata(in: signature.count..<packet.count)) {
+            FLACCodec.applyVorbisComments(block, to: &meta)
         }
         return meta
     }
 
-    public static func write(metadata: AudioMetadata, to url: URL) throws {
+    /// Applies only `changedFields`; other comments and all audio packets are kept
+    public static func write(metadata: AudioMetadata, changedFields: Set<TagField>, to url: URL) throws {
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        let allPages = parsePages(from: data, maxPages: Int.max)
+        let (allPages, parsedEnd) = parsePages(from: data, stopAfterCommentPacket: false)
         guard allPages.count >= 2 else {
             throw AudioTagError.invalidFileFormat("Invalid OGG/Opus file structure")
+        }
+        guard parsedEnd == data.count else {
+            throw AudioTagError.corruptedFile("OGG stream is damaged or incomplete, file left unchanged")
         }
 
         let (packetOpt, firstPageIdx, lastPageIdx, trailingPackets) = extractSecondPacket(from: allPages)
         guard let oldPacket = packetOpt else {
             throw AudioTagError.invalidFileFormat("OGG/Opus tag header not found")
         }
-
-        let isVorbis = oldPacket.count > 7 &&
-            oldPacket[0] == 0x03 &&
-            String(data: oldPacket.subdata(in: 1..<7), encoding: .ascii) == "vorbis"
-        let isOpus = oldPacket.count > 8 &&
-            String(data: oldPacket.subdata(in: 0..<8), encoding: .ascii) == "OpusTags"
-
-        guard isVorbis || isOpus else {
+        guard let signature = commentSignature(of: oldPacket) else {
             throw AudioTagError.invalidFileFormat("Unsupported codec inside OGG container")
         }
-
-        let headerPrefixLen = isVorbis ? 7 : 8
-        let existingPairs = FLACCodec.parseVorbisComment(oldPacket.subdata(in: headerPrefixLen..<oldPacket.count))
-        let preserved = existingPairs.filter { !managedKeys.contains($0.0.uppercased()) }
-
-        var newPacket = Data()
-        if isVorbis {
-            newPacket.append(0x03)
-            newPacket.append(Data("vorbis".utf8))
-            newPacket.append(FLACCodec.buildVorbisCommentBlock(metadata: metadata, extraComments: preserved, embedBase64Picture: true))
-            newPacket.append(0x01) // framing bit for Vorbis
-        } else {
-            newPacket.append(Data("OpusTags".utf8))
-            newPacket.append(FLACCodec.buildVorbisCommentBlock(metadata: metadata, extraComments: preserved, embedBase64Picture: true))
-        }
-
         let serial = allPages[0].serial
-        var output = Data(capacity: data.count + newPacket.count)
-
-        // Write pages before the comment packet (e.g. identification header page 0)
-        for i in 0..<firstPageIdx {
-            output.append(data.subdata(in: allPages[i].totalRange))
+        guard trailingPackets.count <= 1,
+              allPages[firstPageIdx...lastPageIdx].allSatisfy({ $0.serial == serial })
+        else {
+            throw AudioTagError.invalidFileFormat("Unsupported OGG stream layout, file left unchanged")
         }
+        guard var comments = FLACCodec.VorbisCommentBlock(oldPacket.subdata(in: signature.count..<oldPacket.count)) else {
+            throw AudioTagError.corruptedFile("Damaged OGG comment header, file left unchanged")
+        }
+
+        comments.update(metadata: metadata, changedFields: changedFields)
+        if changedFields.contains(.artwork) {
+            comments.setPicture(metadata.artwork?.normalizedForEmbedding())
+        }
+        let newPacket = signature + comments.encoded()
+
+        var output = Data(capacity: data.count + newPacket.count)
+        output.append(data.subdata(in: allPages[0].totalRange))
 
         // Write new comment packet across as many Ogg pages as needed
-        var seq: UInt32 = UInt32(firstPageIdx)
-        let commentPages = buildPagesForPacket(newPacket, serial: serial, startingSequence: &seq)
-        output.append(commentPages)
+        var seq = allPages[firstPageIdx].sequence
+        output.append(buildPagesForPacket(newPacket, serial: serial, startingSequence: &seq))
 
         // If Vorbis setup header shared the last comment page, emit it on its own page(s)
-        if !trailingPackets.isEmpty {
-            for pkt in trailingPackets {
-                output.append(buildPagesForPacket(pkt, serial: serial, startingSequence: &seq))
-            }
+        for pkt in trailingPackets {
+            output.append(buildPagesForPacket(pkt, serial: serial, startingSequence: &seq))
         }
 
-        // Re-sequence all remaining audio pages and recompute CRC
-        for i in (lastPageIdx + 1)..<allPages.count {
-            let page = allPages[i]
+        // Shift page numbers of this stream only; chained or multiplexed streams keep their own numbering
+        let shift = seq &- (allPages[lastPageIdx].sequence &+ 1)
+        var isSameStream = true
+        for page in allPages[(lastPageIdx + 1)...] {
+            if (page.headerType & 0x02) != 0 { isSameStream = false }
+            guard shift != 0, isSameStream, page.serial == serial else {
+                output.append(data.subdata(in: page.totalRange))
+                continue
+            }
             output.append(
                 encodeOggPage(
                     headerType: page.headerType,
                     granule: page.granule,
                     serial: page.serial,
-                    sequence: seq,
+                    sequence: page.sequence &+ shift,
                     segmentTable: page.segmentTable,
                     payload: page.payload
                 )
             )
-            seq += 1
         }
 
         try AtomicFileWriter.write(output, to: url)
@@ -136,10 +120,11 @@ public enum OggCodec {
 
     // MARK: - Ogg Framing Helpers
 
-    private static func parsePages(from data: Data, maxPages: Int) -> [OggPage] {
+    /// Returns the pages and the offset where parsing stopped (the file size when everything was understood)
+    private static func parsePages(from data: Data, stopAfterCommentPacket: Bool) -> (pages: [OggPage], end: Int) {
         var pages: [OggPage] = []
         var offset = 0
-        while offset + 27 <= data.count && pages.count < maxPages {
+        while offset + 27 <= data.count {
             guard data[offset] == 0x4F, data[offset + 1] == 0x67,
                   data[offset + 2] == 0x67, data[offset + 3] == 0x53 // "OggS"
             else { break }
@@ -169,8 +154,10 @@ public enum OggCodec {
                 totalRange: offset..<pageEnd
             ))
             offset = pageEnd
+            // The comment header is the second packet; it ends on the first later page with a segment below 255
+            if stopAfterCommentPacket && pages.count > 1 && segTable.contains(where: { $0 < 255 }) { break }
         }
-        return pages
+        return (pages, offset)
     }
 
     private static func extractSecondPacket(from pages: [OggPage]) -> (Data?, Int, Int, [Data]) {
@@ -246,11 +233,12 @@ public enum OggCodec {
             }
 
             let headerType: UInt8 = isContinuation ? 0x01 : 0x00
-            let zeroGranule = Data(repeating: 0, count: 8)
+            // A page on which no packet ends carries granule position -1
+            let granule = Data(repeating: isFinalPage ? 0x00 : 0xFF, count: 8)
             result.append(
                 encodeOggPage(
                     headerType: headerType,
-                    granule: zeroGranule,
+                    granule: granule,
                     serial: serial,
                     sequence: startingSequence,
                     segmentTable: segs,

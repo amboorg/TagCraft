@@ -8,11 +8,10 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use image::imageops::FilterType;
 use image::ImageFormat;
-use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
-use lofty::picture::{MimeType, Picture, PictureType};
+use lofty::picture::PictureType;
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
+use lofty::tag::{Accessor, ItemKey, Tag};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -20,6 +19,7 @@ use crate::models::{
     ArtworkPayload, AudioMetadata, AudioProperties, LoadedTrack, RenameTrackInput,
     RenameTrackOutcome, SaveTrackInput, SaveTrackOutcome,
 };
+use crate::tag_writer;
 
 const SUPPORTED_EXTS: &[&str] = &[
     "mp3", "flac", "m4a", "mp4", "m4b", "alac", "wav", "wave", "aif", "aiff", "aifc", "ogg", "oga",
@@ -163,11 +163,17 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
         .primary_tag()
         .or_else(|| tagged_file.first_tag())
     {
-        meta.title = tag.title().map(|s| s.to_string()).unwrap_or_default();
-        meta.artist = tag.artist().map(|s| s.to_string()).unwrap_or_default();
-        meta.album = tag.album().map(|s| s.to_string()).unwrap_or_default();
-        meta.genre = tag.genre().map(|s| s.to_string()).unwrap_or_default();
-        meta.comment = tag.comment().map(|s| s.to_string()).unwrap_or_default();
+        meta.title = joined(tag, &ItemKey::TrackTitle);
+        meta.artist = joined(tag, &ItemKey::TrackArtist);
+        meta.album = joined(tag, &ItemKey::AlbumTitle);
+        meta.genre = joined(tag, &ItemKey::Genre);
+        // Comments with a description hold data of other programs, e.g. iTunSMPB
+        meta.comment = tag
+            .get_items(&ItemKey::Comment)
+            .find(|i| i.description().is_empty())
+            .and_then(|i| i.value().text())
+            .unwrap_or_default()
+            .to_string();
 
         if let Some(y) = tag.year() {
             if y > 0 {
@@ -193,14 +199,8 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
             meta.disc_total = dt.to_string();
         }
 
-        meta.album_artist = tag
-            .get_string(&ItemKey::AlbumArtist)
-            .unwrap_or_default()
-            .to_string();
-        meta.composer = tag
-            .get_string(&ItemKey::Composer)
-            .unwrap_or_default()
-            .to_string();
+        meta.album_artist = joined(tag, &ItemKey::AlbumArtist);
+        meta.composer = joined(tag, &ItemKey::Composer);
         meta.bpm = tag
             .get_string(&ItemKey::Bpm)
             .or_else(|| tag.get_string(&ItemKey::IntegerBpm))
@@ -250,8 +250,15 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
     })
 }
 
+/// All values of a field; `tag_writer` splits them again when the field is edited
+fn joined(tag: &Tag, key: &ItemKey) -> String {
+    tag.get_strings(key)
+        .collect::<Vec<_>>()
+        .join(tag_writer::MULTI_VALUE_SEPARATOR)
+}
+
 pub fn save_track(input: &SaveTrackInput) -> SaveTrackOutcome {
-    match save_track_inner(Path::new(&input.path), &input.metadata) {
+    match tag_writer::save(Path::new(&input.path), &input.metadata, &input.modified_fields) {
         Ok(()) => SaveTrackOutcome {
             id: input.id.clone(),
             ok: true,
@@ -262,126 +269,6 @@ pub fn save_track(input: &SaveTrackInput) -> SaveTrackOutcome {
             ok: false,
             error: Some(e),
         },
-    }
-}
-
-fn save_track_inner(path: &Path, meta: &AudioMetadata) -> Result<(), String> {
-    let mut tagged_file = Probe::open(path)
-        .map_err(|e| format!("Failed to open file: {}", e))?
-        .read()
-        .map_err(|e| format!("Failed to read file: {}", e))?;
-
-    let tag_type = tagged_file.primary_tag_type();
-    if tagged_file.tag(tag_type).is_none() {
-        tagged_file.insert_tag(Tag::new(tag_type));
-    }
-    let tag = tagged_file
-        .tag_mut(tag_type)
-        .ok_or_else(|| "Failed to create tag block".to_string())?;
-
-    set_or_remove_text(tag, ItemKey::TrackTitle, &meta.title);
-    set_or_remove_text(tag, ItemKey::TrackArtist, &meta.artist);
-    set_or_remove_text(tag, ItemKey::AlbumTitle, &meta.album);
-    set_or_remove_text(tag, ItemKey::AlbumArtist, &meta.album_artist);
-    set_or_remove_text(tag, ItemKey::Genre, &meta.genre);
-    set_or_remove_text(tag, ItemKey::Composer, &meta.composer);
-    set_or_remove_text(tag, ItemKey::Comment, &meta.comment);
-    set_or_remove_text(tag, ItemKey::Isrc, &meta.isrc);
-
-    let year_clean = extract_year(&meta.year);
-    if let Ok(y) = year_clean.parse::<u32>() {
-        if y > 0 {
-            tag.set_year(y);
-        }
-    } else if year_clean.is_empty() {
-        tag.remove_year();
-    }
-
-    if let Ok(n) = meta.track_number.trim().parse::<u32>() {
-        if n > 0 {
-            tag.set_track(n);
-        }
-    } else if meta.track_number.trim().is_empty() {
-        tag.remove_track();
-    }
-
-    if let Ok(t) = meta.track_total.trim().parse::<u32>() {
-        if t > 0 {
-            tag.set_track_total(t);
-        }
-    } else if meta.track_total.trim().is_empty() {
-        tag.remove_track_total();
-    }
-
-    if let Ok(d) = meta.disc_number.trim().parse::<u32>() {
-        if d > 0 {
-            tag.set_disk(d);
-        }
-    } else if meta.disc_number.trim().is_empty() {
-        tag.remove_disk();
-    }
-
-    if let Ok(dt) = meta.disc_total.trim().parse::<u32>() {
-        if dt > 0 {
-            tag.set_disk_total(dt);
-        }
-    } else if meta.disc_total.trim().is_empty() {
-        tag.remove_disk_total();
-    }
-
-    let bpm_trimmed = meta.bpm.trim();
-    if !bpm_trimmed.is_empty() {
-        tag.insert_text(ItemKey::Bpm, bpm_trimmed.to_string());
-    } else {
-        tag.remove_key(&ItemKey::Bpm);
-        tag.remove_key(&ItemKey::IntegerBpm);
-    }
-
-    // Update artwork
-    tag.remove_picture_type(PictureType::CoverFront);
-    if let Some(art) = &meta.artwork {
-        if let Some(bytes) = decode_data_url(&art.data_url) {
-            let (norm_bytes, norm_mime) =
-                normalize_image_for_embedding(&bytes, 1200).unwrap_or((bytes, art.mime_type.clone()));
-            let mime_enum = if norm_mime.contains("png") {
-                MimeType::Png
-            } else {
-                MimeType::Jpeg
-            };
-            let mut pic = Picture::new_unchecked(
-                PictureType::CoverFront,
-                Some(mime_enum),
-                None,
-                norm_bytes,
-            );
-            pic.set_description(None);
-            tag.push_picture(pic);
-        }
-    } else {
-        // User explicitly removed cover art
-        while !tag.pictures().is_empty() {
-            tag.remove_picture(0);
-        }
-    }
-
-    let write_opts = if tag_type == TagType::Id3v2 {
-        WriteOptions::default()
-    } else {
-        WriteOptions::default()
-    };
-
-    tag.save_to_path(path, write_opts)
-        .map_err(|e| format!("Failed to write tags: {}", e))?;
-
-    Ok(())
-}
-
-fn set_or_remove_text(tag: &mut Tag, key: ItemKey, value: &str) {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        tag.remove_key(&key);
-    } else {
-        tag.insert_text(key, trimmed.to_string());
     }
 }
 
@@ -396,8 +283,8 @@ pub fn decode_data_url(data_url: &str) -> Option<Vec<u8>> {
 
 pub fn extract_year(raw: &str) -> String {
     let trimmed = raw.trim();
-    if trimmed.len() >= 4 {
-        let prefix = &trimmed[..4];
+    // `get` instead of slicing: byte 4 can lie inside a multi-byte character
+    if let Some(prefix) = trimmed.get(..4) {
         if prefix.chars().all(|c| c.is_ascii_digit()) {
             return prefix.to_string();
         }

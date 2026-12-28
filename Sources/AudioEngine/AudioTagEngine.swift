@@ -79,20 +79,27 @@ public enum AudioTagEngine {
         return AudioTrack(url: url, format: format, properties: props, metadata: metadata)
     }
 
-    public static func saveTrack(metadata: AudioMetadata, format: AudioFormat, to url: URL) throws {
+    /// Writes only `changedFields`; everything else in the file is preserved as it is
+    public static func saveTrack(
+        metadata: AudioMetadata,
+        changedFields: Set<TagField>,
+        format: AudioFormat,
+        to url: URL
+    ) throws {
+        guard !changedFields.isEmpty else { return }
         switch format {
         case .mp3:
-            try ID3Codec.writeMP3(metadata: metadata, to: url)
+            try ID3Codec.writeMP3(metadata: metadata, changedFields: changedFields, to: url)
         case .flac:
-            try FLACCodec.write(metadata: metadata, to: url)
+            try FLACCodec.write(metadata: metadata, changedFields: changedFields, to: url)
         case .m4a:
-            try MP4Codec.write(metadata: metadata, to: url)
+            try MP4Codec.write(metadata: metadata, changedFields: changedFields, to: url)
         case .wav:
-            try RIFFCodec.writeWAV(metadata: metadata, to: url)
+            try RIFFCodec.writeWAV(metadata: metadata, changedFields: changedFields, to: url)
         case .aiff:
-            try RIFFCodec.writeAIFF(metadata: metadata, to: url)
+            try RIFFCodec.writeAIFF(metadata: metadata, changedFields: changedFields, to: url)
         case .ogg, .opus:
-            try OggCodec.write(metadata: metadata, to: url)
+            try OggCodec.write(metadata: metadata, changedFields: changedFields, to: url)
         }
     }
 

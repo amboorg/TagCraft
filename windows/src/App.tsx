@@ -433,7 +433,12 @@ export default function App() {
     setIsSaving(true);
     try {
       const outcomes = await invoke<SaveTrackOutcome[]>("save_tracks", {
-        inputs: dirty.map((t) => ({ id: t.id, path: t.path, metadata: t.draft })),
+        inputs: dirty.map((t) => ({
+          id: t.id,
+          path: t.path,
+          metadata: t.draft,
+          modifiedFields: [...getModifiedFields(t.draft, t.original)],
+        })),
       });
       const map = new Map(outcomes.map((o) => [o.id, o]));
       let saved = 0;

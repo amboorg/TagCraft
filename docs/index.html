@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en" data-lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TagCraft — Fast Batch Audio Tagger &amp; HD Cover Art Editor for macOS</title>
+  <meta name="description" content="Native macOS batch audio tagger and HD cover art editor. Auto-tag 100+ tracks in seconds across MP3, FLAC, M4A, ALAC, WAV, AIFF, OGG, and Opus with zero subscriptions.">
+  <meta name="theme-color" content="#0B0C0F">
+
+  <!-- OpenGraph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TagCraft">
+  <meta property="og:title" content="TagCraft — Fast Batch Audio Tagger for macOS">
+  <meta property="og:description" content="Drop 100+ tracks, match accurate metadata and 1000×1000 cover art from iTunes, Deezer &amp; MusicBrainz, review every diff, and save losslessly. Free &amp; open source.">
+  <meta property="og:url" content="https://amboorg.github.io/TagCraft/">
+  <meta property="og:image" content="https://amboorg.github.io/TagCraft/assets/app-icon.png">
+  <meta property="og:image:width" content="1024">
+  <meta property="og:image:height" content="1024">
+
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="TagCraft — Fast Batch Audio Tagger for macOS">
+  <meta name="twitter:description" content="Native SwiftUI batch audio tagger for MP3, FLAC, M4A, WAV, AIFF, OGG &amp; Opus. Auto-tag 100+ tracks with HD cover art. Free, no telemetry.">
+  <meta name="twitter:image" content="https://amboorg.github.io/TagCraft/assets/app-icon.png">
+
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/app-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <!-- Header -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#" aria-label="TagCraft Home">
+        <img src="assets/app-icon.png" alt="TagCraft icon" width="32" height="32" class="brand-icon">
+        <span class="brand-name">TagCraft</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#install" data-i18n="nav.install">Install</a>
+        <a href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" class="lang-btn is-active" data-set-lang="en">EN</button>
+        <span class="lang-sep" aria-hidden="true">|</span>
+        <button type="button" class="lang-btn" data-set-lang="ru">RU</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-inner">
+        <a class="version-pill" id="release-badge" href="https://github.com/amboorg/TagCraft/releases/latest" target="_blank" rel="noopener noreferrer">
+          <span class="pill-dot"></span>
+          <span id="release-version">v1.0.0</span>
+          <span class="pill-divider">·</span>
+          <span data-i18n="hero.platform">macOS 14+ · Apple Silicon &amp; Intel</span>
+        </a>
+
+        <h1 class="hero-title" data-i18n="hero.title">Fast lookup &amp; batch tagging for up to 100+ tracks.</h1>
+
+        <p class="hero-subtitle" data-i18n="hero.subtitle">
+          Drop entire albums or folders, automatically match accurate tags and 1000×1000 cover art in seconds, inspect every field diff before saving, and write lossless spec-compliant metadata directly to your files.
+        </p>
+
+        <div class="hero-actions">
+          <a class="btn btn-primary" id="download-btn" href="https://github.com/amboorg/TagCraft/releases/latest">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span data-i18n="hero.download">Download for macOS</span>
+            <span class="btn-meta" id="download-meta">ZIP</span>
+          </a>
+
+          <a class="btn btn-secondary" href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1-.02-1.96-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18.92-.26 1.9-.38 2.88-.39.98.01 1.96.13 2.88.39 2.19-1.49 3.16-1.18 3.16-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+            </svg>
+            <span>GitHub</span>
+          </a>
+        </div>
+
+        <!-- Quarantine note for ad-hoc signed builds -->
+        <div class="quarantine-card">
+          <div class="quarantine-header">
+            <span class="quarantine-badge" data-i18n="hero.adHocBadge">Ad-hoc signed build</span>
+            <span class="quarantine-hint" data-i18n="hero.adHocHint">If macOS Gatekeeper warns on first launch, run in Terminal:</span>
+          </div>
+          <div class="code-line">
+            <code id="quarantine-cmd">xattr -dr com.apple.quarantine /Applications/TagCraft.app</code>
+            <button type="button" class="copy-btn" data-copy-target="quarantine-cmd" data-i18n="common.copy">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- App Showcase -->
+    <section class="showcase" aria-labelledby="showcase-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="showcase-heading" data-i18n="showcase.title">Native macOS workspace built for speed</h2>
+          <p data-i18n="showcase.subtitle">Switch views to explore batch auto-tagging, field-level diff inspection, and the HD cover art gallery.</p>
+        </div>
+
+        <div class="showcase-tabs" role="tablist" aria-label="Interface preview tabs">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="workspace" data-i18n="showcase.tabWorkspace">Batch Workspace</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="inspector" data-i18n="showcase.tabInspector">Candidates &amp; Diffs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="covers" data-i18n="showcase.tabCovers">HD Cover Gallery</button>
+        </div>
+
+        <div class="mac-window" id="showcase-window">
+          <div class="mac-titlebar">
+            <div class="traffic-lights" aria-hidden="true">
+              <span class="tl red"></span>
+              <span class="tl yellow"></span>
+              <span class="tl green"></span>
+            </div>
+            <div class="window-title">
+              <img src="assets/favicon.png" alt="" width="16" height="16">
+              <span>TagCraft</span>
+              <span class="window-pill">100 tracks · 94 matched</span>
+            </div>
+            <div class="window-actions">
+              <span class="mini-chip accent">Auto-Tag All</span>
+              <span class="mini-chip">Save ⌘S</span>
+            </div>
+          </div>
+
+          <!-- Tab 1: Workspace -->
+          <div class="window-panel is-active" data-panel="workspace">
+            <div class="workspace-grid">
+              <div class="track-table">
+                <div class="table-row table-head">
+                  <span>#</span>
+                  <span>Track</span>
+                  <span>Artist</span>
+                  <span>Format</span>
+                  <span>Status</span>
+                </div>
+                <div class="table-row is-selected">
+                  <span class="mono">01</span>
+                  <span class="cell-title">Midnight City <em class="diff-dot" title="Modified"></em></span>
+                  <span>M83</span>
+                  <span class="fmt flac">FLAC</span>
+                  <span class="status matched">98% · iTunes</span>
+                </div>
+                <div class="table-row">
+                  <span class="mono">02</span>
+                  <span class="cell-title">Instant Crush (feat. Julian Casablancas) <em class="diff-dot"></em></span>
+                  <span>Daft Punk</span>
+                  <span class="fmt aiff">AIFF</span>
+                  <span class="status matched">96% · Deezer</span>
+                </div>
+                <div class="table-row">
+                  <span class="mono">03</span>
+                  <span class="cell-title">Nightcall <em class="diff-dot"></em></span>
+                  <span>Kavinsky</span>
+                  <span class="fmt mp3">MP3</span>
+                  <span class="status matched">99% · iTunes</span>
+                </div>
+                <div class="table-row">
+                  <span class="mono">04</span>
+                  <span class="cell-title">Resonance <em class="diff-dot"></em></span>
+                  <span>HOME</span>
+                  <span class="fmt wav">WAV</span>
+                  <span class="status matched">91% · MusicBrainz</span>
+                </div>
+                <div class="table-row">
+                  <span class="mono">05</span>
+                  <span class="cell-title">A Real Hero</span>
+                  <span>College &amp; Electric Youth</span>
+                  <span class="fmt m4a">ALAC</span>
+                  <span class="status saved">Saved</span>
+                </div>
+                <div class="table-row">
+                  <span class="mono">06</span>
+                  <span class="cell-title">Sunset</span>
+                  <span>The Midnight</span>
+                  <span class="fmt opus">OPUS</span>
+                  <span class="status searching">Matching…</span>
+                </div>
+              </div>
+
+              <aside class="inspector-pane">
+                <div class="inspector-art">
+                  <img src="assets/app-icon.png" alt="Album artwork preview" width="84" height="84">
+                  <div class="art-meta">
+                    <span class="art-badge">1000 × 1000 px</span>
+                    <strong>Hurry Up, We're Dreaming</strong>
+                    <span>M83 · 2011 · Electronic</span>
+                  </div>
+                </div>
+                <div class="field-list">
+                  <div class="field-item is-changed">
+                    <label>Title</label>
+                    <div class="field-val">Midnight City</div>
+                  </div>
+                  <div class="field-item is-changed">
+                    <label>Album Artist</label>
+                    <div class="field-val">M83</div>
+                  </div>
+                  <div class="field-row-2">
+                    <div class="field-item is-changed">
+                      <label>Year</label>
+                      <div class="field-val mono">2011</div>
+                    </div>
+                    <div class="field-item is-changed">
+                      <label>BPM</label>
+                      <div class="field-val mono">105</div>
+                    </div>
+                  </div>
+                  <div class="field-item">
+                    <label>Audio Info</label>
+                    <div class="field-val mono muted">1042 kbps · 44.1 kHz · 31.4 MB</div>
+                  </div>
+                </div>
+              </aside>
+            </div>
+            <div class="mini-player">
+              <span class="play-btn" aria-hidden="true">▶</span>
+              <span class="player-track">M83 — Midnight City</span>
+              <div class="player-bar"><span style="width: 38%"></span></div>
+              <span class="mono muted">1:32 / 4:03</span>
+            </div>
+          </div>
+
+          <!-- Tab 2: Candidates & Diffs -->
+          <div class="window-panel" data-panel="inspector">
+            <div class="candidates-layout">
+              <div class="candidates-col">
+                <div class="pane-label">Matched Candidates (1-Click Switch)</div>
+                <div class="cand-card is-picked">
+                  <div>
+                    <strong>Midnight City — M83</strong>
+                    <span>Hurry Up, We're Dreaming · 2011 · 4:03</span>
+                  </div>
+                  <span class="status matched">98% · iTunes</span>
+                </div>
+                <div class="cand-card">
+                  <div>
+                    <strong>Midnight City — M83</strong>
+                    <span>Midnight City (Single) · 2011 · 4:03</span>
+                  </div>
+                  <span class="status matched">94% · Deezer</span>
+                </div>
+                <div class="cand-card">
+                  <div>
+                    <strong>Midnight City (Eric Prydz Private Remix)</strong>
+                    <span>Midnight City Remixes · 2011 · 6:01</span>
+                  </div>
+                  <span class="status muted-pill">62% · MusicBrainz</span>
+                </div>
+              </div>
+              <div class="candidates-col">
+                <div class="pane-label">Staged Diff Before Save (⌘S)</div>
+                <div class="diff-table">
+                  <div class="diff-row">
+                    <span class="diff-key">Filename</span>
+                    <span class="diff-old">01_m83-midnight_city_[320kbps]_rip.flac</span>
+                  </div>
+                  <div class="diff-row">
+                    <span class="diff-key">Title</span>
+                    <span class="diff-new">Midnight City</span>
+                  </div>
+                  <div class="diff-row">
+                    <span class="diff-key">Album</span>
+                    <span class="diff-new">Hurry Up, We're Dreaming</span>
+                  </div>
+                  <div class="diff-row">
+                    <span class="diff-key">Genre / BPM</span>
+                    <span class="diff-new">Electronic · 105 BPM</span>
+                  </div>
+                  <div class="diff-row">
+                    <span class="diff-key">Cover Art</span>
+                    <span class="diff-new">Embedded 1000×1000 JPEG (PICTURE block)</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Cover Gallery -->
+          <div class="window-panel" data-panel="covers">
+            <div class="covers-layout">
+              <div class="cover-card is-picked">
+                <div class="cover-thumb thumb-a"><span>1000×1000</span></div>
+                <strong>iTunes HD</strong>
+                <span>Original Album</span>
+              </div>
+              <div class="cover-card">
+                <div class="cover-thumb thumb-b"><span>1000×1000</span></div>
+                <strong>Deezer XL</strong>
+                <span>Deluxe Edition</span>
+              </div>
+              <div class="cover-card">
+                <div class="cover-thumb thumb-c"><span>1200×1200</span></div>
+                <strong>Cover Art Archive</strong>
+                <span>Vinyl Release</span>
+              </div>
+              <div class="cover-card">
+                <div class="cover-thumb thumb-d"><span>Drag &amp; Drop</span></div>
+                <strong>Custom Artwork</strong>
+                <span>PNG / JPEG / HEIC</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Features -->
+    <section class="features" id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="features.title">Everything you need for a clean music library</h2>
+          <p data-i18n="features.subtitle">Engineered in pure Swift &amp; SwiftUI with zero third-party dependencies.</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card bento-wide">
+            <div class="card-icon">⚡</div>
+            <h3 data-i18n="features.batchTitle">Batch tagging for up to 100+ tracks at once</h3>
+            <p data-i18n="features.batchDesc">Drop folders or hundreds of tracks and run parallel lookups (up to 10 concurrent requests). Album artwork is cached per release so whole albums finish in seconds.</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="card-icon">🎯</div>
+            <h3 data-i18n="features.lookupTitle">Smart multi-source lookup</h3>
+            <p data-i18n="features.lookupDesc">Matches across iTunes / Apple Music, Deezer (BPM &amp; electronic catalogs), and MusicBrainz + Cover Art Archive with duration-aware scoring and junk cleanup.</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="card-icon">🎛️</div>
+            <h3 data-i18n="features.formatsTitle">Lossless pure-Swift codecs</h3>
+            <p data-i18n="features.formatsDesc">Reads and writes spec-compliant tags with atomic file replacement and zero audio re-encoding.</p>
+            <div class="format-tags">
+              <span>FLAC</span><span>AIFF</span><span>WAV</span><span>MP3</span><span>M4A / ALAC</span><span>OGG</span><span>OPUS</span>
+            </div>
+          </article>
+
+          <article class="bento-card">
+            <div class="card-icon">🖼️</div>
+            <h3 data-i18n="features.coverTitle">HD 1000×1000 Cover Gallery</h3>
+            <p data-i18n="features.coverDesc">Browse high-resolution artwork candidates, apply one cover to an entire album in a click, or drop your own PNG/JPEG image.</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="card-icon">🛠️</div>
+            <h3 data-i18n="features.toolsTitle">Batch tools &amp; live preview</h3>
+            <p data-i18n="features.toolsDesc">Parse tags from filenames, rename files from tags with live preview, clean junk brackets, auto-number tracks, and audition with the built-in mini player (Space).</p>
+          </article>
+
+          <article class="bento-card bento-wide">
+            <div class="card-icon">🔒</div>
+            <h3 data-i18n="features.nativeTitle">Native macOS UI — free, open source, zero telemetry</h3>
+            <p data-i18n="features.nativeDesc">Built with SwiftUI for macOS 14+. No Electron, no accounts, no subscriptions, and no analytics. Every change is staged and highlighted until you press ⌘S.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Install & FAQ -->
+    <section class="install" id="install">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="install.title">Quick Install &amp; FAQ</h2>
+          <p data-i18n="install.subtitle">Up and running on macOS 14+ in under a minute.</p>
+        </div>
+
+        <div class="install-grid">
+          <div class="install-steps">
+            <h3 data-i18n="install.stepsTitle">Install on macOS</h3>
+            <ol class="step-list">
+              <li>
+                <span class="step-num">1</span>
+                <div data-i18n="install.step1">Download the latest <code>TagCraft-*-macOS.zip</code> from GitHub Releases and unzip it.</div>
+              </li>
+              <li>
+                <span class="step-num">2</span>
+                <div data-i18n="install.step2">Drag <strong>TagCraft.app</strong> into your <strong>Applications</strong> folder.</div>
+              </li>
+              <li>
+                <span class="step-num">3</span>
+                <div data-i18n="install.step3">On first launch, right-click <strong>TagCraft.app → Open</strong>, or clear the quarantine attribute in Terminal:</div>
+              </li>
+            </ol>
+            <div class="code-line">
+              <code id="install-xattr">xattr -dr com.apple.quarantine /Applications/TagCraft.app</code>
+              <button type="button" class="copy-btn" data-copy-target="install-xattr" data-i18n="common.copy">Copy</button>
+            </div>
+            <p class="win-note" data-i18n="install.winNote">Looking for Windows? A native Windows 10/11 (x64) installer is also available in GitHub Releases.</p>
+          </div>
+
+          <div class="faq-list">
+            <h3 data-i18n="faq.title">Frequently Asked Questions</h3>
+
+            <details open>
+              <summary data-i18n="faq.q1">Does TagCraft re-encode or alter my audio streams?</summary>
+              <p data-i18n="faq.a1">Never. TagCraft only updates metadata containers (ID3v2, Vorbis Comments, MP4 ilst, RIFF INFO) using atomic file writes, keeping your audio data bit-for-bit intact.</p>
+            </details>
+
+            <details>
+              <summary data-i18n="faq.q2">Why does macOS show an unidentified developer warning?</summary>
+              <p data-i18n="faq.a2">TagCraft is free, open-source software signed ad-hoc without a paid Apple Developer ID certificate. You can inspect the source code, build it yourself with Xcode, or clear quarantine with the xattr command.</p>
+            </details>
+
+            <details>
+              <summary data-i18n="faq.q3">Which audio formats are supported?</summary>
+              <p data-i18n="faq.a3">MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis, and Opus — all handled by native pure-Swift codecs.</p>
+            </details>
+
+            <details>
+              <summary data-i18n="faq.q4">Are changes written automatically during auto-tag?</summary>
+              <p data-i18n="faq.a4">No. Auto-tag only fills staged drafts and highlights modified fields so you can review candidates or edit tags before pressing Save (⌘S).</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="assets/favicon.png" alt="TagCraft" width="22" height="22">
+        <span>TagCraft by <strong>amboorg</strong> · MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer">Repository</a>
+        <a href="https://github.com/amboorg/TagCraft/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/amboorg/TagCraft/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-name: Build Windows Installer
+name: Release (macOS & Windows)
 
 on:
   push:
@@ -48,3 +48,49 @@ jobs:
           prerelease: false
           includeUpdaterJson: false
           args: --bundles nsis
+
+  build-macos:
+    needs: build-windows
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build universal Release app (ad-hoc signed)
+        run: |
+          xcodebuild \
+            -project TagCraft.xcodeproj \
+            -scheme TagCraft \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            -destination 'generic/platform=macOS' \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            ENABLE_HARDENED_RUNTIME=NO \
+            build
+
+      - name: Package macOS zip
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.1' }}
+        run: |
+          VERSION="${TAG#v}"
+          ZIP_NAME="TagCraft-${VERSION}-macOS.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/DerivedData/Build/Products/Release/TagCraft.app "$ZIP_NAME"
+          ls -lh "$ZIP_NAME"
+          shasum -a 256 "$ZIP_NAME"
+          echo "ZIP_NAME=$ZIP_NAME" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Upload macOS archive to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "$RELEASE_TAG" "$ZIP_NAME" --clobber

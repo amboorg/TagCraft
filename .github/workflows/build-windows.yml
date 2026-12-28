@@ -44,8 +44,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: windows
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}
-          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.0' }}"
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.1' }}
+          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.0.1' }}"
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: false

@@ -11,23 +11,23 @@ public struct TopToolbarView: View {
                     Button {
                         store.presentOpenPanel(foldersOnly: false)
                     } label: {
-                        Label("Add", systemImage: "plus")
+                        Label(String(localized: "Add", comment: "Toolbar button to add audio files"), systemImage: "plus")
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))
-                    .help("Add audio files or folders (⌘O)")
+                    .help(String(localized: "Add audio files or folders (⌘O)", comment: "Tooltip for Add toolbar button"))
 
                     if !store.tracks.isEmpty {
                         Menu {
                             Button {
                                 store.showFilenameToTagsSheet = true
                             } label: {
-                                Label("Tags from Filename…", systemImage: "text.badge.plus")
+                                Label(String(localized: "Tags from Filename…", comment: "Tools menu item to parse tags from filenames"), systemImage: "text.badge.plus")
                             }
 
                             Button {
                                 store.showRenameFilesSheet = true
                             } label: {
-                                Label("Rename Files from Tags…", systemImage: "pencil.and.outline")
+                                Label(String(localized: "Rename Files from Tags…", comment: "Tools menu item to rename files from tags"), systemImage: "pencil.and.outline")
                             }
 
                             Divider()
@@ -35,13 +35,13 @@ public struct TopToolbarView: View {
                             Button {
                                 store.cleanJunkFromTracks(onlySelected: store.selectedIDs.count > 1)
                             } label: {
-                                Label("Clean Junk & URLs", systemImage: "wand.and.rays")
+                                Label(String(localized: "Clean Junk & URLs", comment: "Tools menu item to clean junk text and URLs from tags"), systemImage: "wand.and.rays")
                             }
 
                             Button {
                                 store.numberSelectedTracks()
                             } label: {
-                                Label("Number Tracks (1…N)", systemImage: "list.number")
+                                Label(String(localized: "Number Tracks (1…N)", comment: "Tools menu item to auto-number tracks sequentially"), systemImage: "list.number")
                             }
 
                             Divider()
@@ -49,19 +49,19 @@ public struct TopToolbarView: View {
                             Button {
                                 store.revertTracks()
                             } label: {
-                                Label("Revert All Changes", systemImage: "arrow.uturn.backward")
+                                Label(String(localized: "Revert All Changes", comment: "Tools menu item to revert all unsaved edits"), systemImage: "arrow.uturn.backward")
                             }
                             .disabled(store.modifiedCount == 0)
 
                             Button(role: .destructive) {
                                 store.clearAllTracks()
                             } label: {
-                                Label("Clear List", systemImage: "trash")
+                                Label(String(localized: "Clear List", comment: "Tools menu item to remove all tracks from the list"), systemImage: "trash")
                             }
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "wrench.and.screwdriver")
-                                Text("Tools")
+                                Text("Tools", comment: "Toolbar dropdown menu for batch tools")
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 9, weight: .semibold))
                                     .foregroundStyle(.secondary)
@@ -83,7 +83,7 @@ public struct TopToolbarView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
-                        TextField("Filter by title, artist, album…", text: $store.searchQuery)
+                        TextField(String(localized: "Filter by title, artist, album…", comment: "Search field placeholder in top toolbar"), text: $store.searchQuery)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12.5))
                         if !store.searchQuery.isEmpty {
@@ -120,14 +120,14 @@ public struct TopToolbarView: View {
                                     Image(systemName: "sparkles")
                                         .font(.system(size: 12, weight: .semibold))
                                     if store.selectedIDs.count > 1 {
-                                        Text("Auto-Tag (\(store.selectedIDs.count))")
+                                        Text(String(localized: "Auto-Tag (\(store.selectedIDs.count))", comment: "Primary button to auto-tag selected tracks"))
                                     } else {
-                                        Text("Auto-Tag All & Covers")
+                                        Text("Auto-Tag All & Covers", comment: "Primary button to auto-tag all loaded tracks and download covers")
                                     }
                                 }
                             }
                             .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
-                            .help("Parallel lookup for tags & HD covers (iTunes · Deezer · MusicBrainz)")
+                            .help(String(localized: "Parallel lookup for tags & HD covers (iTunes · Deezer · MusicBrainz)", comment: "Tooltip for Auto-Tag button"))
 
                             Button {
                                 store.showSearchOptionsPopover.toggle()
@@ -139,7 +139,7 @@ public struct TopToolbarView: View {
                                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(TC.hairline, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
-                            .help("Auto-tag settings")
+                            .help(String(localized: "Auto-tag settings", comment: "Tooltip for auto-tag settings button"))
                             .popover(isPresented: $store.showSearchOptionsPopover, arrowEdge: .bottom) {
                                 searchSettingsPopover
                             }
@@ -159,7 +159,11 @@ public struct TopToolbarView: View {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: 12))
                             }
-                            Text(store.modifiedCount > 0 ? "Save (\(store.modifiedCount))" : "Save")
+                            Text(
+                                store.modifiedCount > 0
+                                    ? String(localized: "Save (\(store.modifiedCount))", comment: "Save toolbar button showing modified track count")
+                                    : String(localized: "Save", comment: "Save toolbar button when no tracks are modified")
+                            )
                         }
                     }
                     .buttonStyle(
@@ -169,7 +173,7 @@ public struct TopToolbarView: View {
                         )
                     )
                     .disabled(store.modifiedCount == 0 || store.isSaving)
-                    .help("Write all changes and cover art to files (⌘S)")
+                    .help(String(localized: "Write all changes and cover art to files (⌘S)", comment: "Tooltip for Save button"))
 
                     // Inspector Toggle
                     Button {
@@ -191,7 +195,7 @@ public struct TopToolbarView: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .help("Show / hide inspector")
+                    .help(String(localized: "Show / hide inspector", comment: "Tooltip for inspector toggle button"))
                 }
             }
             .padding(.horizontal, 16)
@@ -210,7 +214,7 @@ public struct TopToolbarView: View {
                     Spacer()
 
                     if !store.selectedIDs.isEmpty {
-                        Text("Selected: \(store.selectedIDs.count)")
+                        Text(String(localized: "Selected: \(store.selectedIDs.count)", comment: "Filter bar counter for selected tracks"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -234,10 +238,10 @@ public struct TopToolbarView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text("Searching \(store.autoTagCompleted)/\(store.autoTagTotal)")
+                    Text(String(localized: "Searching \(store.autoTagCompleted)/\(store.autoTagTotal)", comment: "Batch auto-tag progress label"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .monospacedDigit()
-                    Text("· found \(store.autoTagFound)")
+                    Text(String(localized: "· found \(store.autoTagFound)", comment: "Batch auto-tag matched count label"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -264,7 +268,7 @@ public struct TopToolbarView: View {
                     .background(Circle().fill(TC.danger.opacity(0.14)))
             }
             .buttonStyle(.plain)
-            .help("Stop search")
+            .help(String(localized: "Stop search", comment: "Tooltip for stop auto-tagging button"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -280,8 +284,9 @@ public struct TopToolbarView: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Text(filter.rawValue)
+                Text(filter.localizedTitle)
                     .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                    .lineLimit(1)
                 Text("\(count)")
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
@@ -309,26 +314,26 @@ public struct TopToolbarView: View {
 
     private var searchSettingsPopover: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Auto-Tag Settings")
+            Text("Auto-Tag Settings", comment: "Popover header for auto-tagging options")
                 .font(.system(size: 13, weight: .semibold))
 
-            Toggle("Overwrite existing tags", isOn: $store.autoTagOptions.overwriteExistingTags)
-            Toggle("Download HD cover art (1000×1000)", isOn: $store.autoTagOptions.fetchArtwork)
+            Toggle(String(localized: "Overwrite existing tags", comment: "Toggle to overwrite existing metadata during auto-tag"), isOn: $store.autoTagOptions.overwriteExistingTags)
+            Toggle(String(localized: "Download HD cover art (1000×1000)", comment: "Toggle to download HD album artwork during auto-tag"), isOn: $store.autoTagOptions.fetchArtwork)
 
             Divider()
 
-            Text("Metadata Sources")
+            Text("Metadata Sources", comment: "Section header for online metadata providers")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
 
-            Toggle("iTunes / Apple Music (fast, global + Cyrillic)", isOn: $store.autoTagOptions.useITunes)
-            Toggle("Deezer (fast, BPM, electronic)", isOn: $store.autoTagOptions.useDeezer)
-            Toggle("MusicBrainz + Cover Art Archive (fallback)", isOn: $store.autoTagOptions.useMusicBrainzFallback)
+            Toggle(String(localized: "iTunes / Apple Music (fast, global + Cyrillic)", comment: "Toggle for iTunes / Apple Music provider"), isOn: $store.autoTagOptions.useITunes)
+            Toggle(String(localized: "Deezer (fast, BPM, electronic)", comment: "Toggle for Deezer provider"), isOn: $store.autoTagOptions.useDeezer)
+            Toggle(String(localized: "MusicBrainz + Cover Art Archive (fallback)", comment: "Toggle for MusicBrainz fallback provider"), isOn: $store.autoTagOptions.useMusicBrainzFallback)
 
             Divider()
 
             HStack {
-                Text("Concurrent threads:")
+                Text("Concurrent threads:", comment: "Label for parallel auto-tag concurrency stepper")
                     .font(.system(size: 12))
                 Spacer()
                 Stepper("\(store.autoTagOptions.maxConcurrency)", value: $store.autoTagOptions.maxConcurrency, in: 2...16, step: 2)
@@ -338,6 +343,6 @@ public struct TopToolbarView: View {
         .toggleStyle(.switch)
         .controlSize(.small)
         .padding(14)
-        .frame(width: 300)
+        .frame(minWidth: 320, maxWidth: 380)
     }
 }

@@ -18,14 +18,18 @@ public struct CoverGallerySheet: View {
             // Header
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("HD Cover Art Search")
+                    Text("HD Cover Art Search", comment: "Cover gallery sheet title")
                         .font(.system(size: 16, weight: .semibold))
-                    Text("Click a cover to apply to \(store.selectedIDs.count > 1 ? "selected (\(store.selectedIDs.count))" : "track")")
+                    Text(
+                        store.selectedIDs.count > 1
+                            ? String(localized: "Click a cover to apply to \(store.selectedIDs.count) selected tracks", comment: "Cover gallery subtitle when multiple tracks are selected")
+                            : String(localized: "Click a cover to apply to this track", comment: "Cover gallery subtitle when one track is selected")
+                    )
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Done") { dismiss() }
+                Button(String(localized: "Done", comment: "Button to close cover gallery sheet")) { dismiss() }
                     .buttonStyle(PillButtonStyle(prominent: false))
             }
             .padding(16)
@@ -35,7 +39,7 @@ public struct CoverGallerySheet: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Artist, album, or track…", text: $query)
+                    TextField(String(localized: "Artist, album, or track…", comment: "Cover gallery search input placeholder"), text: $query)
                         .textFieldStyle(.plain)
                         .onSubmit { runSearch() }
                 }
@@ -47,7 +51,7 @@ public struct CoverGallerySheet: View {
                 Button {
                     runSearch()
                 } label: {
-                    Text("Search")
+                    Text("Search", comment: "Cover gallery search button")
                 }
                 .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
                 .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty || isLoading)
@@ -62,7 +66,7 @@ public struct CoverGallerySheet: View {
                 VStack(spacing: 12) {
                     Spacer()
                     ProgressView()
-                    Text("Searching covers on iTunes & Deezer…")
+                    Text("Searching covers on iTunes & Deezer…", comment: "Loading state in cover gallery")
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -73,7 +77,7 @@ public struct CoverGallerySheet: View {
                     Image(systemName: "photo.stack")
                         .font(.system(size: 32, weight: .light))
                         .foregroundStyle(.tertiary)
-                    Text("No covers found — try another query")
+                    Text("No covers found — try another query", comment: "Empty state in cover gallery")
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -136,7 +140,7 @@ public struct CoverGallerySheet: View {
                 }
             }
         }
-        .frame(width: 680, height: 540)
+        .frame(minWidth: 680, minHeight: 540)
         .onAppear {
             if let track = store.singleSelectedTrack ?? store.selectedTracks.first {
                 let parts = [track.draft.artist, track.draft.album.isEmpty ? track.draft.title : track.draft.album]
@@ -167,13 +171,13 @@ public struct CoverGallerySheet: View {
             if let art = await ArtworkImageCache.shared.fetchArtwork(from: option.fullResURL) {
                 await MainActor.run {
                     store.setArtwork(art, for: targets)
-                    store.showToast("HD cover art applied (\(art.resolutionText))")
+                    store.showToast(String(localized: "HD cover art applied (\(art.resolutionText))", comment: "Toast after applying remote HD cover art"))
                     applyingID = nil
                     dismiss()
                 }
             } else {
                 await MainActor.run {
-                    store.showToast("Failed to download cover art", isError: true)
+                    store.showToast(String(localized: "Failed to download cover art", comment: "Error toast when cover image download fails"), isError: true)
                     applyingID = nil
                 }
             }

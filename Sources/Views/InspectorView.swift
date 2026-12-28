@@ -20,7 +20,7 @@ public struct InspectorView: View {
                 emptyInspector
             }
         }
-        .frame(width: 340)
+        .frame(minWidth: 344, idealWidth: 356, maxWidth: 368)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
     }
 
@@ -30,10 +30,10 @@ public struct InspectorView: View {
             Image(systemName: "tag")
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.tertiary)
-            Text("Select a Track")
+            Text("Select a Track", comment: "Empty inspector headline when no track is selected")
                 .font(.system(size: 13.5, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text("Click a track to edit or select multiple with ⌘ / ⇧")
+            Text("Click a track to edit or select multiple with ⌘ / ⇧", comment: "Empty inspector hint for single and multi selection")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.tertiary)
                 .multilineTextAlignment(.center)
@@ -68,7 +68,7 @@ public struct InspectorView: View {
                             } else {
                                 Image(systemName: "sparkles")
                             }
-                            Text("Lookup")
+                            Text("Lookup", comment: "Inspector button to search metadata for the selected track")
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -81,21 +81,21 @@ public struct InspectorView: View {
                         Image(systemName: "text.magnifyingglass")
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))
-                    .help("Search with a custom query")
+                    .help(String(localized: "Search with a custom query", comment: "Tooltip for custom query lookup button"))
                     .popover(isPresented: $showCustomSearchPopover, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Refine Search Query")
+                            Text("Refine Search Query", comment: "Popover header for custom track search")
                                 .font(.system(size: 12.5, weight: .semibold))
-                            TextField("Artist - Title", text: $customQueryText)
+                            TextField(String(localized: "Artist - Title", comment: "Placeholder for custom search query"), text: $customQueryText)
                                 .textFieldStyle(.roundedBorder)
-                                .frame(width: 240)
+                                .frame(minWidth: 240)
                                 .onSubmit {
                                     showCustomSearchPopover = false
                                     store.lookupSingleTrack(id: track.id, customQuery: customQueryText)
                                 }
                             HStack {
                                 Spacer()
-                                Button("Search") {
+                                Button(String(localized: "Search", comment: "Submit button for custom search popover")) {
                                     showCustomSearchPopover = false
                                     store.lookupSingleTrack(id: track.id, customQuery: customQueryText)
                                 }
@@ -112,7 +112,7 @@ public struct InspectorView: View {
                             Image(systemName: "arrow.uturn.backward")
                         }
                         .buttonStyle(PillButtonStyle(prominent: false))
-                        .help("Revert track changes")
+                        .help(String(localized: "Revert track changes", comment: "Tooltip for reverting single track edits"))
                     }
 
                     Button {
@@ -121,7 +121,7 @@ public struct InspectorView: View {
                         Image(systemName: "folder")
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))
-                    .help("Show in Finder")
+                    .help(String(localized: "Show in Finder", comment: "Tooltip to reveal file in Finder"))
                 }
 
                 // Alternative Candidates Picker (when auto-tag found multiple matches!)
@@ -132,25 +132,25 @@ public struct InspectorView: View {
                 // Editable Tag Form
                 VStack(spacing: 10) {
                     tagTextField(
-                        label: "Title",
+                        label: String(localized: "Title", comment: "Tag field label for track title"),
                         value: binding(for: track.id, field: .title),
                         original: track.original.title,
                         isModified: diff.contains(.title)
                     )
                     tagTextField(
-                        label: "Artist",
+                        label: String(localized: "Artist", comment: "Tag field label for track artist"),
                         value: binding(for: track.id, field: .artist),
                         original: track.original.artist,
                         isModified: diff.contains(.artist)
                     )
                     tagTextField(
-                        label: "Album",
+                        label: String(localized: "Album", comment: "Tag field label for album name"),
                         value: binding(for: track.id, field: .album),
                         original: track.original.album,
                         isModified: diff.contains(.album)
                     )
                     tagTextField(
-                        label: "Album Artist",
+                        label: String(localized: "Album Artist", comment: "Tag field label for album artist"),
                         value: binding(for: track.id, field: .albumArtist),
                         original: track.original.albumArtist,
                         isModified: diff.contains(.albumArtist)
@@ -158,15 +158,15 @@ public struct InspectorView: View {
 
                     HStack(spacing: 8) {
                         tagTextField(
-                            label: "Year",
+                            label: String(localized: "Year", comment: "Tag field label for release year"),
                             value: binding(for: track.id, field: .year),
                             original: track.original.year,
                             isModified: diff.contains(.year)
                         )
-                        .frame(width: 84)
+                        .frame(width: 92)
 
                         tagTextField(
-                            label: "Genre",
+                            label: String(localized: "Genre", comment: "Tag field label for music genre"),
                             value: binding(for: track.id, field: .genre),
                             original: track.original.genre,
                             isModified: diff.contains(.genre)
@@ -175,19 +175,19 @@ public struct InspectorView: View {
 
                     HStack(spacing: 8) {
                         tagTextField(
-                            label: "Track",
+                            label: String(localized: "Track", comment: "Tag field label for track number"),
                             value: binding(for: track.id, field: .trackNumber),
                             original: track.original.trackNumber,
                             isModified: diff.contains(.trackNumber)
                         )
                         tagTextField(
-                            label: "Of",
+                            label: String(localized: "Of", comment: "Tag field label for total tracks on disc/album"),
                             value: binding(for: track.id, field: .trackTotal),
                             original: track.original.trackTotal,
                             isModified: diff.contains(.trackTotal)
                         )
                         tagTextField(
-                            label: "Disc",
+                            label: String(localized: "Disc", comment: "Tag field label for disc number"),
                             value: binding(for: track.id, field: .discNumber),
                             original: track.original.discNumber,
                             isModified: diff.contains(.discNumber)
@@ -201,14 +201,14 @@ public struct InspectorView: View {
                     }
 
                     tagTextField(
-                        label: "Composer",
+                        label: String(localized: "Composer", comment: "Tag field label for composer"),
                         value: binding(for: track.id, field: .composer),
                         original: track.original.composer,
                         isModified: diff.contains(.composer)
                     )
 
                     tagTextField(
-                        label: "Comment",
+                        label: String(localized: "Comment", comment: "Tag field label for comment"),
                         value: binding(for: track.id, field: .comment),
                         original: track.original.comment,
                         isModified: diff.contains(.comment)
@@ -239,7 +239,7 @@ public struct InspectorView: View {
                     .monospacedDigit()
 
                     if let err = track.saveError {
-                        Text("Error: \(err)")
+                        Text(String(localized: "Error: \(err)", comment: "Inline save error message in track inspector"))
                             .font(.system(size: 11))
                             .foregroundStyle(TC.danger)
                             .padding(.top, 2)
@@ -265,9 +265,9 @@ public struct InspectorView: View {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Batch Edit")
+                        Text("Batch Edit", comment: "Inspector header when multiple tracks are selected")
                             .font(.system(size: 14, weight: .semibold))
-                        Text("Selected tracks: \(tracks.count)")
+                        Text(String(localized: "Selected tracks: \(tracks.count)", comment: "Batch inspector subtitle showing count of selected tracks"))
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                     }
@@ -280,7 +280,7 @@ public struct InspectorView: View {
                     Button {
                         store.startAutoTagging(onlySelected: true)
                     } label: {
-                        Label("Auto-Tag Selected (\(tracks.count))", systemImage: "sparkles")
+                        Label(String(localized: "Auto-Tag Selected (\(tracks.count))", comment: "Batch inspector button to auto-tag selected tracks"), systemImage: "sparkles")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
@@ -289,7 +289,9 @@ public struct InspectorView: View {
                         Button {
                             store.numberSelectedTracks()
                         } label: {
-                            Label("Number", systemImage: "list.number")
+                            Label(String(localized: "Number", comment: "Batch inspector button to auto-number selected tracks"), systemImage: "list.number")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(PillButtonStyle(prominent: false))
@@ -297,7 +299,9 @@ public struct InspectorView: View {
                         Button {
                             store.revertTracks(ids: ids)
                         } label: {
-                            Label("Revert", systemImage: "arrow.uturn.backward")
+                            Label(String(localized: "Revert", comment: "Batch inspector button to revert changes on selected tracks"), systemImage: "arrow.uturn.backward")
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(PillButtonStyle(prominent: false))
@@ -306,21 +310,21 @@ public struct InspectorView: View {
 
                 Divider().opacity(0.5)
 
-                Text("Changes apply to all \(tracks.count) selected tracks:")
+                Text(String(localized: "Changes apply to all \(tracks.count) selected tracks:", comment: "Batch inspector note above shared tag fields"))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
 
                 VStack(spacing: 10) {
-                    batchField(label: "Artist", field: .artist, tracks: tracks)
-                    batchField(label: "Album", field: .album, tracks: tracks)
-                    batchField(label: "Album Artist", field: .albumArtist, tracks: tracks)
+                    batchField(label: String(localized: "Artist", comment: "Tag field label for track artist"), field: .artist, tracks: tracks)
+                    batchField(label: String(localized: "Album", comment: "Tag field label for album name"), field: .album, tracks: tracks)
+                    batchField(label: String(localized: "Album Artist", comment: "Tag field label for album artist"), field: .albumArtist, tracks: tracks)
                     HStack(spacing: 8) {
-                        batchField(label: "Year", field: .year, tracks: tracks)
-                            .frame(width: 84)
-                        batchField(label: "Genre", field: .genre, tracks: tracks)
+                        batchField(label: String(localized: "Year", comment: "Tag field label for release year"), field: .year, tracks: tracks)
+                            .frame(width: 92)
+                        batchField(label: String(localized: "Genre", comment: "Tag field label for music genre"), field: .genre, tracks: tracks)
                     }
-                    batchField(label: "Composer", field: .composer, tracks: tracks)
-                    batchField(label: "Comment", field: .comment, tracks: tracks)
+                    batchField(label: String(localized: "Composer", comment: "Tag field label for composer"), field: .composer, tracks: tracks)
+                    batchField(label: String(localized: "Comment", comment: "Tag field label for comment"), field: .comment, tracks: tracks)
                 }
             }
             .padding(16)
@@ -343,7 +347,7 @@ public struct InspectorView: View {
                             VStack(spacing: 6) {
                                 Image(systemName: "photo.badge.plus")
                                     .font(.system(size: 28, weight: .semibold))
-                                Text("Replace Cover")
+                                Text("Replace Cover", comment: "Drop overlay label on artwork card")
                                     .font(.system(size: 12, weight: .semibold))
                             }
                             .foregroundStyle(.white)
@@ -379,7 +383,7 @@ public struct InspectorView: View {
                 Button {
                     store.showCoverGallery = true
                 } label: {
-                    Label("Find Cover", systemImage: "photo.on.rectangle.angled")
+                    Label(String(localized: "Find Cover", comment: "Button to open HD cover art gallery"), systemImage: "photo.on.rectangle.angled")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PillButtonStyle(prominent: false))
@@ -390,7 +394,7 @@ public struct InspectorView: View {
                     Image(systemName: "folder.badge.plus")
                 }
                 .buttonStyle(PillButtonStyle(prominent: false))
-                .help("Load image from disk")
+                .help(String(localized: "Load image from disk", comment: "Tooltip to choose a local cover image"))
 
                 if artwork != nil {
                     Button {
@@ -400,7 +404,7 @@ public struct InspectorView: View {
                             .foregroundStyle(TC.danger)
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))
-                    .help("Remove cover art")
+                    .help(String(localized: "Remove cover art", comment: "Tooltip to remove embedded cover art"))
                 }
             }
         }
@@ -412,12 +416,16 @@ public struct InspectorView: View {
         let shown = showAllCandidates ? track.candidates : Array(track.candidates.prefix(3))
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Match Candidates (\(track.candidates.count))")
+                Text(String(localized: "Match Candidates (\(track.candidates.count))", comment: "Section header listing online match candidates"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
                 if track.candidates.count > 3 {
-                    Button(showAllCandidates ? "Collapse" : "All") {
+                    Button(
+                        showAllCandidates
+                            ? String(localized: "Collapse", comment: "Button to collapse candidate list")
+                            : String(localized: "All", comment: "Button to expand all match candidates")
+                    ) {
                         withAnimation(.easeInOut(duration: 0.16)) {
                             showAllCandidates.toggle()
                         }
@@ -496,6 +504,8 @@ public struct InspectorView: View {
                 Text(label)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(isModified ? TC.accent : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 if isModified {
                     Circle()
                         .fill(TC.accent)
@@ -516,7 +526,13 @@ public struct InspectorView: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(isModified ? TC.accent.opacity(0.45) : TC.hairline, lineWidth: 1)
                 )
-                .help(isModified ? "Was: \(original.isEmpty ? "empty" : original)" : label)
+                .help(
+                    isModified
+                        ? (original.isEmpty
+                            ? String(localized: "Was: empty", comment: "Tooltip showing that a modified tag field was previously empty")
+                            : String(localized: "Was: \(original)", comment: "Tooltip showing previous value of a modified tag field"))
+                        : label
+                )
         }
     }
 
@@ -536,7 +552,7 @@ public struct InspectorView: View {
             Text(label)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField(isMixed ? "Mixed values" : "", text: binding)
+            TextField(isMixed ? String(localized: "Mixed values", comment: "Placeholder in batch editor when selected tracks have different values") : "", text: binding)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12.5))
                 .padding(.horizontal, 9)
@@ -568,7 +584,7 @@ public struct InspectorView: View {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.allowedContentTypes = [.image, .jpeg, .png, .webP]
-        panel.prompt = "Choose Cover"
+        panel.prompt = String(localized: "Choose Cover", comment: "Confirm button in cover image open panel")
         if panel.runModal() == .OK, let url = panel.url {
             store.setArtworkFromURL(url, for: targetIDs)
         }
@@ -592,7 +608,7 @@ public struct InspectorView: View {
                     guard let data, data.count > 32 else { return }
                     Task { @MainActor in
                         store.setArtwork(ArtworkData(data: data), for: targetIDs)
-                        store.showToast("Cover art updated")
+                        store.showToast(String(localized: "Cover art updated", comment: "Toast after dropping cover image onto artwork card"))
                     }
                 }
                 return true

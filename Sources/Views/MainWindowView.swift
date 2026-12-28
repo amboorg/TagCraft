@@ -37,7 +37,7 @@ public struct MainWindowView: View {
                         Image(systemName: "plus.circle.fill")
                             .font(.system(size: 40))
                             .foregroundStyle(TC.accent)
-                        Text("Drop files or folders to add them to the list")
+                        Text("Drop files or folders to add them to the list", comment: "Overlay prompt when dragging audio files over the window")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.primary)
                     }
@@ -59,7 +59,7 @@ public struct MainWindowView: View {
             if store.isImporting {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("Loading audio files…")
+                    Text("Loading audio files…", comment: "Loading indicator while reading audio files")
                         .font(.system(size: 13, weight: .medium))
                 }
                 .padding(.horizontal, 18)

@@ -43,7 +43,7 @@ public struct MiniPlayerBar: View {
                         Text(formatTime(store.player.currentTrackID == track.id ? store.player.currentTime : 0))
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .trailing)
+                            .frame(minWidth: 38, alignment: .trailing)
 
                         Slider(
                             value: Binding(
@@ -66,10 +66,10 @@ public struct MiniPlayerBar: View {
                         Text(formatTime(store.player.currentTrackID == track.id ? store.player.duration : track.properties.duration))
                             .font(.system(size: 10.5, design: .monospaced))
                             .foregroundStyle(.secondary)
-                            .frame(width: 34, alignment: .leading)
+                            .frame(minWidth: 38, alignment: .leading)
                     }
                 } else {
-                    Text("Ready — drop tracks into the window")
+                    Text("Ready — drop tracks into the window", comment: "Status bar idle message when no tracks are loaded")
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
@@ -95,10 +95,10 @@ public struct MiniPlayerBar: View {
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 } else if !store.tracks.isEmpty {
                     HStack(spacing: 10) {
-                        Text("Tracks: \(store.tracks.count)")
+                        Text(String(localized: "Tracks: \(store.tracks.count)", comment: "Status bar total tracks count"))
                         if store.modifiedCount > 0 {
                             Text("·")
-                            Text("Modified: \(store.modifiedCount)")
+                            Text(String(localized: "Modified: \(store.modifiedCount)", comment: "Status bar modified tracks count"))
                                 .foregroundStyle(TC.accent)
                         }
                     }

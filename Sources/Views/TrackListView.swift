@@ -12,18 +12,18 @@ public struct TrackListView: View {
                     .frame(width: 28, alignment: .center)
                 Text("")
                     .frame(width: 38)
-                Text("Track / Artist")
+                Text("Track / Artist", comment: "Track list column header for track title and artist")
                     .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
-                Text("Album")
-                    .frame(width: 170, alignment: .leading)
-                Text("Year")
-                    .frame(width: 44, alignment: .leading)
-                Text("Genre")
+                Text("Album", comment: "Track list column header for album name")
+                    .frame(width: 165, alignment: .leading)
+                Text("Year", comment: "Track list column header for release year")
+                    .frame(width: 56, alignment: .leading)
+                Text("Genre", comment: "Track list column header for music genre")
                     .frame(width: 105, alignment: .leading)
-                Text("Format")
-                    .frame(width: 78, alignment: .trailing)
-                Text("Status")
-                    .frame(width: 96, alignment: .trailing)
+                Text("Format", comment: "Track list column header for audio format and duration")
+                    .frame(width: 82, alignment: .trailing)
+                Text("Status", comment: "Track list column header for lookup or save status")
+                    .frame(width: 124, alignment: .trailing)
             }
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
@@ -40,10 +40,10 @@ public struct TrackListView: View {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .font(.system(size: 28))
                         .foregroundStyle(.secondary.opacity(0.6))
-                    Text("No tracks match the selected filter")
+                    Text("No tracks match the selected filter", comment: "Empty state when active filter or search returns zero tracks")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(.secondary)
-                    Button("Reset Filter") {
+                    Button(String(localized: "Reset Filter", comment: "Button to clear active track filter and search query")) {
                         store.activeFilter = .all
                         store.searchQuery = ""
                     }
@@ -174,7 +174,7 @@ private struct TrackRowView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(diff.contains(.album) ? TC.accent : (track.draft.album.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
                 .lineLimit(1)
-                .frame(width: 170, alignment: .leading)
+                .frame(width: 165, alignment: .leading)
 
             // Year
             Text(track.draft.year.isEmpty ? "—" : track.draft.year)
@@ -182,7 +182,7 @@ private struct TrackRowView: View {
                 .monospacedDigit()
                 .foregroundStyle(diff.contains(.year) ? TC.accent : (track.draft.year.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
                 .lineLimit(1)
-                .frame(width: 44, alignment: .leading)
+                .frame(width: 56, alignment: .leading)
 
             // Genre
             Text(track.draft.genre.isEmpty ? "—" : track.draft.genre)
@@ -201,11 +201,11 @@ private struct TrackRowView: View {
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.tertiary)
             }
-            .frame(width: 78, alignment: .trailing)
+            .frame(width: 82, alignment: .trailing)
 
             // Lookup / Change Status Pill
             statusBadge
-                .frame(width: 96, alignment: .trailing)
+                .frame(width: 124, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
@@ -226,23 +226,28 @@ private struct TrackRowView: View {
         }
         .contextMenu {
             Button(action: onLookupSingle) {
-                Label("Auto-Tag & Cover Art", systemImage: "sparkles")
+                Label(String(localized: "Auto-Tag & Cover Art", comment: "Context menu item to lookup tags and cover for a track"), systemImage: "sparkles")
             }
             Button(action: onTogglePlay) {
-                Label(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill")
+                Label(
+                    isPlaying
+                        ? String(localized: "Pause", comment: "Context menu item to pause audio playback")
+                        : String(localized: "Play", comment: "Context menu item to start audio playback"),
+                    systemImage: isPlaying ? "pause.fill" : "play.fill"
+                )
             }
             Divider()
             if track.hasChanges {
                 Button(action: onRevert) {
-                    Label("Revert Changes", systemImage: "arrow.uturn.backward")
+                    Label(String(localized: "Revert Changes", comment: "Context menu item to revert unsaved edits for a track"), systemImage: "arrow.uturn.backward")
                 }
             }
             Button(action: onRevealInFinder) {
-                Label("Show in Finder", systemImage: "folder")
+                Label(String(localized: "Show in Finder", comment: "Context menu item to reveal audio file in Finder"), systemImage: "folder")
             }
             Divider()
             Button(role: .destructive, action: onRemove) {
-                Label("Remove from List", systemImage: "xmark.circle")
+                Label(String(localized: "Remove from List", comment: "Context menu item to remove track from the list"), systemImage: "xmark.circle")
             }
         }
     }
@@ -255,9 +260,10 @@ private struct TrackRowView: View {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.65)
-                Text("Searching…")
+                Text("Searching…", comment: "Row status while searching online metadata")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(TC.accent)
+                    .lineLimit(1)
             }
         case .matched(let confidence, let source):
             let pct = Int((confidence * 100).rounded())
@@ -279,30 +285,37 @@ private struct TrackRowView: View {
             .padding(.vertical, 3)
             .background(Capsule().fill(color.opacity(0.12)))
         case .notFound:
-            Text("Not Found")
+            Text("Not Found", comment: "Row status when online lookup found no match")
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(TC.danger)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(TC.danger.opacity(0.11)))
         case .error:
-            Text("Error")
+            Text("Error", comment: "Row status when an error occurred")
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(TC.danger)
+                .lineLimit(1)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
                 .background(Capsule().fill(TC.danger.opacity(0.11)))
         case .idle:
             if track.saveError != nil {
-                Text("Save Error")
+                Text("Save Error", comment: "Row status when saving tags to disk failed")
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(TC.danger)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             } else if track.hasChanges {
                 HStack(spacing: 4) {
                     Circle().fill(TC.accent).frame(width: 6, height: 6)
-                    Text("Modified")
+                    Text("Modified", comment: "Row status when track has unsaved changes")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(TC.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -311,14 +324,16 @@ private struct TrackRowView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 10))
-                    Text("Saved")
+                    Text("Saved", comment: "Row status after track tags were saved")
                         .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(1)
                 }
                 .foregroundStyle(TC.success)
             } else {
-                Text("Ready")
+                Text("Ready", comment: "Row status when track is loaded with no pending changes")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
     }

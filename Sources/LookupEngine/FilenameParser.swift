@@ -182,6 +182,15 @@ public enum FilenameParser {
         case titleArtist = "{title} - {artist}"
 
         public var id: String { rawValue }
+
+        public var localizedTitle: String {
+            switch self {
+            case .auto:
+                return String(localized: "Auto (smart parse)", comment: "Automatic filename-to-tags parsing mode")
+            default:
+                return rawValue
+            }
+        }
     }
 
     public static func applyPattern(_ pattern: FilenamePattern, to track: AudioTrack, overwrite: Bool) -> AudioMetadata {

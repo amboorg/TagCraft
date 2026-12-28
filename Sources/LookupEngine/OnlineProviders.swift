@@ -391,7 +391,7 @@ public enum OnlineProviders {
                     releaseID: release?.id,
                     isCompilation: false
                 )
-                let computedScore = MetadataMatcher.score(candidate: baseCand, query: query, trackDuration: duration)
+                let computedScore = MetadataMatcher.score(candidate: baseCand, query: query, trackDuration: trackDuration)
                 return SearchCandidate(
                     id: baseCand.id,
                     source: baseCand.source,

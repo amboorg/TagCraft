@@ -29,6 +29,7 @@
 		BF8FE0DE32B97F89BBAD2A88 /* MiniPlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */; };
 		C39C0C39AE6F8CB24653D047 /* OnlineProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */; };
 		C93B5005F61F97EE3D29FE34 /* EmptyDropZoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B699661F11C944E898A6AA1 /* EmptyDropZoneView.swift */; };
+		DA74C4B78C831CF471314E75 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FB5C1945CDD899E7689DB846 /* Localizable.xcstrings */; };
 		E64DB81F72746C3C7E2ED8AB /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AA20B44AC9EBF33725DDF5 /* InspectorView.swift */; };
 		EE7DCD8E071E030A56BBE2BC /* OggCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7B131283D73C5F9B5A2CAB /* OggCodec.swift */; };
 		F4C5A58DD7B1377532C685C6 /* BatchAutoTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */; };
@@ -63,6 +64,7 @@
 		F71FFDD20545BF58FAD3DDBB /* SearchCandidate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchCandidate.swift; sourceTree = "<group>"; };
 		F9C661D3B04A59E87FE2D0BC /* CoverGallerySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverGallerySheet.swift; sourceTree = "<group>"; };
 		FAFF4D543F35AEB0821E4E27 /* TopToolbarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopToolbarView.swift; sourceTree = "<group>"; };
+		FB5C1945CDD899E7689DB846 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -138,6 +140,7 @@
 			isa = PBXGroup;
 			children = (
 				54B2D6D9F40AC3DAF3AFEA9A /* Assets.xcassets */,
+				FB5C1945CDD899E7689DB846 /* Localizable.xcstrings */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -231,6 +234,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				FDBD0386015D1EF15741F996 /* Assets.xcassets in Resources */,
+				DA74C4B78C831CF471314E75 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

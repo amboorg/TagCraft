@@ -10,6 +10,19 @@ public enum TrackFilter: String, CaseIterable, Identifiable {
     case notFound = "Not Found"
 
     public var id: String { rawValue }
+
+    public var localizedTitle: String {
+        switch self {
+        case .all:
+            return String(localized: "All", comment: "Filter chip showing all tracks")
+        case .modified:
+            return String(localized: "Modified", comment: "Filter chip showing tracks with unsaved changes")
+        case .missingArtwork:
+            return String(localized: "No Cover", comment: "Filter chip showing tracks without cover art")
+        case .notFound:
+            return String(localized: "Not Found", comment: "Filter chip showing tracks with no online match")
+        }
+    }
 }
 
 public struct ToastMessage: Equatable, Identifiable {
@@ -121,9 +134,9 @@ public final class AppStore {
         panel.canChooseDirectories = true
         panel.canChooseFiles = !foldersOnly
         panel.message = foldersOnly
-            ? "Select folders with audio files"
-            : "Select audio files or music folders"
-        panel.prompt = "Add"
+            ? String(localized: "Select folders with audio files", comment: "Open panel message when selecting folders")
+            : String(localized: "Select audio files or music folders", comment: "Open panel message when selecting files or folders")
+        panel.prompt = String(localized: "Add", comment: "Confirm button in file open panel")
         if !foldersOnly {
             panel.allowedContentTypes = [
                 .audio,
@@ -153,9 +166,9 @@ public final class AppStore {
         let newURLs = discovered.filter { !existingPaths.contains($0.standardizedFileURL.path) }
         guard !newURLs.isEmpty else {
             if !discovered.isEmpty {
-                showToast("These files are already in the list")
+                showToast(String(localized: "These files are already in the list", comment: "Toast when imported files are duplicates"))
             } else {
-                showToast("No supported audio files found", isError: true)
+                showToast(String(localized: "No supported audio files found", comment: "Toast when no supported audio files were found"), isError: true)
             }
             return
         }
@@ -181,7 +194,7 @@ public final class AppStore {
             lastClickedID = first.id
         }
 
-        showToast("Added tracks: \(loaded.count)")
+        showToast(String(localized: "Added \(loaded.count) tracks", comment: "Toast after importing audio tracks"))
     }
 
     private nonisolated static func collectAudioFiles(from urls: [URL]) -> [URL] {
@@ -322,8 +335,9 @@ public final class AppStore {
                 self.isAutoTagging = false
                 self.autoTagTask = nil
                 if !wasCancelled {
+                    let elapsedText = String(format: "%.1f", elapsed)
                     self.showToast(
-                        String(format: "Found %d of %d tracks in %.1f s", self.autoTagFound, self.autoTagTotal, elapsed)
+                        String(localized: "Found \(self.autoTagFound) of \(self.autoTagTotal) tracks in \(elapsedText) s", comment: "Toast summary after batch auto-tagging completes")
                     )
                 }
             }
@@ -338,7 +352,7 @@ public final class AppStore {
             for idx in tracks.indices where tracks[idx].status.isSearching {
                 tracks[idx].status = .idle
             }
-            showToast("Search stopped")
+            showToast(String(localized: "Search stopped", comment: "Toast when user cancels batch search"))
         }
     }
 
@@ -353,9 +367,9 @@ public final class AppStore {
             await MainActor.run {
                 self.applyLookupResult(result, options: options, incrementCounters: false)
                 if result.bestCandidate != nil {
-                    self.showToast("Tags and cover art updated")
+                    self.showToast(String(localized: "Tags and cover art updated", comment: "Toast after single track lookup succeeds"))
                 } else {
-                    self.showToast("No matches found — try refining the query", isError: true)
+                    self.showToast(String(localized: "No matches found — try refining the query", comment: "Toast when single track lookup finds nothing"), isError: true)
                 }
             }
         }
@@ -434,14 +448,14 @@ public final class AppStore {
         if url.isFileURL {
             if let data = try? Data(contentsOf: url), data.count > 32 {
                 setArtwork(ArtworkData(data: data), for: trackIDs)
-                showToast("Cover art applied")
+                showToast(String(localized: "Cover art applied", comment: "Toast after applying local cover image"))
             }
         } else {
             Task {
                 if let art = await ArtworkImageCache.shared.fetchArtwork(from: url) {
                     await MainActor.run {
                         self.setArtwork(art, for: trackIDs)
-                        self.showToast("HD cover art applied (\(art.resolutionText))")
+                        self.showToast(String(localized: "HD cover art applied (\(art.resolutionText))", comment: "Toast after applying remote HD cover art"))
                     }
                 }
             }
@@ -460,7 +474,7 @@ public final class AppStore {
             }
         }
         if count > 0 {
-            showToast("Reverted changes for \(count) track(s)")
+            showToast(String(localized: "Reverted changes for \(count) tracks", comment: "Toast after reverting unsaved tag changes"))
         }
     }
 
@@ -472,7 +486,7 @@ public final class AppStore {
             tracks[idx].draft.trackNumber = "\(order + 1)"
             tracks[idx].draft.trackTotal = "\(total)"
         }
-        showToast("Numbered tracks: \(total)")
+        showToast(String(localized: "Numbered \(total) tracks", comment: "Toast after auto-numbering tracks"))
     }
 
     public func cleanJunkFromTracks(onlySelected: Bool) {
@@ -480,7 +494,7 @@ public final class AppStore {
         for idx in targets {
             tracks[idx].draft = FilenameParser.cleanMetadata(tracks[idx].draft)
         }
-        showToast("Cleaned junk characters and URLs (\(targets.count))")
+        showToast(String(localized: "Cleaned junk from \(targets.count) tracks", comment: "Toast after cleaning junk strings and URLs from tags"))
     }
 
     public func applyFilenamePattern(_ pattern: FilenameParser.FilenamePattern, overwrite: Bool, onlySelected: Bool) {
@@ -488,7 +502,7 @@ public final class AppStore {
         for idx in targets {
             tracks[idx].draft = FilenameParser.applyPattern(pattern, to: tracks[idx], overwrite: overwrite)
         }
-        showToast("Extracted tags from filenames (\(targets.count))")
+        showToast(String(localized: "Extracted tags from \(targets.count) filenames", comment: "Toast after parsing tags from filenames"))
     }
 
     public func renameFiles(template: String, onlySelected: Bool) {
@@ -524,11 +538,11 @@ public final class AppStore {
         }
 
         if failed > 0 {
-            showToast("Renamed: \(renamed), failed: \(failed)", isError: true)
+            showToast(String(localized: "Renamed: \(renamed), failed: \(failed)", comment: "Toast when some files failed to rename"), isError: true)
         } else if renamed > 0 {
-            showToast("Renamed files: \(renamed)")
+            showToast(String(localized: "Renamed \(renamed) files", comment: "Toast after renaming files on disk"))
         } else {
-            showToast("Filenames already match the pattern")
+            showToast(String(localized: "Filenames already match the pattern", comment: "Toast when rename pattern produced no filename changes"))
         }
     }
 
@@ -537,7 +551,7 @@ public final class AppStore {
     public func saveAllModified() {
         let dirtyTracks = tracks.filter(\.hasChanges)
         guard !dirtyTracks.isEmpty else {
-            showToast("No unsaved changes")
+            showToast(String(localized: "No unsaved changes", comment: "Toast when user triggers Save with nothing modified"))
             return
         }
 
@@ -590,9 +604,10 @@ public final class AppStore {
                 self.isSaving = false
                 let elapsed = Date().timeIntervalSince(startTime)
                 if errorCount > 0 {
-                    self.showToast("Saved: \(savedCount), errors: \(errorCount)", isError: true)
+                    self.showToast(String(localized: "Saved: \(savedCount), errors: \(errorCount)", comment: "Toast when saving completed with some errors"), isError: true)
                 } else {
-                    self.showToast(String(format: "Saved %d track(s) in %.2f s", savedCount, elapsed))
+                    let elapsedText = String(format: "%.2f", elapsed)
+                    self.showToast(String(localized: "Saved \(savedCount) tracks in \(elapsedText) s", comment: "Toast after saving modified tracks"))
                 }
             }
         }

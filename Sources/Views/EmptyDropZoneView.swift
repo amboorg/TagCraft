@@ -37,11 +37,15 @@ public struct EmptyDropZoneView: View {
                 }
 
                 VStack(spacing: 8) {
-                    Text(isTargeted ? "Drop to load tracks" : "Drop tracks or folders here")
+                    Text(
+                        isTargeted
+                            ? String(localized: "Drop to load tracks", comment: "Drop zone headline when files are dragged over")
+                            : String(localized: "Drop tracks or folders here", comment: "Empty state headline prompting user to drop audio files")
+                    )
                         .font(.system(size: 21, weight: .semibold, design: .rounded))
                         .foregroundStyle(.primary)
 
-                    Text("Drop 100+ files at once — TagCraft quickly finds accurate tags & HD cover art")
+                    Text("Drop 100+ files at once — TagCraft quickly finds accurate tags & HD cover art", comment: "Empty state subtitle describing batch tagging")
                         .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -52,7 +56,7 @@ public struct EmptyDropZoneView: View {
                     Button {
                         store.presentOpenPanel(foldersOnly: false)
                     } label: {
-                        Label("Add Files", systemImage: "plus.circle.fill")
+                        Label(String(localized: "Add Files", comment: "Primary button to choose audio files"), systemImage: "plus.circle.fill")
                             .padding(.horizontal, 4)
                     }
                     .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
@@ -60,7 +64,7 @@ public struct EmptyDropZoneView: View {
                     Button {
                         store.presentOpenPanel(foldersOnly: true)
                     } label: {
-                        Label("Open Folder", systemImage: "folder")
+                        Label(String(localized: "Open Folder", comment: "Secondary button to choose a folder of audio files"), systemImage: "folder")
                             .padding(.horizontal, 4)
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))

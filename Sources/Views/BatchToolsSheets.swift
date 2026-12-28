@@ -13,24 +13,24 @@ public struct FilenameToTagsSheet: View {
         let preview = Array(targets.prefix(8))
 
         VStack(alignment: .leading, spacing: 14) {
-            Text("Tags from Filename")
+            Text("Tags from Filename", comment: "Sheet title for extracting tags from filenames")
                 .font(.system(size: 16, weight: .semibold))
 
             HStack(spacing: 12) {
-                Picker("Pattern:", selection: $pattern) {
+                Picker(String(localized: "Pattern:", comment: "Picker label for filename parsing pattern"), selection: $pattern) {
                     ForEach(FilenameParser.FilenamePattern.allCases) { p in
-                        Text(p.rawValue).tag(p)
+                        Text(p.localizedTitle).tag(p)
                     }
                 }
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 380)
 
                 Spacer()
             }
 
             HStack(spacing: 18) {
-                Toggle("Overwrite existing fields", isOn: $overwriteExisting)
+                Toggle(String(localized: "Overwrite existing fields", comment: "Checkbox to overwrite existing tags when parsing filenames"), isOn: $overwriteExisting)
                 if !store.selectedIDs.isEmpty {
-                    Toggle("Selected only (\(store.selectedIDs.count))", isOn: $onlySelected)
+                    Toggle(String(localized: "Selected only (\(store.selectedIDs.count))", comment: "Checkbox to apply batch operation only to selected tracks"), isOn: $onlySelected)
                 }
             }
             .toggleStyle(.checkbox)
@@ -38,7 +38,7 @@ public struct FilenameToTagsSheet: View {
 
             Divider().opacity(0.5)
 
-            Text("Preview (first \(preview.count) of \(targets.count)):")
+            Text(String(localized: "Preview (first \(preview.count) of \(targets.count)):", comment: "Preview header in filename-to-tags sheet"))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(.secondary)
 
@@ -75,9 +75,9 @@ public struct FilenameToTagsSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(String(localized: "Cancel", comment: "Button to dismiss sheet without applying")) { dismiss() }
                     .buttonStyle(PillButtonStyle(prominent: false))
-                Button("Apply (\(targets.count))") {
+                Button(String(localized: "Apply (\(targets.count))", comment: "Primary button to apply filename-to-tags pattern")) {
                     store.applyFilenamePattern(pattern, overwrite: overwriteExisting, onlySelected: onlySelected && !store.selectedIDs.isEmpty)
                     dismiss()
                 }
@@ -85,7 +85,7 @@ public struct FilenameToTagsSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 560)
+        .frame(minWidth: 580)
         .onAppear {
             onlySelected = store.selectedIDs.count > 1
         }
@@ -104,11 +104,11 @@ public struct RenameFilesSheet: View {
         let preview = Array(targets.prefix(10))
 
         VStack(alignment: .leading, spacing: 14) {
-            Text("Rename Files from Tags")
+            Text("Rename Files from Tags", comment: "Sheet title for batch renaming files from tags")
                 .font(.system(size: 16, weight: .semibold))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Name pattern (available: {track}, {artist}, {title}, {album}, {year})")
+                Text("Name pattern (available: {track}, {artist}, {title}, {album}, {year})", comment: "Helper label listing available rename template tokens")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
 
@@ -131,7 +131,7 @@ public struct RenameFilesSheet: View {
             }
 
             if !store.selectedIDs.isEmpty {
-                Toggle("Selected only (\(store.selectedIDs.count))", isOn: $onlySelected)
+                Toggle(String(localized: "Selected only (\(store.selectedIDs.count))", comment: "Checkbox to apply batch operation only to selected tracks"), isOn: $onlySelected)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12.5))
             }
@@ -168,9 +168,9 @@ public struct RenameFilesSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                Button(String(localized: "Cancel", comment: "Button to dismiss sheet without applying")) { dismiss() }
                     .buttonStyle(PillButtonStyle(prominent: false))
-                Button("Rename on Disk (\(targets.count))") {
+                Button(String(localized: "Rename on Disk (\(targets.count))", comment: "Primary button to rename files on disk")) {
                     store.renameFiles(template: template, onlySelected: onlySelected && !store.selectedIDs.isEmpty)
                     dismiss()
                 }
@@ -178,7 +178,7 @@ public struct RenameFilesSheet: View {
             }
         }
         .padding(18)
-        .frame(width: 600)
+        .frame(minWidth: 620)
         .onAppear {
             onlySelected = store.selectedIDs.count > 1
         }

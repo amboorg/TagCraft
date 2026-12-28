@@ -9,10 +9,12 @@ public enum AudioTagError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .unsupportedFormat(let ext): return "Format .\(ext) is not supported"
+        case .unsupportedFormat(let ext):
+            return String(localized: "Format .\(ext) is not supported", comment: "Error message when audio file format is unsupported")
         case .invalidFileFormat(let msg): return msg
         case .corruptedFile(let msg): return msg
-        case .writeFailed(let msg): return "Save failed: \(msg)"
+        case .writeFailed(let msg):
+            return String(localized: "Save failed: \(msg)", comment: "Error message when writing tags to disk fails")
         }
     }
 }

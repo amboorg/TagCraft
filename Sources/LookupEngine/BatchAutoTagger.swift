@@ -44,7 +44,7 @@ public enum BatchAutoTagger {
                 bestCandidate: nil,
                 allCandidates: [],
                 enrichedMetadata: nil,
-                errorMessage: "Not enough data to search"
+                errorMessage: String(localized: "Not enough data to search", comment: "Error when track has no tags or parseable filename")
             )
         }
 

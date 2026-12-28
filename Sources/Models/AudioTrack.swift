@@ -142,6 +142,6 @@ public struct AudioTrack: Identifiable, Equatable, Sendable {
 
     public var displayArtist: String {
         let a = draft.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        return a.isEmpty ? "Unknown Artist" : a
+        return a.isEmpty ? String(localized: "Unknown Artist", comment: "Fallback artist label when artist tag is empty") : a
     }
 }

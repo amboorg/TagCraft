@@ -53,5 +53,3 @@ jobs:
 
       - name: Run Rust tests
         run: cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
-        env:
-          TAGCRAFT_TEST_MANIFEST: "1"

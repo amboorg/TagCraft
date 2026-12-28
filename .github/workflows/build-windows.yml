@@ -35,8 +35,6 @@ jobs:
 
       - name: Run Rust tests
         run: cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
-        env:
-          TAGCRAFT_TEST_MANIFEST: "1"
 
       - name: Build Tauri NSIS installer
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0

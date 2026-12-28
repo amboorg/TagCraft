@@ -14,7 +14,7 @@
       'hero.adHocBadge': 'Ad-hoc signed build',
       'hero.adHocHint': 'If macOS Gatekeeper warns on first launch, run in Terminal:',
       'common.copy': 'Copy',
-      'common.copied': 'Copied',
+      'common.copied': 'Copied!',
       'showcase.title': 'Native macOS workspace built for speed',
       'showcase.subtitle': 'Switch views to explore batch auto-tagging, field-level diff inspection, and the HD cover art gallery.',
       'showcase.tabWorkspace': 'Batch Workspace',

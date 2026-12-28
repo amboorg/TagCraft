@@ -11,9 +11,17 @@ Drop 100+ tracks or entire folders, automatically find accurate tags & 1000×100
 Prebuilt binaries are available in **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**:
 
 ### macOS 14+ (Apple Silicon / Sonoma / Sequoia)
+
+#### Install via Homebrew
+```bash
+brew install --cask amboorg/tap/tagcraft
+xattr -dr com.apple.quarantine /Applications/TagCraft.app
+```
+
+#### Manual Download
 1. Download `TagCraft-1.0.0-macOS.zip` and extract it.
 2. Drag `TagCraft.app` into **Applications**.
-3. On first launch (since the build is locally signed without a paid Apple Developer ID): right-click `TagCraft.app` → **Open** (or run `xattr -cr /Applications/TagCraft.app` in Terminal).
+3. On first launch (since the build is locally signed without a paid Apple Developer ID): right-click `TagCraft.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagCraft.app` in Terminal).
 
 ### Windows 10 / 11 (x64)
 1. Download the `TagCraft_1.0.0_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.

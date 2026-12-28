@@ -37,6 +37,9 @@ targets:
   TagCraft:
     type: application
     platform: macOS
+    scheme:
+      testTargets:
+        - TagCraftTests
     sources:
       - path: Sources
       - path: Resources/Assets.xcassets
@@ -71,3 +74,16 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
+
+  TagCraftTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: TagCraft
+    settings:
+      base:
+        PRODUCT_NAME: TagCraftTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.amboorg.TagCraftTests
+        GENERATE_INFOPLIST_FILE: YES

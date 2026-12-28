@@ -1,0 +1,437 @@
+import Foundation
+import XCTest
+
+@testable import TagCraft
+
+/// Changing only the title must leave the audio and every foreign tag untouched.
+/// All test files are built here byte by byte and live in a temporary folder.
+final class CodecPreservationTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tagcraft-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    // MARK: - One test per format
+
+    func testMP3() throws {
+        let audio = mpegAudio()
+        let id3v1 = Data("TAG".utf8) + Data(count: 125)
+        let (tag, foreign) = id3Tag(major: 3)
+        try check(
+            file: "track.mp3", format: .mp3,
+            content: tag + audio + id3v1,
+            foreign: foreign,
+            read: { try ID3Codec.read(from: $0) },
+            verifyAudio: { output in
+                XCTAssertEqual(output.suffix(from: self.id3Size(output)), audio + id3v1)
+            }
+        )
+    }
+
+    func testFLAC() throws {
+        let audio = Data([0xFF, 0xF8, 0x69, 0x08]) + noise(4000)
+        var streamInfo = Data(count: 34)
+        streamInfo[10] = 0x0A
+        streamInfo[11] = 0xC4
+        streamInfo[12] = 0x42
+        let comments = vorbisComments()
+        let application = flacBlock(2, Data("SeRa".utf8) + noise(64))
+        let back = flacBlock(6, flacPicture(type: 4))
+        let front = flacBlock(6, flacPicture(type: 3))
+        let content = Data("fLaC".utf8)
+            + flacBlock(0, streamInfo)
+            + flacBlock(4, comments.block)
+            + application + front + back
+            + flacBlock(1, Data(count: 64), last: true)
+            + audio
+
+        try check(
+            file: "track.flac", format: .flac,
+            content: content,
+            foreign: comments.foreign + [
+                ("APPLICATION block", application),
+                ("front cover", front),
+                ("back cover", back),
+                ("STREAMINFO", flacBlock(0, streamInfo))
+            ],
+            read: { try FLACCodec.read(from: $0).0 },
+            verifyAudio: { output in
+                var cursor = 4
+                var isLast = false
+                while !isLast {
+                    isLast = output[cursor] & 0x80 != 0
+                    cursor += 4 + (Int(output[cursor + 1]) << 16 | Int(output[cursor + 2]) << 8 | Int(output[cursor + 3]))
+                }
+                XCTAssertEqual(output.suffix(from: cursor), audio)
+            }
+        )
+    }
+
+    func testM4A() throws {
+        let audio = noise(4000)
+        let title = atom("©nam", dataAtom(1, Data("Old Title".utf8)))
+        let artists = atom("©ART", dataAtom(1, Data("First Artist".utf8)) + dataAtom(1, Data("Second Artist".utf8)))
+        let smpb = freeform("iTunSMPB", " 00000000 00000840 000001C4")
+        let mbid = freeform("MusicBrainz Track Id", "6f9b1c2e-0000-4000-8000-000000000001")
+        let serato = freeform("serato_overview", "opaque")
+        let covers = atom("covr", dataAtom(13, picture(0x11)) + dataAtom(13, picture(0x22)))
+        let tempo = atom("tmpo", dataAtom(21, Data([0x00, 0x80])))
+        let ilst = atom("ilst", title + artists + covers + tempo + smpb + mbid + serato)
+        let hdlr = atom("hdlr", Data(count: 8) + Data("mdirappl".utf8) + Data(count: 9))
+        let udta = atom("udta", atom("meta", Data(count: 4) + hdlr + ilst))
+
+        // moov sits before mdat, so the chunk offset has to follow the audio when moov grows
+        func moov(chunkOffset: Int) -> Data {
+            let stco = atom("stco", Data(count: 4) + be32(1) + be32(chunkOffset))
+            let trak = atom("trak", atom("mdia", atom("minf", atom("stbl", stco))))
+            return atom("moov", atom("mvhd", Data(count: 100)) + trak + udta)
+        }
+        let ftyp = atom("ftyp", Data("M4A ".utf8) + Data(count: 4) + Data("M4A isom".utf8))
+        let chunkOffset = ftyp.count + moov(chunkOffset: 0).count + 8
+        let content = ftyp + moov(chunkOffset: chunkOffset) + atom("mdat", audio)
+
+        try check(
+            file: "track.m4a", format: .m4a,
+            content: content,
+            foreign: [
+                ("two artists", artists), ("front and back cover", covers), ("tmpo", tempo),
+                ("iTunSMPB", smpb), ("MusicBrainz ID", mbid), ("Serato data", serato)
+            ],
+            read: { try MP4Codec.read(from: $0) },
+            verifyAudio: { output in
+                XCTAssertEqual(output.suffix(audio.count + 8), self.atom("mdat", audio))
+                guard let stco = output.range(of: Data("stco".utf8)) else { return XCTFail("stco is gone") }
+                let offset = self.readBE32(output, at: stco.upperBound + 8)
+                XCTAssertEqual(offset, output.count - audio.count, "chunk offset no longer points at the audio")
+            }
+        )
+    }
+
+    func testWAV() throws {
+        let audio = noise(4000)
+        let (content, foreign) = wavFile(audio: audio)
+        try check(
+            file: "track.wav", format: .wav,
+            content: content,
+            foreign: foreign,
+            read: { try RIFFCodec.readWAV(from: $0) },
+            verifyAudio: { output in
+                XCTAssertNotNil(output.range(of: self.riffChunk("data", audio)))
+                XCTAssertEqual(self.readLE32(output, at: 4), output.count - 8, "wrong RIFF size")
+            }
+        )
+    }
+
+    func testAIFF() throws {
+        let sound = Data(count: 8) + noise(4000)
+        let (tag, foreign) = id3Tag(major: 3)
+        let comm = aiffChunk("COMM", noise(18))
+        let annotation = aiffChunk("ANNO", Data("made by another program".utf8))
+        let body = Data("AIFF".utf8) + comm + aiffChunk("SSND", sound) + annotation + aiffChunk("ID3 ", tag)
+
+        try check(
+            file: "track.aiff", format: .aiff,
+            content: Data("FORM".utf8) + be32(body.count) + body,
+            foreign: foreign + [("COMM chunk", comm), ("ANNO chunk", annotation)],
+            read: { try RIFFCodec.readAIFF(from: $0) },
+            verifyAudio: { output in
+                XCTAssertNotNil(output.range(of: self.aiffChunk("SSND", sound)))
+                XCTAssertEqual(self.readBE32(output, at: 4), output.count - 8, "wrong FORM size")
+            }
+        )
+    }
+
+    func testOggVorbis() throws {
+        let comments = vorbisComments(includePictures: true)
+        let identification = Data([0x01]) + Data("vorbis".utf8) + noise(23)
+        let commentPacket = Data([0x03]) + Data("vorbis".utf8) + comments.block + Data([0x01])
+        let setup = Data([0x05]) + Data("vorbis".utf8) + noise(120)
+        try checkOgg(
+            file: "track.ogg", format: .ogg,
+            headers: oggPage([identification], sequence: 0, flags: 0x02)
+                + oggPage([commentPacket, setup], sequence: 1),
+            foreign: comments.foreign + [("setup header", setup)]
+        )
+    }
+
+    func testOpus() throws {
+        let comments = vorbisComments(includePictures: true)
+        let head = Data("OpusHead".utf8) + Data([1, 2]) + noise(9)
+        try checkOgg(
+            file: "track.opus", format: .opus,
+            headers: oggPage([head], sequence: 0, flags: 0x02)
+                + oggPage([Data("OpusTags".utf8) + comments.block], sequence: 1),
+            foreign: comments.foreign
+        )
+    }
+
+    // MARK: - Damaged files
+
+    func testTruncatedWAVIsRefusedAndNotTouched() throws {
+        let (complete, _) = wavFile(audio: noise(4000))
+        let truncated = complete.prefix(complete.count - 2000)
+        let url = folder.appendingPathComponent("cut.wav")
+        try Data(truncated).write(to: url)
+
+        var metadata = try RIFFCodec.readWAV(from: url)
+        metadata.title = "New Title"
+
+        XCTAssertThrowsError(
+            try AudioTagEngine.saveTrack(metadata: metadata, changedFields: [.title], format: .wav, to: url)
+        )
+        XCTAssertEqual(try Data(contentsOf: url), Data(truncated))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["cut.wav"])
+    }
+
+    // MARK: - Shared checks
+
+    private func check(
+        file: String,
+        format: AudioFormat,
+        content: Data,
+        foreign: [(String, Data)],
+        read: (URL) throws -> AudioMetadata,
+        verifyAudio: (Data) -> Void
+    ) throws {
+        let url = folder.appendingPathComponent(file)
+        try content.write(to: url)
+        for (name, bytes) in foreign {
+            XCTAssertNotNil(content.range(of: bytes), "broken test file: \(name) is missing before saving")
+        }
+
+        var expected = try read(url)
+        XCTAssertEqual(expected.title, "Old Title")
+        expected.title = "A Much Longer New Title"
+
+        try AudioTagEngine.saveTrack(metadata: expected, changedFields: [.title], format: format, to: url)
+
+        let output = try Data(contentsOf: url)
+        XCTAssertEqual(try read(url), expected, "a field other than the title changed")
+        for (name, bytes) in foreign {
+            XCTAssertNotNil(output.range(of: bytes), "\(name) was lost or altered")
+        }
+        verifyAudio(output)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [file])
+    }
+
+    private func checkOgg(file: String, format: AudioFormat, headers: Data, foreign: [(String, Data)]) throws {
+        let audio = oggPage([noise(3000)], sequence: 2, granule: 960)
+            + oggPage([noise(3000)], sequence: 3, granule: 1920, flags: 0x04)
+        try check(
+            file: file, format: format,
+            content: headers + audio,
+            foreign: foreign,
+            read: { try OggCodec.read(from: $0) },
+            // Header pages may be repacked, which renumbers the audio pages and changes their checksums.
+            // The audio itself (flags, position and packets) must be identical.
+            verifyAudio: { output in
+                let pages = self.oggPages(output)
+                XCTAssertEqual(pages.suffix(2).map(\.content), self.oggPages(audio).map(\.content))
+                XCTAssertEqual(pages.map(\.sequence), Array(0..<pages.count), "page numbers have a gap")
+                XCTAssertTrue(pages.allSatisfy(\.hasValidChecksum))
+            }
+        )
+    }
+
+    private func oggPages(_ data: Data) -> [(content: Data, sequence: Int, hasValidChecksum: Bool)] {
+        var pages: [(Data, Int, Bool)] = []
+        var start = 0
+        while start + 27 <= data.count {
+            let page = Data(data.dropFirst(start))
+            let segments = Int(page[26])
+            let size = 27 + segments + page.subdata(in: 27..<(27 + segments)).reduce(0) { $0 + Int($1) }
+            var blank = page.subdata(in: 0..<size)
+            blank.replaceSubrange(22..<26, with: Data(count: 4))
+            pages.append((
+                page.subdata(in: 4..<14) + page.subdata(in: 26..<size),
+                readLE32(page, at: 18),
+                oggChecksum(blank) == readLE32(page, at: 22)
+            ))
+            start += size
+        }
+        XCTAssertEqual(start, data.count, "bytes left over after the last Ogg page")
+        return pages
+    }
+
+    private func oggChecksum(_ page: Data) -> Int {
+        var crc: UInt32 = 0
+        for byte in page {
+            crc ^= UInt32(byte) << 24
+            for _ in 0..<8 { crc = crc & 0x8000_0000 != 0 ? (crc << 1) ^ 0x04C1_1DB7 : crc << 1 }
+        }
+        return Int(crc)
+    }
+
+    // MARK: - Builders
+
+    private func noise(_ count: Int) -> Data {
+        var state: UInt32 = UInt32(count) &+ 12345
+        return Data((0..<count).map { _ in
+            state = state &* 1_103_515_245 &+ 12345
+            return UInt8(truncatingIfNeeded: state >> 16)
+        })
+    }
+
+    private func picture(_ marker: UInt8) -> Data {
+        Data([0xFF, 0xD8, 0xFF, 0xE0]) + Data(repeating: marker, count: 64) + Data([0xFF, 0xD9])
+    }
+
+    /// Ten MPEG-1 Layer III frames, 128 kbps, 44.1 kHz
+    private func mpegAudio() -> Data {
+        var audio = Data()
+        for _ in 0..<10 { audio += Data([0xFF, 0xFB, 0x90, 0x00]) + noise(413) }
+        return audio
+    }
+
+    private func be32(_ value: Int) -> Data {
+        Data([24, 16, 8, 0].map { UInt8(truncatingIfNeeded: value >> $0) })
+    }
+
+    private func le32(_ value: Int) -> Data {
+        Data([0, 8, 16, 24].map { UInt8(truncatingIfNeeded: value >> $0) })
+    }
+
+    private func readBE32(_ data: Data, at offset: Int) -> Int {
+        data.subdata(in: offset..<(offset + 4)).reduce(0) { $0 << 8 | Int($1) }
+    }
+
+    private func readLE32(_ data: Data, at offset: Int) -> Int {
+        data.subdata(in: offset..<(offset + 4)).reversed().reduce(0) { $0 << 8 | Int($1) }
+    }
+
+    private func syncsafe(_ value: Int) -> Data {
+        Data([21, 14, 7, 0].map { UInt8((value >> $0) & 0x7F) })
+    }
+
+    private func id3Size(_ data: Data) -> Int {
+        10 + data.subdata(in: 6..<10).reduce(0) { $0 << 7 | Int($1) }
+    }
+
+    private func id3Frame(_ id: String, _ body: Data, major: Int) -> Data {
+        Data(id.utf8) + (major == 4 ? syncsafe(body.count) : be32(body.count)) + Data([0, 0]) + body
+    }
+
+    private func id3Tag(major: Int) -> (tag: Data, foreign: [(String, Data)]) {
+        func frame(_ id: String, _ body: Data) -> Data { id3Frame(id, body, major: major) }
+        func latin(_ text: String) -> Data { Data([0x00]) + Data(text.utf8) }
+        func apic(_ type: UInt8, _ marker: UInt8) -> Data {
+            frame("APIC", latin("image/jpeg") + Data([0, type, 0]) + picture(marker))
+        }
+
+        let foreign: [(String, Data)] = [
+            ("two artists", frame("TPE1", latin("First Artist\0Second Artist"))),
+            ("GEOB", frame("GEOB", latin("application/octet-stream") + Data("\0\0Serato Markers2\0".utf8) + noise(200))),
+            ("PRIV", frame("PRIV", Data("TRAKTOR4\0".utf8) + noise(120))),
+            ("TXXX", frame("TXXX", latin("MusicBrainz Album Id\0b84ee12a-0000-4000-8000-000000000002"))),
+            ("iTunSMPB", frame("COMM", Data([0]) + Data("engiTunSMPB\0 00000000 00000840 000001C4".utf8))),
+            ("front cover", apic(3, 0x11)),
+            ("back cover", apic(4, 0x22))
+        ]
+        var frames = frame("TIT2", latin("Old Title"))
+        for (_, bytes) in foreign { frames += bytes }
+        frames += Data(count: 256)
+        let tag = Data("ID3".utf8) + Data([UInt8(major), 0, 0]) + syncsafe(frames.count) + frames
+        return (tag, foreign)
+    }
+
+    private func riffChunk(_ id: String, _ payload: Data) -> Data {
+        Data(id.utf8) + le32(payload.count) + payload + Data(count: payload.count % 2)
+    }
+
+    private func aiffChunk(_ id: String, _ payload: Data) -> Data {
+        Data(id.utf8) + be32(payload.count) + payload + Data(count: payload.count % 2)
+    }
+
+    /// The audio chunk comes last, so cutting the file short cuts into the audio
+    private func wavFile(audio: Data) -> (Data, [(String, Data)]) {
+        let (tag, tagForeign) = id3Tag(major: 4)
+        let format = riffChunk("fmt ", Data([1, 0, 2, 0]) + le32(44100) + le32(176_400) + Data([4, 0, 16, 0]))
+        let broadcast = riffChunk("bext", noise(602))
+        let software = riffChunk("ISFT", Data("Another Program\0".utf8))
+        let info = riffChunk("LIST", Data("INFO".utf8) + riffChunk("INAM", Data("Old Title\0".utf8)) + software)
+        let body = Data("WAVE".utf8) + format + broadcast + info + riffChunk("id3 ", tag) + riffChunk("data", audio)
+        let foreign = tagForeign + [("fmt chunk", format), ("bext chunk", broadcast), ("INFO software", software)]
+        return (Data("RIFF".utf8) + le32(body.count) + body, foreign)
+    }
+
+    private func flacPicture(type: Int) -> Data {
+        let mime = Data("image/jpeg".utf8)
+        let image = picture(UInt8(type))
+        return be32(type) + be32(mime.count) + mime + be32(0) + be32(1) + be32(1) + be32(24) + be32(0)
+            + be32(image.count) + image
+    }
+
+    private func flacBlock(_ type: UInt8, _ payload: Data, last: Bool = false) -> Data {
+        let size = be32(payload.count).dropFirst()
+        return Data([type | (last ? 0x80 : 0)]) + size + payload
+    }
+
+    private func vorbisComments(includePictures: Bool = false) -> (block: Data, foreign: [(String, Data)]) {
+        func entry(_ text: String) -> Data { le32(text.utf8.count) + Data(text.utf8) }
+
+        var foreign: [(String, Data)] = [
+            ("two artists", entry("ARTIST=First Artist") + entry("ARTIST=Second Artist")),
+            ("full date", entry("DATE=2019-03-07")),
+            ("MusicBrainz ID", entry("MUSICBRAINZ_TRACKID=6f9b1c2e-0000-4000-8000-000000000001")),
+            ("iTunSMPB", entry("ITUNSMPB= 00000000 00000840 000001C4")),
+            ("Serato data", entry("SERATO_MARKERS_V2=" + noise(90).base64EncodedString()))
+        ]
+        if includePictures {
+            foreign.append(("front cover", entry("METADATA_BLOCK_PICTURE=" + flacPicture(type: 3).base64EncodedString())))
+            foreign.append(("back cover", entry("METADATA_BLOCK_PICTURE=" + flacPicture(type: 4).base64EncodedString())))
+        }
+
+        let vendor = "another encoder"
+        // TITLE, plus one entry per foreign item, plus the second ARTIST
+        let count = foreign.count + 2
+        var block = entry(vendor) + le32(count) + entry("TITLE=Old Title")
+        for (_, bytes) in foreign { block += bytes }
+        return (block, foreign)
+    }
+
+    private func atom(_ type: String, _ payload: Data) -> Data {
+        be32(payload.count + 8) + type.data(using: .isoLatin1)! + payload
+    }
+
+    private func dataAtom(_ kind: Int, _ value: Data) -> Data {
+        atom("data", be32(kind) + Data(count: 4) + value)
+    }
+
+    private func freeform(_ name: String, _ value: String) -> Data {
+        atom(
+            "----",
+            atom("mean", Data(count: 4) + Data("com.apple.iTunes".utf8))
+                + atom("name", Data(count: 4) + Data(name.utf8))
+                + dataAtom(1, Data(value.utf8))
+        )
+    }
+
+    private func oggPage(_ packets: [Data], sequence: Int, granule: Int = 0, flags: UInt8 = 0) -> Data {
+        var segments: [UInt8] = []
+        var payload = Data()
+        for packet in packets {
+            var left = packet.count
+            while left >= 255 {
+                segments.append(255)
+                left -= 255
+            }
+            segments.append(UInt8(left))
+            payload += packet
+        }
+
+        var page = Data("OggS".utf8) + Data([0, flags])
+        page += le32(granule) + le32(0)
+        page += le32(0x1234_5678) + le32(sequence) + le32(0)
+        page += Data([UInt8(segments.count)]) + Data(segments) + payload
+
+        page.replaceSubrange(22..<26, with: le32(oggChecksum(page)))
+        return page
+    }
+}

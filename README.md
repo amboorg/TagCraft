@@ -68,4 +68,4 @@ Or simply open `TagCraft.xcodeproj` in Xcode and press `⌘R`.
 
 ## License
 
-[MIT](LICENSE)
+[GNU General Public License v3.0 (GPL-3.0-only)](LICENSE)

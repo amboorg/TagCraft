@@ -1,0 +1,57 @@
+name: Tests
+
+# Tests only: this workflow never publishes releases or tags.
+on:
+  push:
+    branches:
+      - "claude/*"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-tests:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build and test
+        run: xcodebuild test -project TagCraft.xcodeproj -scheme TagCraft -destination 'platform=macOS'
+
+  windows-tests:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 20
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      # Rust tests embed windows/dist, so the frontend has to be built first
+      - name: Build frontend
+        run: npm run build
+
+      - name: Run Rust tests
+        run: cargo test --lib --locked --manifest-path src-tauri/Cargo.toml
+        env:
+          TAGCRAFT_TEST_MANIFEST: "1"

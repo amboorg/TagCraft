@@ -31,9 +31,11 @@ cat <<EOF
 
 ## Installation
 
-**macOS 14+**: download \`TagCraft-${version}-macOS.zip\`, move the app to **Applications** and run \`xattr -dr com.apple.quarantine /Applications/TagCraft.app\` before the first launch.
+**macOS 14+**: \`brew install --cask amboorg/tap/tagcraft\`, or download \`TagCraft-${version}-macOS.zip\`, move the app to **Applications** and run \`xattr -dr com.apple.quarantine /Applications/TagCraft.app\` before the first launch.
 
-**Windows 10 / 11 (x64)**: download and run \`TagCraft_${version}_x64-setup.exe\`. If SmartScreen shows a warning, click **More info → Run anyway**.
+**Windows 10 / 11 (x64), installer**: download and run \`TagCraft_${version}_x64-setup.exe\`. If SmartScreen shows a warning, click **More info → Run anyway**.
+
+**Windows 10 / 11 (x64), portable**: download \`TagCraft_${version}_x64-portable.zip\`, extract the whole folder and run \`TagCraft.exe\`. Do not share the \`data\` folder: tokens are stored there as plain text.
 EOF
 if [[ -n "$previous" ]]; then
   printf '\n**Full changelog**: %s/compare/%s...%s\n' "$repo_url" "$previous" "$tag"

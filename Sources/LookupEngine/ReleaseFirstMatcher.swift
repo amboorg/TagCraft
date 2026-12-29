@@ -544,7 +544,7 @@ public enum ReleaseFirstMatcher {
             ]
             guard let url = comps?.url else { return [] }
             var req = URLRequest(url: url)
-            req.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+            req.setValue("TagCraft/1.3.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
             guard let (fetched, resp) = try? await session.data(for: req),
                   let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
             else { return [] }
@@ -598,7 +598,7 @@ public enum ReleaseFirstMatcher {
                     continue
                 }
                 var dReq = URLRequest(url: detailURL)
-                dReq.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                dReq.setValue("TagCraft/1.3.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
                 guard let (fetched, dResp) = try? await session.data(for: dReq),
                       let dHttp = dResp as? HTTPURLResponse, (200...299).contains(dHttp.statusCode)
                 else { continue }

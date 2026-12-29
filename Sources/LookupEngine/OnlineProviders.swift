@@ -399,7 +399,7 @@ public enum OnlineProviders {
                 guard let url = comps?.url else { return [] }
 
                 var req = URLRequest(url: url)
-                req.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                req.setValue("TagCraft/1.3.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
 
                 guard let (fetched, _) = try await fetchDataWithRetry(for: req) else { return [] }
                 await LookupCache.shared.set(key: cacheKey, payload: fetched)

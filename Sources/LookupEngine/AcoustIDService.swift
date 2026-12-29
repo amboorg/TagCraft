@@ -188,7 +188,7 @@ public enum AcoustIDService {
                 guard let url = comps?.url else { return .failed("Invalid AcoustID URL") }
 
                 var req = URLRequest(url: url)
-                req.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                req.setValue("TagCraft/1.3.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
                 let (fetched, resp) = try await session.data(for: req)
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     return .failed("AcoustID service returned an error")

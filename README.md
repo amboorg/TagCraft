@@ -24,9 +24,19 @@ xattr -dr com.apple.quarantine /Applications/TagCraft.app
 3. On first launch (since the build is locally signed without a paid Apple Developer ID): right-click `TagCraft.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagCraft.app` in Terminal).
 
 ### Windows 10 / 11 (x64)
+
+#### Installer
 1. Download the `TagCraft_1.2.0_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
 2. Run the installer — no administrator privileges required.
 3. On first launch, Windows SmartScreen may show a warning (build without a paid EV certificate) — click **More info → Run anyway**.
+
+#### Portable (`.zip`)
+1. Download `TagCraft_<version>_x64-portable.zip` from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)** and **extract the whole `TagCraft-portable` folder** to a place where you can write files, such as Documents or a USB drive (not `Program Files`).
+2. Run `TagCraft.exe`. If SmartScreen shows a warning, click **More info → Run anyway**.
+3. Settings, tokens and cache are stored in the `data` folder next to `TagCraft.exe` while `portable.txt` is there. Tokens are saved as plain text, so do not share that folder.
+4. To update, replace `TagCraft.exe` and keep the `data` folder.
+
+The portable version needs the Microsoft Edge WebView2 Runtime. Windows 11 already has it; if it is missing on Windows 10, TagCraft shows a download link.
 
 ---
 

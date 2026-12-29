@@ -34,7 +34,7 @@ pub struct LookupCache {
 
 static SHARED_CACHE: Lazy<LookupCache> = Lazy::new(|| {
     LookupCache::new(
-        default_cache_dir(),
+        crate::paths::shared().cache_dir().to_path_buf(),
         DEFAULT_TTL_SECS,
         DEFAULT_MAX_ENTRIES,
         DEFAULT_MAX_BYTES,
@@ -43,41 +43,6 @@ static SHARED_CACHE: Lazy<LookupCache> = Lazy::new(|| {
 
 pub fn shared() -> &'static LookupCache {
     &SHARED_CACHE
-}
-
-fn default_cache_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            return PathBuf::from(local)
-                .join("com.amboorg.tagcraft")
-                .join("LookupCache");
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join("Library")
-                .join("Caches")
-                .join("com.amboorg.TagCraft")
-                .join("LookupCache");
-        }
-    }
-    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
-        return PathBuf::from(xdg)
-            .join("com.amboorg.tagcraft")
-            .join("LookupCache");
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        return PathBuf::from(home)
-            .join(".cache")
-            .join("com.amboorg.tagcraft")
-            .join("LookupCache");
-    }
-    std::env::temp_dir()
-        .join("com.amboorg.tagcraft")
-        .join("LookupCache")
 }
 
 fn now_unix_secs() -> u64 {

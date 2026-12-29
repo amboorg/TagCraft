@@ -35,6 +35,10 @@ pub fn is_version_newer(candidate: &str, current: &str) -> bool {
 }
 
 pub fn parse_release_json(raw: &str) -> Option<AppUpdateInfo> {
+    parse_release_json_for_mode(raw, false)
+}
+
+pub fn parse_release_json_for_mode(raw: &str, prefer_portable: bool) -> Option<AppUpdateInfo> {
     let release: GitHubReleaseDTO = serde_json::from_str(raw).ok()?;
     let tag = release.tag_name.trim().to_string();
     parse_semver(&tag)?;
@@ -46,11 +50,20 @@ pub fn parse_release_json(raw: &str) -> Option<AppUpdateInfo> {
     };
 
     let assets = release.assets.unwrap_or_default();
-    let win_asset = assets
-        .iter()
-        .find(|a| {
+    let portable_asset = if prefer_portable {
+        assets.iter().find(|a| {
             let n = a.name.to_lowercase();
-            n.ends_with(".exe") || n.ends_with(".msi")
+            n.contains("portable") && n.ends_with(".zip")
+        })
+    } else {
+        None
+    };
+    let win_asset = portable_asset
+        .or_else(|| {
+            assets.iter().find(|a| {
+                let n = a.name.to_lowercase();
+                n.ends_with(".exe") || n.ends_with(".msi")
+            })
         })
         .or_else(|| assets.first());
 
@@ -137,7 +150,7 @@ pub async fn check_for_updates(current_version: &str) -> UpdateCheckResult {
         };
     };
 
-    let Some(parsed) = parse_release_json(&body) else {
+    let Some(parsed) = parse_release_json_for_mode(&body, crate::paths::shared().is_portable()) else {
         return UpdateCheckResult {
             status: "error".into(),
             current_version: current_version.into(),
@@ -229,5 +242,34 @@ mod tests {
             "https://github.com/amboorg/TagCraft/releases/download/v1.2.0/TagCraft_1.2.0_x64-setup.exe"
         );
         assert!(parsed.notes.contains("Release-First Album Lookup"));
+    }
+
+    #[test]
+    fn prefers_portable_zip_asset_when_in_portable_mode() {
+        let sample = r#"{
+            "tag_name": "v1.3.0",
+            "html_url": "https://github.com/amboorg/TagCraft/releases/tag/v1.3.0",
+            "body": "Portable release",
+            "assets": [
+                {
+                    "name": "TagCraft-1.3.0-macOS.zip",
+                    "browser_download_url": "https://github.com/amboorg/TagCraft/releases/download/v1.3.0/TagCraft-1.3.0-macOS.zip"
+                },
+                {
+                    "name": "TagCraft_1.3.0_x64-setup.exe",
+                    "browser_download_url": "https://github.com/amboorg/TagCraft/releases/download/v1.3.0/TagCraft_1.3.0_x64-setup.exe"
+                },
+                {
+                    "name": "TagCraft_1.3.0_x64-portable.zip",
+                    "browser_download_url": "https://github.com/amboorg/TagCraft/releases/download/v1.3.0/TagCraft_1.3.0_x64-portable.zip"
+                }
+            ]
+        }"#;
+
+        let portable = parse_release_json_for_mode(sample, true).expect("should parse");
+        assert!(portable.download_url.ends_with("TagCraft_1.3.0_x64-portable.zip"));
+
+        let installed = parse_release_json_for_mode(sample, false).expect("should parse");
+        assert!(installed.download_url.ends_with("TagCraft_1.3.0_x64-setup.exe"));
     }
 }

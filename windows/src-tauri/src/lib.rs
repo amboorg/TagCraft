@@ -3,6 +3,7 @@ mod cache;
 mod credentials;
 mod lookup;
 mod models;
+mod paths;
 mod providers;
 mod tag_writer;
 mod updater;
@@ -385,8 +386,31 @@ async fn rename_tracks(inputs: Vec<RenameTrackInput>) -> Result<Vec<RenameTrackO
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let app_paths = match paths::init_process_env() {
+        Ok(app_paths) => app_paths,
+        Err(message) => {
+            paths::show_startup_error(&message);
+            std::process::exit(1);
+        }
+    };
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let window_configs = app.config().app.windows.clone();
+            for window_config in &window_configs {
+                if window_config.create {
+                    continue;
+                }
+                let mut builder =
+                    tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?;
+                if let Some(webview_dir) = app_paths.webview_dir() {
+                    builder = builder.data_directory(webview_dir.to_path_buf());
+                }
+                builder.build()?;
+            }
+            Ok(())
+        })
         .manage(AppState {
             cancel_lookup: Arc::new(AtomicBool::new(false)),
         })

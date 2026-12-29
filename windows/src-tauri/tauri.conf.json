@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "TagCraft",
         "width": 1240,
         "height": 780,

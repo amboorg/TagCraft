@@ -24,5 +24,6 @@ project.xcworkspace/xcuserdata/
 # Windows (Tauri / Node / Rust)
 windows/node_modules/
 windows/dist/
+windows/dist-portable/
 windows/src-tauri/target/
 windows/src-tauri/gen/

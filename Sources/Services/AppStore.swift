@@ -310,6 +310,7 @@ public final class AppStore {
         autoTagFound = 0
 
         let options = autoTagOptions
+        let originalDrafts = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.draft) })
         let startTime = Date()
 
         autoTagTask = Task {
@@ -325,6 +326,11 @@ public final class AppStore {
                 onTrackComplete: { [weak self] result in
                     await MainActor.run {
                         self?.applyLookupResult(result, options: options)
+                    }
+                },
+                onConsensusUpdate: { [weak self] result in
+                    await MainActor.run {
+                        self?.applyConsensusUpdate(result, originalDrafts: originalDrafts, options: options)
                     }
                 }
             )
@@ -397,6 +403,30 @@ public final class AppStore {
             tracks[idx].status = .error(err)
         } else {
             tracks[idx].status = .notFound
+        }
+    }
+
+    private func applyConsensusUpdate(
+        _ result: TrackLookupResult,
+        originalDrafts: [UUID: AudioMetadata],
+        options: AutoTagOptions
+    ) {
+        guard let idx = tracks.firstIndex(where: { $0.id == result.trackID }) else { return }
+        let wasMatched = tracks[idx].status.isMatched
+        tracks[idx].candidates = result.allCandidates
+
+        if let best = result.bestCandidate, let enriched = result.enrichedMetadata {
+            let baseDraft = originalDrafts[result.trackID] ?? tracks[idx].draft
+            tracks[idx].draft = baseDraft.merged(
+                with: enriched,
+                overwriteExisting: options.overwriteExistingTags,
+                includeArtwork: options.fetchArtwork
+            )
+            tracks[idx].selectedCandidateID = best.id
+            tracks[idx].status = .matched(confidence: best.score, source: best.source)
+            if !wasMatched {
+                autoTagFound += 1
+            }
         }
     }
 

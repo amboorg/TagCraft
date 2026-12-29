@@ -75,6 +75,7 @@ async fn lookup_batch_tracks(
     let sem = Arc::new(Semaphore::new(concurrency));
     let opts = Arc::new(options);
 
+    let inputs_for_consensus = inputs.clone();
     let mut tasks = Vec::with_capacity(inputs.len());
     for inp in inputs {
         let sem = sem.clone();
@@ -84,22 +85,41 @@ async fn lookup_batch_tracks(
 
         tasks.push(tokio::spawn(async move {
             let Ok(_permit) = sem.acquire().await else {
-                return;
+                return None;
             };
             if cancel_flag.load(Ordering::SeqCst) {
-                return;
+                return None;
             }
             let _ = app.emit("lookup-start", &inp.id);
             let result = lookup::lookup_single(inp, opts).await;
             if cancel_flag.load(Ordering::SeqCst) {
-                return;
+                return None;
             }
             let _ = app.emit("lookup-complete", &result);
+            Some(result)
         }));
     }
 
+    let mut collected_results = Vec::with_capacity(tasks.len());
     for t in tasks {
-        let _ = t.await;
+        if let Ok(Some(res)) = t.await {
+            collected_results.push(res);
+        }
+    }
+
+    if !cancel_flag.load(Ordering::SeqCst) && collected_results.len() >= 2 {
+        let changed = lookup::apply_album_consensus(
+            &inputs_for_consensus,
+            &mut collected_results,
+            &opts,
+            true,
+        )
+        .await;
+        if !cancel_flag.load(Ordering::SeqCst) {
+            for idx in changed {
+                let _ = app.emit("lookup-consensus-update", &collected_results[idx]);
+            }
+        }
     }
 
     let _ = app.emit("lookup-finished", cancel_flag.load(Ordering::SeqCst));

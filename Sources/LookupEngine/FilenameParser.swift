@@ -4,8 +4,25 @@ public struct ParsedTrackQuery: Sendable {
     public var artist: String
     public var title: String
     public var albumHint: String
+    public var folderAlbumHint: String
     public var yearHint: String
     public var trackNumberHint: String
+
+    public init(
+        artist: String,
+        title: String,
+        albumHint: String = "",
+        folderAlbumHint: String = "",
+        yearHint: String = "",
+        trackNumberHint: String = ""
+    ) {
+        self.artist = artist
+        self.title = title
+        self.albumHint = albumHint
+        self.folderAlbumHint = folderAlbumHint
+        self.yearHint = yearHint
+        self.trackNumberHint = trackNumberHint
+    }
 
     public var searchQuery: String {
         let parts = [artist, title]
@@ -15,7 +32,7 @@ public struct ParsedTrackQuery: Sendable {
     }
 
     public var containsCyrillic: Bool {
-        let combined = artist + " " + title + " " + albumHint
+        let combined = artist + " " + title + " " + albumHint + " " + folderAlbumHint
         return combined.unicodeScalars.contains { scalar in
             (0x0400...0x04FF).contains(scalar.value)
         }
@@ -26,7 +43,9 @@ public enum FilenameParser {
     private static let junkPatterns: [String] = [
         #"\[\s*\d{2,4}\s*k(?:bps)?\s*\]"#,
         #"\(\s*\d{2,4}\s*k(?:bps)?\s*\)"#,
-        #"\[\s*(?:flac|mp3|wav|alac|aac|ogg|hq|hd|lossless|web|cd|vinyl|24bit|16bit)[^\]]*\]"#,
+        #"\b(?:64|96|128|160|192|224|256|320)\s*kbps\b"#,
+        #"\[\s*(?:flac|mp3|wav|alac|aac|ogg|opus|hq|hd|lossless|web|web-dl|cd|cd-rip|vinyl|24\s*bit|16\s*bit|v0|v2|cbr|vbr)[^\]]*\]"#,
+        #"\(\s*(?:flac|mp3|wav|alac|aac|ogg|opus|lossless|web|web-dl|cd|cd-rip|vinyl|24\s*bit|16\s*bit|v0|v2|cbr|vbr)(?:\s+[^\)]*)?\s*\)"#,
         #"\(\s*(?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|hq|hd|audio|video|visualizer|full\s*version|original\s*mix\s*hd)\s*\)"#,
         #"\[\s*(?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|hq|hd)\s*\]"#,
         #"(?:https?://)?(?:www\.)?[a-z0-9\-]+\.(?:net|com|ru|org|me|cc|fm|mp3|club|info)\b"#,
@@ -37,9 +56,18 @@ public enum FilenameParser {
 
     private static let genericFolderNames: Set<String> = [
         "music", "downloads", "desktop", "documents", "songs", "tracks", "audio",
-        "mp3", "flac", "new folder", "новая папка", "музыка", "загрузки", "рабочий стол",
-        "треки", "песни", "альбомы", "сборник", "разное", "various", "unknown", "inbox", "tmp", "temp"
+        "mp3", "flac", "new folder", "untitled", "untitled folder", "singles",
+        "favorites", "favourites", "playlist", "playlists", "unsorted", "misc",
+        "other", "media", "library", "itunes", "albums", "artists", "collections",
+        "mix", "mixes", "downloaded", "unknown album",
+        "новая папка", "музыка", "загрузки", "рабочий стол", "избранное", "плейлист",
+        "треки", "песни", "альбомы", "сборник", "разное", "разные", "various", "unknown", "inbox", "tmp", "temp"
     ]
+
+    private static let discFolderRegex = try? NSRegularExpression(
+        pattern: #"^(?:cd|disc|disk)\s*\d{1,2}$"#,
+        options: [.caseInsensitive]
+    )
 
     public static func cleanString(_ input: String) -> String {
         var text = input.replacingOccurrences(of: "_", with: " ")
@@ -59,7 +87,8 @@ public enum FilenameParser {
     public static func extractQuery(for track: AudioTrack) -> ParsedTrackQuery {
         let tagArtist = cleanString(track.draft.artist)
         let tagTitle = cleanString(track.draft.title)
-        let tagAlbum = cleanString(track.draft.album)
+        let rawTagAlbum = cleanString(track.draft.album)
+        let tagAlbum = genericFolderNames.contains(rawTagAlbum.lowercased()) ? "" : rawTagAlbum
         let tagYear = ID3Codec.extractYear(track.draft.year)
 
         let fromFile = parseFilename(track.fileBaseName)
@@ -90,6 +119,7 @@ public enum FilenameParser {
             artist: artist,
             title: title,
             albumHint: album,
+            folderAlbumHint: fromFolder.album,
             yearHint: year,
             trackNumberHint: !track.draft.trackNumber.isEmpty ? track.draft.trackNumber : fromFile.trackNumber
         )
@@ -139,9 +169,25 @@ public enum FilenameParser {
         return nil
     }
 
+    public static func extractFolderAlbumHint(forDirectory directoryURL: URL) -> String {
+        parseParentFolders(url: directoryURL.appendingPathComponent("track.audio")).album
+    }
+
     public static func parseParentFolders(url: URL) -> (artist: String, album: String, year: String) {
-        let parent = url.deletingLastPathComponent().lastPathComponent
-        let grandParent = url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+        var dirURL = url.deletingLastPathComponent()
+        var parent = dirURL.lastPathComponent
+
+        // Step up out of disc subfolders like "CD1", "Disc 2"
+        if let discRegex = discFolderRegex {
+            let trimmedParent = parent.trimmingCharacters(in: .whitespacesAndNewlines)
+            let range = NSRange(trimmedParent.startIndex..<trimmedParent.endIndex, in: trimmedParent)
+            if discRegex.firstMatch(in: trimmedParent, options: [], range: range) != nil {
+                dirURL = dirURL.deletingLastPathComponent()
+                parent = dirURL.lastPathComponent
+            }
+        }
+
+        let grandParent = dirURL.deletingLastPathComponent().lastPathComponent
 
         let cleanParent = cleanString(parent)
         let cleanGrand = cleanString(grandParent)
@@ -152,19 +198,39 @@ public enum FilenameParser {
 
         var year = ""
         var folderText = cleanParent
-        // Extract (2020) or [2020] or leading "2020 - "
-        if let regex = try? NSRegularExpression(pattern: #"(?:\(|\[|^)\s*((?:19|20)\d{2})\s*(?:\)|\]|\s*[\-\.]\s*)"#) {
+        // Extract (2020), [2020], leading "2020 - ", or trailing " - 2020"
+        if let regex = try? NSRegularExpression(pattern: #"(?:\(|\[|^)\s*((?:19|20)\d{2})\s*(?:\)|\]|\s*[\-\.]\s*)|\s*[\-\.]\s*((?:19|20)\d{2})\s*$"#) {
             let range = NSRange(folderText.startIndex..<folderText.endIndex, in: folderText)
-            if let match = regex.firstMatch(in: folderText, options: [], range: range),
-               let yrRange = Range(match.range(at: 1), in: folderText) {
-                year = String(folderText[yrRange])
+            if let match = regex.firstMatch(in: folderText, options: [], range: range) {
+                if let yrRange = Range(match.range(at: 1), in: folderText) {
+                    year = String(folderText[yrRange])
+                } else if let yrRange = Range(match.range(at: 2), in: folderText) {
+                    year = String(folderText[yrRange])
+                }
                 folderText = regex.stringByReplacingMatches(in: folderText, options: [], range: range, withTemplate: " ")
+                    .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
                     .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—.")))
             }
         }
 
+        guard !folderText.isEmpty, !genericFolderNames.contains(folderText.lowercased()) else {
+            return ("", "", year)
+        }
+
         if let split = splitArtistTitle(folderText) {
-            return (split.artist, split.title, year)
+            var albumPart = split.title
+            // Handle "Artist - 2020 - Album"
+            if let regex = try? NSRegularExpression(pattern: #"^((?:19|20)\d{2})\s*[\-\.]\s*(.+)$"#) {
+                let range = NSRange(albumPart.startIndex..<albumPart.endIndex, in: albumPart)
+                if let match = regex.firstMatch(in: albumPart, options: [], range: range),
+                   let yrRange = Range(match.range(at: 1), in: albumPart),
+                   let remRange = Range(match.range(at: 2), in: albumPart) {
+                    if year.isEmpty { year = String(albumPart[yrRange]) }
+                    albumPart = String(albumPart[remRange]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—.")))
+                }
+            }
+            let validAlbum = genericFolderNames.contains(albumPart.lowercased()) ? "" : albumPart
+            return (split.artist, validAlbum, year)
         }
 
         let artistFromGrand = (!cleanGrand.isEmpty && !genericFolderNames.contains(cleanGrand.lowercased())) ? cleanGrand : ""

@@ -65,18 +65,18 @@ public enum MetadataMatcher {
 
         var score: Double
         if !query.artist.isEmpty {
-            score = titleSim * 0.52 + artistSim * 0.36
+            score = titleSim * 0.46 + artistSim * 0.30
         } else {
-            score = titleSim * 0.75 + artistSim * 0.13
+            score = titleSim * 0.64 + artistSim * 0.12
         }
 
-        // Duration match bonus / penalty (up to +0.12 / -0.18)
+        // Duration match bonus / penalty (up to +0.10 / -0.18)
         if trackDuration > 10, let candDur = candidate.duration, candDur > 10 {
             let diff = abs(trackDuration - candDur)
             if diff <= 2.5 {
-                score += 0.12
+                score += 0.10
             } else if diff <= 6.0 {
-                score += 0.08
+                score += 0.07
             } else if diff <= 14.0 {
                 score += 0.03
             } else if diff > 35.0 {
@@ -88,13 +88,27 @@ public enum MetadataMatcher {
             score += 0.04 // neutral when duration unavailable
         }
 
-        // Album hint match boost
-        if !query.albumHint.isEmpty && !candidate.metadata.album.isEmpty {
-            let albumSim = stringSimilarity(query.albumHint, candidate.metadata.album)
-            if albumSim > 0.75 {
-                score += 0.09
-            } else if albumSim > 0.45 {
-                score += 0.04
+        // Album hint match boost (existing album tag and/or cleaned parent folder name)
+        if !candidate.metadata.album.isEmpty {
+            let tagSim = !query.albumHint.isEmpty
+                ? stringSimilarity(query.albumHint, candidate.metadata.album)
+                : 0.0
+            let folderSim = !query.folderAlbumHint.isEmpty
+                ? stringSimilarity(query.folderAlbumHint, candidate.metadata.album)
+                : 0.0
+            let bestAlbumSim = max(tagSim, folderSim)
+
+            if bestAlbumSim >= 0.80 {
+                score += 0.12
+            } else if bestAlbumSim >= 0.58 {
+                score += 0.07
+            } else if bestAlbumSim >= 0.42 {
+                score += 0.03
+            }
+
+            // Synergy when both existing album tag and folder name agree with candidate
+            if !query.albumHint.isEmpty && !query.folderAlbumHint.isEmpty && tagSim >= 0.75 && folderSim >= 0.75 {
+                score += 0.02
             }
         }
 
@@ -104,7 +118,7 @@ public enum MetadataMatcher {
         }
 
         // Penalize compilations / karaoke / tributes unless the query itself asks for them
-        let queryLower = (query.title + " " + query.artist + " " + query.albumHint).lowercased()
+        let queryLower = (query.title + " " + query.artist + " " + query.albumHint + " " + query.folderAlbumHint).lowercased()
         let candLower = (candidate.metadata.title + " " + candidate.metadata.album + " " + candidate.metadata.artist).lowercased()
 
         if candidate.isCompilation && !queryLower.contains("hits") && !queryLower.contains("compilation") {

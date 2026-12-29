@@ -110,6 +110,7 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const batchInitialDraftsRef = useRef<Map<string, AudioMetadata>>(new Map());
 
   const notify = useCallback((text: string, isError = false) => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -301,6 +302,39 @@ export default function App() {
       );
     });
 
+    const unlistenConsensus = listen<TrackLookupResult>("lookup-consensus-update", (ev) => {
+      const res = ev.payload;
+      const opts = optionsRef.current;
+      setTracks((prev) => {
+        let newlyMatched = false;
+        const next = prev.map((t) => {
+          if (t.id !== res.trackId) return t;
+          if (res.bestCandidate && res.enrichedMetadata) {
+            if (t.status.kind !== "matched") {
+              newlyMatched = true;
+            }
+            const baseDraft = batchInitialDraftsRef.current.get(t.id) ?? t.draft;
+            return {
+              ...t,
+              candidates: res.allCandidates,
+              selectedCandidateId: res.bestCandidate.id,
+              status: {
+                kind: "matched" as const,
+                confidence: res.bestCandidate.score,
+                source: res.bestCandidate.source,
+              },
+              draft: mergeMetadata(baseDraft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
+            };
+          }
+          return { ...t, candidates: res.allCandidates };
+        });
+        if (newlyMatched) {
+          setProgress((p) => ({ ...p, found: p.found + 1 }));
+        }
+        return next;
+      });
+    });
+
     const unlistenFinished = listen<boolean>("lookup-finished", (ev) => {
       setIsAutoTagging(false);
       setProgress((p) => {
@@ -317,6 +351,7 @@ export default function App() {
       unlistenDrop.then((fn) => fn());
       unlistenStart.then((fn) => fn());
       unlistenComplete.then((fn) => fn());
+      unlistenConsensus.then((fn) => fn());
       unlistenFinished.then((fn) => fn());
     };
   }, [importPaths, notify]);
@@ -328,6 +363,7 @@ export default function App() {
       if (!targets.length) return;
       setIsAutoTagging(true);
       setProgress({ done: 0, total: targets.length, found: 0 });
+      batchInitialDraftsRef.current = new Map(targets.map((t) => [t.id, t.draft]));
       const inputs = targets.map((t) => ({
         id: t.id,
         path: t.path,

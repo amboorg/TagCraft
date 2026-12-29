@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,7 +32,9 @@ static JUNK_REGEXES: Lazy<Vec<Regex>> = Lazy::new(|| {
     let patterns = [
         r"(?i)\[\s*\d{2,4}\s*k(?:bps)?\s*\]",
         r"(?i)\(\s*\d{2,4}\s*k(?:bps)?\s*\)",
-        r"(?i)\[\s*(?:flac|mp3|wav|alac|aac|ogg|hq|hd|lossless|web|cd|vinyl|24bit|16bit)[^\]]*\]",
+        r"(?i)\b(?:64|96|128|160|192|224|256|320)\s*kbps\b",
+        r"(?i)\[\s*(?:flac|mp3|wav|alac|aac|ogg|opus|hq|hd|lossless|web|web-dl|cd|cd-rip|vinyl|24\s*bit|16\s*bit|v0|v2|cbr|vbr)[^\]]*\]",
+        r"(?i)\(\s*(?:flac|mp3|wav|alac|aac|ogg|opus|lossless|web|web-dl|cd|cd-rip|vinyl|24\s*bit|16\s*bit|v0|v2|cbr|vbr)(?:\s+[^\)]*)?\s*\)",
         r"(?i)\(\s*(?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|hq|hd|audio|video|visualizer|full\s*version)\s*\)",
         r"(?i)\[\s*(?:official\s*(?:music\s*)?video|official\s*audio|lyric\s*video|lyrics|hq|hd)\s*\]",
         r"(?i)(?:https?://)?(?:www\.)?[a-z0-9\-]+\.(?:net|com|ru|org|me|cc|fm|mp3|club|info)\b",
@@ -56,14 +57,35 @@ static FEAT_RE: Lazy<Regex> =
 static NON_ALNUM_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"[^\p{L}\p{N}\s]").unwrap());
 static MULTISPACE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s{2,}").unwrap());
-static FOLDER_YEAR_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?:\(|\[|^)\s*((?:19|20)\d{2})\s*(?:\)|\]|\s*[\-\.]\s*)").unwrap());
+static FOLDER_YEAR_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?:\(|\[|^)\s*((?:19|20)\d{2})\s*(?:\)|\]|\s*[\-\.]\s*)|\s*[\-\.]\s*((?:19|20)\d{2})\s*$").unwrap()
+});
+static LEADING_YEAR_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^((?:19|20)\d{2})\s*[\-\.]\s*(.+)$").unwrap());
+static DISC_FOLDER_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^(?:cd|disc|disk)\s*\d{1,2}$").unwrap());
+
+const GENERIC_FOLDERS: &[&str] = &[
+    "music", "downloads", "desktop", "documents", "songs", "tracks", "audio", "mp3", "flac",
+    "new folder", "untitled", "untitled folder", "singles", "favorites", "favourites",
+    "playlist", "playlists", "unsorted", "misc", "other", "media", "library", "itunes",
+    "albums", "artists", "collections", "mix", "mixes", "downloaded", "unknown album",
+    "новая папка", "музыка", "загрузки", "рабочий стол", "избранное", "плейлист",
+    "треки", "песни", "альбомы", "сборник", "разное", "разные", "various", "unknown",
+    "inbox", "tmp", "temp",
+];
+
+fn is_generic_name(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    lower.is_empty() || GENERIC_FOLDERS.contains(&lower.as_str())
+}
 
 #[derive(Debug, Clone)]
 pub struct ParsedTrackQuery {
     pub artist: String,
     pub title: String,
     pub album_hint: String,
+    pub folder_album_hint: String,
 }
 
 impl ParsedTrackQuery {
@@ -81,6 +103,7 @@ impl ParsedTrackQuery {
             .chars()
             .chain(self.title.chars())
             .chain(self.album_hint.chars())
+            .chain(self.folder_album_hint.chars())
             .any(|c| ('\u{0400}'..='\u{04FF}').contains(&c))
     }
 }
@@ -127,40 +150,87 @@ pub fn parse_filename(raw_name: &str) -> (String, String) {
     }
 }
 
-fn parse_parent_folder(path_str: &str) -> (String, String) {
-    let generic = [
-        "music", "downloads", "desktop", "documents", "songs", "tracks", "audio", "mp3", "flac",
-        "new folder", "новая папка", "музыка", "загрузки", "рабочий стол", "треки", "песни",
-        "альбомы", "сборник", "разное", "various", "unknown", "inbox", "tmp", "temp",
-    ];
-    let p = Path::new(path_str);
-    let parent = p
-        .parent()
-        .and_then(|d| d.file_name())
-        .map(|s| clean_string(&s.to_string_lossy()))
-        .unwrap_or_default();
-    if parent.is_empty() || generic.contains(&parent.to_lowercase().as_str()) {
+pub fn parent_directory_key(path_str: &str) -> String {
+    let normalized = path_str.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    match trimmed.rfind('/') {
+        Some(idx) if idx > 0 => trimmed[..idx].to_lowercase(),
+        Some(_) => "/".to_string(),
+        None => String::new(),
+    }
+}
+
+fn dir_segments_for_file(path_str: &str) -> Vec<String> {
+    let normalized = path_str.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    let Some(idx) = trimmed.rfind('/') else {
+        return Vec::new();
+    };
+    trimmed[..idx]
+        .split('/')
+        .filter(|s| !s.is_empty() && !s.ends_with(':'))
+        .map(|s| s.to_string())
+        .collect()
+}
+
+pub fn parse_parent_folder(path_str: &str) -> (String, String) {
+    let mut dirs = dir_segments_for_file(path_str);
+    if let Some(last) = dirs.last() {
+        if DISC_FOLDER_RE.is_match(last.trim()) && dirs.len() >= 2 {
+            dirs.pop();
+        }
+    }
+
+    let Some(raw_parent) = dirs.last() else {
+        return (String::new(), String::new());
+    };
+    let parent = clean_string(raw_parent);
+    if is_generic_name(&parent) {
         return (String::new(), String::new());
     }
-    let folder = FOLDER_YEAR_RE
-        .replace_all(&parent, " ")
+
+    let folder = MULTISPACE_RE
+        .replace_all(&FOLDER_YEAR_RE.replace_all(&parent, " "), " ")
         .trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '.'))
         .to_string();
-    if let Some((a, alb)) = split_artist_title(&folder) {
-        return (a, alb);
+
+    if is_generic_name(&folder) {
+        return (String::new(), String::new());
     }
-    let grand = p
-        .parent()
-        .and_then(|d| d.parent())
-        .and_then(|d| d.file_name())
-        .map(|s| clean_string(&s.to_string_lossy()))
-        .unwrap_or_default();
-    let artist = if !grand.is_empty() && !generic.contains(&grand.to_lowercase().as_str()) {
+
+    if let Some((a, mut alb)) = split_artist_title(&folder) {
+        if let Some(caps) = LEADING_YEAR_RE.captures(&alb.clone()) {
+            if let Some(rem) = caps.get(2) {
+                alb = rem
+                    .as_str()
+                    .trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '.'))
+                    .to_string();
+            }
+        }
+        let valid_album = if is_generic_name(&alb) {
+            String::new()
+        } else {
+            alb
+        };
+        return (a, valid_album);
+    }
+
+    let grand = if dirs.len() >= 2 {
+        clean_string(&dirs[dirs.len() - 2])
+    } else {
+        String::new()
+    };
+    let artist = if !is_generic_name(&grand) {
         grand
     } else {
         String::new()
     };
     (artist, folder)
+}
+
+pub fn extract_folder_album_hint_from_dir(dir_path: &str) -> String {
+    let synthetic = format!("{}/track.audio", dir_path.trim_end_matches(&['/', '\\'][..]));
+    parse_parent_folder(&synthetic).1
 }
 
 pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
@@ -172,19 +242,26 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
                     artist: a,
                     title: t,
                     album_hint: String::new(),
+                    folder_album_hint: String::new(),
                 };
             }
             return ParsedTrackQuery {
                 artist: String::new(),
                 title: trimmed.to_string(),
                 album_hint: String::new(),
+                folder_album_hint: String::new(),
             };
         }
     }
 
     let tag_artist = clean_string(&input.current.artist);
     let tag_title = clean_string(&input.current.title);
-    let tag_album = clean_string(&input.current.album);
+    let raw_tag_album = clean_string(&input.current.album);
+    let tag_album = if is_generic_name(&raw_tag_album) {
+        String::new()
+    } else {
+        raw_tag_album
+    };
     let (file_artist, file_title) = parse_filename(&input.file_base_name);
     let (folder_artist, folder_album) = parse_parent_folder(&input.path);
 
@@ -201,7 +278,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
     let album_hint = if !tag_album.is_empty() {
         tag_album
     } else {
-        folder_album
+        folder_album.clone()
     };
 
     if artist.is_empty() {
@@ -221,6 +298,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
         artist,
         title,
         album_hint,
+        folder_album_hint: folder_album,
     }
 }
 
@@ -296,9 +374,9 @@ pub fn score_candidate(
     };
 
     let mut score = if !query.artist.is_empty() {
-        title_sim * 0.52 + artist_sim * 0.36
+        title_sim * 0.46 + artist_sim * 0.30
     } else {
-        title_sim * 0.75 + artist_sim * 0.13
+        title_sim * 0.64 + artist_sim * 0.12
     };
 
     if track_duration > 10.0 {
@@ -306,9 +384,9 @@ pub fn score_candidate(
             if cd > 10.0 {
                 let diff = (track_duration - cd).abs();
                 if diff <= 2.5 {
-                    score += 0.12;
+                    score += 0.10;
                 } else if diff <= 6.0 {
-                    score += 0.08;
+                    score += 0.07;
                 } else if diff <= 14.0 {
                     score += 0.03;
                 } else if diff > 35.0 {
@@ -324,12 +402,33 @@ pub fn score_candidate(
         score += 0.04;
     }
 
-    if !query.album_hint.is_empty() && !cand.metadata.album.is_empty() {
-        let alb_sim = string_similarity(&query.album_hint, &cand.metadata.album);
-        if alb_sim > 0.75 {
-            score += 0.09;
-        } else if alb_sim > 0.45 {
-            score += 0.04;
+    if !cand.metadata.album.is_empty() {
+        let tag_sim = if !query.album_hint.is_empty() {
+            string_similarity(&query.album_hint, &cand.metadata.album)
+        } else {
+            0.0
+        };
+        let folder_sim = if !query.folder_album_hint.is_empty() {
+            string_similarity(&query.folder_album_hint, &cand.metadata.album)
+        } else {
+            0.0
+        };
+        let best_alb_sim = tag_sim.max(folder_sim);
+
+        if best_alb_sim >= 0.80 {
+            score += 0.12;
+        } else if best_alb_sim >= 0.58 {
+            score += 0.07;
+        } else if best_alb_sim >= 0.42 {
+            score += 0.03;
+        }
+
+        if !query.album_hint.is_empty()
+            && !query.folder_album_hint.is_empty()
+            && tag_sim >= 0.75
+            && folder_sim >= 0.75
+        {
+            score += 0.02;
         }
     }
 
@@ -337,7 +436,11 @@ pub fn score_candidate(
         score += 0.02;
     }
 
-    let q_lower = format!("{} {} {}", query.title, query.artist, query.album_hint).to_lowercase();
+    let q_lower = format!(
+        "{} {} {} {}",
+        query.title, query.artist, query.album_hint, query.folder_album_hint
+    )
+    .to_lowercase();
     let c_lower = format!(
         "{} {} {}",
         cand.metadata.title, cand.metadata.album, cand.metadata.artist
@@ -934,6 +1037,465 @@ pub async fn lookup_single(
     }
 }
 
+#[derive(Default)]
+struct AlbumGroupStats {
+    win_count: usize,
+    non_compilation_wins: usize,
+    score_sum: f64,
+    folder_candidate_track_count: usize,
+    display_counts: HashMap<String, (usize, f64)>,
+}
+
+/// Post-processes batch lookup results grouped by parent directory so tracks in an album folder
+/// converge on the dominant album release and share the same cover art, while preserving all
+/// alternative candidates for 1-click switching.
+/// Returns indices of modified results.
+pub async fn apply_album_consensus(
+    inputs: &[LookupTrackInput],
+    results: &mut [TrackLookupResult],
+    options: &AutoTagOptions,
+    allow_network: bool,
+) -> Vec<usize> {
+    if results.len() < 2 {
+        return Vec::new();
+    }
+
+    let input_by_id: HashMap<&str, &LookupTrackInput> =
+        inputs.iter().map(|i| (i.id.as_str(), i)).collect();
+
+    let mut groups_by_dir: HashMap<String, (String, Vec<usize>)> = HashMap::new();
+    for (idx, res) in results.iter().enumerate() {
+        let Some(inp) = input_by_id.get(res.track_id.as_str()) else {
+            continue;
+        };
+        let dir_key = parent_directory_key(&inp.path);
+        let raw_dir = {
+            let norm = inp.path.replace('\\', "/");
+            let trimmed = norm.trim_end_matches('/');
+            match trimmed.rfind('/') {
+                Some(pos) if pos > 0 => trimmed[..pos].to_string(),
+                _ => String::new(),
+            }
+        };
+        groups_by_dir
+            .entry(dir_key)
+            .or_insert_with(|| (raw_dir, Vec::new()))
+            .1
+            .push(idx);
+    }
+
+    let min_acceptable_score = (options.minimum_confidence - 0.15).max(0.30);
+    let mut changed_indices = Vec::new();
+
+    for (_dir_key, (raw_dir, group_indices)) in groups_by_dir {
+        if group_indices.len() < 2 {
+            continue;
+        }
+
+        let folder_album_hint = extract_folder_album_hint_from_dir(&raw_dir);
+        let mut stats_by_norm: HashMap<String, AlbumGroupStats> = HashMap::new();
+
+        for &idx in &group_indices {
+            let res = &results[idx];
+            if let Some(best) = &res.best_candidate {
+                let norm = normalize_for_match(&best.metadata.album);
+                if !norm.is_empty() {
+                    let st = stats_by_norm.entry(norm).or_default();
+                    st.win_count += 1;
+                    if !best.is_compilation {
+                        st.non_compilation_wins += 1;
+                    }
+                    st.score_sum += best.score;
+                    let entry = st
+                        .display_counts
+                        .entry(best.metadata.album.clone())
+                        .or_insert((0, 0.0));
+                    entry.0 += 1;
+                    entry.1 = entry.1.max(best.score);
+                }
+            }
+
+            if !folder_album_hint.is_empty() {
+                let mut seen_norms = HashSet::new();
+                for cand in &res.all_candidates {
+                    if cand.score < min_acceptable_score {
+                        continue;
+                    }
+                    let norm = normalize_for_match(&cand.metadata.album);
+                    if norm.is_empty() {
+                        continue;
+                    }
+                    if string_similarity(&cand.metadata.album, &folder_album_hint) >= 0.78
+                        && seen_norms.insert(norm.clone())
+                    {
+                        let st = stats_by_norm.entry(norm).or_default();
+                        st.folder_candidate_track_count += 1;
+                        let entry = st
+                            .display_counts
+                            .entry(cand.metadata.album.clone())
+                            .or_insert((0, 0.0));
+                        entry.0 += 1;
+                        entry.1 = entry.1.max(cand.score);
+                    }
+                }
+            }
+        }
+
+        if stats_by_norm.is_empty() {
+            continue;
+        }
+
+        let mut ranked_winners: Vec<(&String, &AlbumGroupStats)> = stats_by_norm
+            .iter()
+            .filter(|(_, st)| st.win_count > 0)
+            .collect();
+        ranked_winners.sort_by(|a, b| {
+            b.1.win_count
+                .cmp(&a.1.win_count)
+                .then_with(|| b.1.non_compilation_wins.cmp(&a.1.non_compilation_wins))
+                .then_with(|| {
+                    b.1.score_sum
+                        .partial_cmp(&a.1.score_sum)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+
+        let mut consensus_norm: Option<String> = None;
+
+        // 1. Check folder-name matching album (at least 2 tracks in folder have it as a viable candidate)
+        if !folder_album_hint.is_empty() {
+            let mut folder_matches: Vec<(&String, &AlbumGroupStats)> = stats_by_norm
+                .iter()
+                .filter(|(_, st)| st.folder_candidate_track_count >= 2)
+                .collect();
+            folder_matches.sort_by(|a, b| {
+                b.1.win_count
+                    .cmp(&a.1.win_count)
+                    .then_with(|| {
+                        b.1.folder_candidate_track_count
+                            .cmp(&a.1.folder_candidate_track_count)
+                    })
+                    .then_with(|| {
+                        b.1.score_sum
+                            .partial_cmp(&a.1.score_sum)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+            });
+
+            if let Some((top_key, top_st)) = folder_matches.first() {
+                let top_other_wins = ranked_winners
+                    .iter()
+                    .find(|(k, _)| *k != *top_key)
+                    .map(|(_, st)| st.win_count)
+                    .unwrap_or(0);
+                if top_st.win_count >= 1 || top_other_wins * 2 <= group_indices.len() {
+                    consensus_norm = Some((*top_key).clone());
+                }
+            }
+        }
+
+        // 2. Otherwise require plurality winner: >= 2 tracks AND >= 40% of folder AND strict plurality
+        if consensus_norm.is_none() {
+            if let Some((top_key, top_st)) = ranked_winners.first() {
+                let meets_min = top_st.win_count >= 2;
+                let meets_ratio = top_st.win_count * 5 >= group_indices.len() * 2;
+                let second_wins = ranked_winners
+                    .get(1)
+                    .map(|(_, st)| st.win_count)
+                    .unwrap_or(0);
+                if meets_min && meets_ratio && top_st.win_count > second_wins {
+                    consensus_norm = Some((*top_key).clone());
+                }
+            }
+        }
+
+        let Some(chosen_norm) = consensus_norm else {
+            continue;
+        };
+
+        let consensus_display_album = stats_by_norm
+            .get(&chosen_norm)
+            .and_then(|st| {
+                st.display_counts
+                    .iter()
+                    .max_by(|a, b| {
+                        a.1 .0
+                            .cmp(&b.1 .0)
+                            .then_with(|| {
+                                a.1 .1
+                                    .partial_cmp(&b.1 .1)
+                                    .unwrap_or(std::cmp::Ordering::Equal)
+                            })
+                    })
+                    .map(|(k, _)| k.clone())
+            })
+            .unwrap_or_default();
+
+        let is_album_match = |album: &str| -> bool {
+            let norm = normalize_for_match(album);
+            if !norm.is_empty() && norm == chosen_norm {
+                return true;
+            }
+            !album.is_empty()
+                && !consensus_display_album.is_empty()
+                && string_similarity(album, &consensus_display_album) >= 0.85
+        };
+
+        let mut artwork_votes: HashMap<String, (ArtworkPayload, usize, f64)> = HashMap::new();
+        let mut artwork_url_votes: HashMap<String, (usize, f64)> = HashMap::new();
+        let mut year_votes: HashMap<String, usize> = HashMap::new();
+        let mut album_artist_votes: HashMap<String, usize> = HashMap::new();
+
+        for &idx in &group_indices {
+            let res = &results[idx];
+            if let Some(best) = &res.best_candidate {
+                if is_album_match(&best.metadata.album) {
+                    if let Some(art) = res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()) {
+                        let entry = artwork_votes
+                            .entry(art.content_hash.clone())
+                            .or_insert_with(|| (art.clone(), 0, 0.0));
+                        entry.1 += 1;
+                        entry.2 = entry.2.max(best.score);
+                    }
+                    if let Some(url) = &best.artwork_url {
+                        let entry = artwork_url_votes.entry(url.clone()).or_insert((0, 0.0));
+                        entry.0 += 1;
+                        entry.1 = entry.1.max(best.score);
+                    }
+                    let y = res
+                        .enriched_metadata
+                        .as_ref()
+                        .filter(|m| !m.year.is_empty())
+                        .map(|m| m.year.as_str())
+                        .unwrap_or(best.metadata.year.as_str());
+                    if !y.is_empty() {
+                        *year_votes.entry(y.to_string()).or_insert(0) += 1;
+                    }
+                    let aa = res
+                        .enriched_metadata
+                        .as_ref()
+                        .filter(|m| !m.album_artist.is_empty())
+                        .map(|m| m.album_artist.as_str())
+                        .unwrap_or(best.metadata.album_artist.as_str());
+                    if !aa.is_empty() {
+                        *album_artist_votes.entry(aa.to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+
+        if artwork_url_votes.is_empty() {
+            for &idx in &group_indices {
+                for cand in &results[idx].all_candidates {
+                    if cand.score >= min_acceptable_score && is_album_match(&cand.metadata.album) {
+                        if let Some(url) = &cand.artwork_url {
+                            let entry = artwork_url_votes.entry(url.clone()).or_insert((0, 0.0));
+                            entry.0 += 1;
+                            entry.1 = entry.1.max(cand.score);
+                        }
+                        if !cand.metadata.year.is_empty() {
+                            *year_votes.entry(cand.metadata.year.clone()).or_insert(0) += 1;
+                        }
+                        if !cand.metadata.album_artist.is_empty() {
+                            *album_artist_votes
+                                .entry(cand.metadata.album_artist.clone())
+                                .or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut consensus_artwork: Option<ArtworkPayload> = artwork_votes
+            .into_values()
+            .max_by(|a, b| {
+                a.1.cmp(&b.1).then_with(|| {
+                    a.2.partial_cmp(&b.2)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            })
+            .map(|(art, _, _)| art);
+
+        let consensus_artwork_url: Option<String> = artwork_url_votes
+            .into_iter()
+            .max_by(|a, b| {
+                a.1 .0.cmp(&b.1 .0).then_with(|| {
+                    a.1 .1
+                        .partial_cmp(&b.1 .1)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+            })
+            .map(|(url, _)| url);
+
+        let consensus_year = year_votes
+            .into_iter()
+            .max_by_key(|(_, c)| *c)
+            .map(|(y, _)| y)
+            .unwrap_or_default();
+        let consensus_album_artist = album_artist_votes
+            .into_iter()
+            .max_by_key(|(_, c)| *c)
+            .map(|(aa, _)| aa)
+            .unwrap_or_default();
+
+        if options.fetch_artwork && consensus_artwork.is_none() && allow_network {
+            if let Some(url) = &consensus_artwork_url {
+                consensus_artwork = fetch_artwork(url).await;
+            }
+        }
+
+        let matches_consensus = |cand: &SearchCandidate| -> bool {
+            if is_album_match(&cand.metadata.album) {
+                return true;
+            }
+            if let (Some(c_url), Some(cand_url)) = (&consensus_artwork_url, &cand.artwork_url) {
+                if c_url == cand_url {
+                    return true;
+                }
+            }
+            false
+        };
+
+        for &idx in &group_indices {
+            let already_aligned = results[idx]
+                .best_candidate
+                .as_ref()
+                .map(|b| matches_consensus(b))
+                .unwrap_or(false);
+
+            if already_aligned {
+                let mut did_modify = false;
+                if let Some(meta) = results[idx].enriched_metadata.as_mut() {
+                    if options.fetch_artwork {
+                        if let Some(shared_art) = &consensus_artwork {
+                            if meta.artwork.as_ref() != Some(shared_art) {
+                                meta.artwork = Some(shared_art.clone());
+                                did_modify = true;
+                            }
+                        }
+                    }
+                    if !consensus_display_album.is_empty()
+                        && normalize_for_match(&meta.album) == chosen_norm
+                        && meta.album != consensus_display_album
+                    {
+                        meta.album = consensus_display_album.clone();
+                        did_modify = true;
+                    }
+                }
+                if did_modify {
+                    changed_indices.push(idx);
+                }
+                continue;
+            }
+
+            // Outlier track: find best matching candidate in its candidate list
+            let chosen_cand_idx = results[idx]
+                .all_candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.score >= min_acceptable_score && matches_consensus(c))
+                .max_by(|(_, lhs), (_, rhs)| {
+                    let lhs_art = consensus_artwork_url.is_some()
+                        && lhs.artwork_url == consensus_artwork_url;
+                    let rhs_art = consensus_artwork_url.is_some()
+                        && rhs.artwork_url == consensus_artwork_url;
+                    lhs_art.cmp(&rhs_art).then_with(|| {
+                        lhs.score
+                            .partial_cmp(&rhs.score)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                })
+                .map(|(i, _)| i);
+
+            let Some(cand_idx) = chosen_cand_idx else {
+                continue;
+            };
+
+            // Promote matching candidate to #1 without deleting any other candidates
+            let promoted = results[idx].all_candidates.remove(cand_idx);
+            results[idx].all_candidates.insert(0, promoted.clone());
+
+            let mut meta = promoted.metadata.clone();
+            for alt in &results[idx].all_candidates {
+                if alt.id == promoted.id || alt.score < promoted.score - 0.12 {
+                    continue;
+                }
+                if meta.year.is_empty() && !alt.metadata.year.is_empty() {
+                    meta.year = alt.metadata.year.clone();
+                }
+                if meta.genre.is_empty() && !alt.metadata.genre.is_empty() {
+                    meta.genre = alt.metadata.genre.clone();
+                }
+                if meta.bpm.is_empty() && !alt.metadata.bpm.is_empty() {
+                    meta.bpm = alt.metadata.bpm.clone();
+                }
+                if meta.isrc.is_empty() && !alt.metadata.isrc.is_empty() {
+                    meta.isrc = alt.metadata.isrc.clone();
+                }
+                if meta.track_number.is_empty() && !alt.metadata.track_number.is_empty() {
+                    meta.track_number = alt.metadata.track_number.clone();
+                }
+                if meta.track_total.is_empty() && !alt.metadata.track_total.is_empty() {
+                    meta.track_total = alt.metadata.track_total.clone();
+                }
+                if meta.album_artist.is_empty() && !alt.metadata.album_artist.is_empty() {
+                    meta.album_artist = alt.metadata.album_artist.clone();
+                }
+            }
+
+            if allow_network
+                && promoted.source == "Deezer"
+                && (meta.year.is_empty() || meta.genre.is_empty() || meta.bpm.is_empty())
+            {
+                enrich_deezer(&mut meta, &promoted.id, promoted.release_id.as_deref()).await;
+            }
+
+            if !consensus_display_album.is_empty()
+                && (meta.album.is_empty() || normalize_for_match(&meta.album) == chosen_norm)
+            {
+                meta.album = consensus_display_album.clone();
+            }
+            if meta.year.is_empty() && !consensus_year.is_empty() {
+                meta.year = consensus_year.clone();
+            }
+            if meta.album_artist.is_empty() && !consensus_album_artist.is_empty() {
+                meta.album_artist = consensus_album_artist.clone();
+            }
+
+            if options.fetch_artwork {
+                if let Some(shared_art) = &consensus_artwork {
+                    meta.artwork = Some(shared_art.clone());
+                } else if allow_network {
+                    let mut urls: Vec<String> = Vec::new();
+                    if let Some(u) = &promoted.artwork_url {
+                        urls.push(u.clone());
+                    }
+                    for c in &results[idx].all_candidates {
+                        if let Some(u) = &c.artwork_url {
+                            if !urls.contains(u) {
+                                urls.push(u.clone());
+                            }
+                        }
+                    }
+                    for u in urls {
+                        if let Some(art) = fetch_artwork(&u).await {
+                            meta.artwork = Some(art);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            results[idx].best_candidate = Some(promoted);
+            results[idx].enriched_metadata = Some(meta);
+            results[idx].error_message = None;
+            changed_indices.push(idx);
+        }
+    }
+
+    changed_indices
+}
+
 pub async fn search_cover_gallery(query: &str) -> Vec<CoverArtOption> {
     let q = query.trim();
     if q.is_empty() {
@@ -1159,4 +1721,490 @@ struct MBTrackNum {
 struct MBTag {
     count: Option<i64>,
     name: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_artwork(tag: &str) -> ArtworkPayload {
+        ArtworkPayload {
+            data_url: format!("data:image/jpeg;base64,{}", tag),
+            mime_type: "image/jpeg".into(),
+            width: 1000,
+            height: 1000,
+            byte_size: 4096,
+            content_hash: format!("hash-{}", tag),
+        }
+    }
+
+    fn make_input(id: &str, path: &str, title: &str, artist: &str, album: &str) -> LookupTrackInput {
+        let mut current = AudioMetadata::default();
+        current.title = title.into();
+        current.artist = artist.into();
+        current.album = album.into();
+        LookupTrackInput {
+            id: id.into(),
+            path: path.into(),
+            file_base_name: format!("{} - {}", artist, title),
+            duration: 240.0,
+            current,
+            custom_query: None,
+        }
+    }
+
+    fn make_candidate(
+        id: &str,
+        source: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        year: &str,
+        artwork_url: Option<&str>,
+        score: f64,
+        is_compilation: bool,
+    ) -> SearchCandidate {
+        let mut meta = AudioMetadata::default();
+        meta.title = title.into();
+        meta.artist = artist.into();
+        meta.album = album.into();
+        meta.album_artist = artist.into();
+        meta.year = year.into();
+        SearchCandidate {
+            id: id.into(),
+            source: source.into(),
+            metadata: meta,
+            artwork_url: artwork_url.map(|s| s.to_string()),
+            thumbnail_url: artwork_url.map(|s| s.to_string()),
+            duration: Some(240.0),
+            score,
+            release_id: None,
+            is_compilation,
+        }
+    }
+
+    #[test]
+    fn folder_parsing_cleans_junk_and_ignores_generic_folders() {
+        let (artist, album) = parse_parent_folder(
+            r"C:\Audio\Daft Punk - Random Access Memories (2013) [FLAC 24bit] 320kbps\01 - Give Life Back to Music.flac",
+        );
+        assert_eq!(artist, "Daft Punk");
+        assert_eq!(album, "Random Access Memories");
+
+        let (artist2, album2) =
+            parse_parent_folder("/audio/Radiohead - 1997 - OK Computer (FLAC)/01.flac");
+        assert_eq!(artist2, "Radiohead");
+        assert_eq!(album2, "OK Computer");
+
+        let (artist3, album3) =
+            parse_parent_folder(r"D:\Library\Pink Floyd - The Wall (1979)\CD1\01.flac");
+        assert_eq!(artist3, "Pink Floyd");
+        assert_eq!(album3, "The Wall");
+
+        for generic in ["Downloads", "Desktop", "Music", "Temp", "New Folder"] {
+            let (_, alb) = parse_parent_folder(&format!(r"C:\Root\{}\01 - Track.mp3", generic));
+            assert!(
+                alb.is_empty(),
+                "Generic folder '{}' should not yield an album hint",
+                generic
+            );
+        }
+
+        assert_eq!(
+            clean_string("Bruno Mars - 24k Magic [320kbps]"),
+            "Bruno Mars - 24k Magic"
+        );
+    }
+
+    #[test]
+    fn album_hint_and_folder_bonus_boosts_matching_candidate() {
+        let input = make_input(
+            "t1",
+            r"C:\Library\Daft Punk - Random Access Memories (2013) [FLAC]\08 - Get Lucky.flac",
+            "Get Lucky",
+            "Daft Punk",
+            "",
+        );
+        let query = extract_query(&input);
+        assert_eq!(query.album_hint, "Random Access Memories");
+        assert_eq!(query.folder_album_hint, "Random Access Memories");
+
+        let album_cand = make_candidate(
+            "alb-1",
+            "iTunes",
+            "Get Lucky",
+            "Daft Punk",
+            "Random Access Memories",
+            "2013",
+            Some("https://example.com/ram.jpg"),
+            0.0,
+            false,
+        );
+        let single_cand = make_candidate(
+            "sng-1",
+            "iTunes",
+            "Get Lucky",
+            "Daft Punk",
+            "Get Lucky - Single",
+            "2013",
+            Some("https://example.com/single.jpg"),
+            0.0,
+            false,
+        );
+
+        let alb_score = score_candidate(&album_cand, &query, 240.0);
+        let sng_score = score_candidate(&single_cand, &query, 240.0);
+        assert!(
+            alb_score > sng_score && (alb_score - sng_score) >= 0.08,
+            "Album candidate ({}) should clearly outscore single ({})",
+            alb_score,
+            sng_score
+        );
+
+        // Existing album tag should also boost inside a generic Downloads folder
+        let tag_input = make_input(
+            "t2",
+            r"C:\Root\Downloads\08 - Get Lucky.mp3",
+            "Get Lucky",
+            "Daft Punk",
+            "Random Access Memories",
+        );
+        let tag_query = extract_query(&tag_input);
+        assert_eq!(tag_query.album_hint, "Random Access Memories");
+        assert!(tag_query.folder_album_hint.is_empty());
+
+        let tag_alb_score = score_candidate(&album_cand, &tag_query, 240.0);
+        let tag_sng_score = score_candidate(&single_cand, &tag_query, 240.0);
+        assert!(tag_alb_score > tag_sng_score);
+    }
+
+    #[tokio::test]
+    async fn six_track_album_folder_consensus_fixes_two_outliers_and_unifies_artwork() {
+        let folder = r"C:\Library\Daft Punk - Random Access Memories (2013) [FLAC]";
+        let album_art = make_artwork("ram-cover");
+        let single_art = make_artwork("single-cover");
+        let comp_art = make_artwork("hits-cover");
+
+        let titles = [
+            "Give Life Back to Music",
+            "The Game of Love",
+            "Giorgio by Moroder",
+            "Within",
+            "Instant Crush",
+            "Get Lucky",
+        ];
+
+        let inputs: Vec<LookupTrackInput> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, title)| {
+                make_input(
+                    &format!("track-{}", i + 1),
+                    &format!(r"{}\0{} - {}.flac", folder, i + 1, title),
+                    title,
+                    "Daft Punk",
+                    "",
+                )
+            })
+            .collect();
+
+        let mut results: Vec<TrackLookupResult> = Vec::new();
+
+        // 4 tracks matched the real album
+        for i in 0..4 {
+            let alb = make_candidate(
+                &format!("ram-{}", i),
+                "iTunes",
+                titles[i],
+                "Daft Punk",
+                "Random Access Memories",
+                "2013",
+                Some("https://example.com/ram-cover.jpg"),
+                0.96,
+                false,
+            );
+            let mut enriched = alb.metadata.clone();
+            enriched.artwork = Some(album_art.clone());
+            results.push(TrackLookupResult {
+                track_id: inputs[i].id.clone(),
+                best_candidate: Some(alb.clone()),
+                all_candidates: vec![alb],
+                enriched_metadata: Some(enriched),
+                error_message: None,
+            });
+        }
+
+        // Track 5 pulled from a compilation, real album is #2
+        let comp5 = make_candidate(
+            "comp-5",
+            "iTunes",
+            titles[4],
+            "Daft Punk",
+            "Summer Electronic Hits 2013",
+            "2013",
+            Some("https://example.com/hits-cover.jpg"),
+            0.90,
+            true,
+        );
+        let alb5 = make_candidate(
+            "ram-5",
+            "iTunes",
+            titles[4],
+            "Daft Punk",
+            "Random Access Memories",
+            "2013",
+            Some("https://example.com/ram-cover.jpg"),
+            0.87,
+            false,
+        );
+        let mut enr5 = comp5.metadata.clone();
+        enr5.artwork = Some(comp_art.clone());
+        results.push(TrackLookupResult {
+            track_id: inputs[4].id.clone(),
+            best_candidate: Some(comp5.clone()),
+            all_candidates: vec![comp5, alb5],
+            enriched_metadata: Some(enr5),
+            error_message: None,
+        });
+
+        // Track 6 pulled from a single, real album is #2, extra candidate #3
+        let single6 = make_candidate(
+            "single-6",
+            "iTunes",
+            titles[5],
+            "Daft Punk",
+            "Get Lucky - Single",
+            "2013",
+            Some("https://example.com/single-cover.jpg"),
+            0.92,
+            false,
+        );
+        let alb6 = make_candidate(
+            "ram-6",
+            "iTunes",
+            titles[5],
+            "Daft Punk",
+            "Random Access Memories",
+            "2013",
+            Some("https://example.com/ram-cover.jpg"),
+            0.88,
+            false,
+        );
+        let alt6 = make_candidate(
+            "alt-6",
+            "Deezer",
+            titles[5],
+            "Daft Punk",
+            "Club Anthems",
+            "2013",
+            Some("https://example.com/hits-cover.jpg"),
+            0.72,
+            true,
+        );
+        let mut enr6 = single6.metadata.clone();
+        enr6.artwork = Some(single_art.clone());
+        results.push(TrackLookupResult {
+            track_id: inputs[5].id.clone(),
+            best_candidate: Some(single6.clone()),
+            all_candidates: vec![single6, alb6, alt6],
+            enriched_metadata: Some(enr6),
+            error_message: None,
+        });
+
+        let opts = AutoTagOptions::default();
+        let changed = apply_album_consensus(&inputs, &mut results, &opts, false).await;
+        assert_eq!(changed.len(), 2);
+
+        for (idx, res) in results.iter().enumerate() {
+            assert_eq!(
+                res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()),
+                Some("Random Access Memories"),
+                "Track {} should have consensus album",
+                idx + 1
+            );
+            assert_eq!(
+                res.enriched_metadata.as_ref().map(|m| m.album.as_str()),
+                Some("Random Access Memories")
+            );
+            assert_eq!(
+                res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()),
+                Some(&album_art),
+                "Track {} should share identical consensus artwork",
+                idx + 1
+            );
+            assert_eq!(
+                res.all_candidates.first().map(|c| c.id.as_str()),
+                res.best_candidate.as_ref().map(|c| c.id.as_str())
+            );
+        }
+
+        // Alternative candidates must remain intact
+        let ids5: Vec<&str> = results[4].all_candidates.iter().map(|c| c.id.as_str()).collect();
+        let ids6: Vec<&str> = results[5].all_candidates.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids5, vec!["ram-5", "comp-5"]);
+        assert_eq!(ids6, vec!["ram-6", "single-6", "alt-6"]);
+    }
+
+    #[tokio::test]
+    async fn mixed_artist_folder_without_consensus_stays_untouched() {
+        let folder = r"C:\Library\Road Trip Mix";
+        let items = [
+            ("Artist A", "Song 1", "Album Alpha", "art1"),
+            ("Artist B", "Song 2", "Album Beta", "art2"),
+            ("Artist C", "Song 3", "Album Gamma", "art3"),
+            ("Artist D", "Song 4", "Album Delta", "art4"),
+            ("Artist E", "Song 5", "Album Epsilon", "art5"),
+            ("Artist F", "Song 6", "Album Zeta", "art6"),
+        ];
+
+        let inputs: Vec<LookupTrackInput> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (a, t, _, _))| {
+                make_input(
+                    &format!("m-{}", i),
+                    &format!(r"{}\0{} - {} - {}.mp3", folder, i + 1, a, t),
+                    t,
+                    a,
+                    "",
+                )
+            })
+            .collect();
+
+        let mut results: Vec<TrackLookupResult> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (a, t, alb, tag))| {
+                let c = make_candidate(
+                    &format!("mix-{}", i),
+                    "iTunes",
+                    t,
+                    a,
+                    alb,
+                    "2020",
+                    Some(&format!("https://example.com/{}.jpg", i)),
+                    0.93,
+                    false,
+                );
+                let mut enr = c.metadata.clone();
+                enr.artwork = Some(make_artwork(tag));
+                TrackLookupResult {
+                    track_id: inputs[i].id.clone(),
+                    best_candidate: Some(c.clone()),
+                    all_candidates: vec![c],
+                    enriched_metadata: Some(enr),
+                    error_message: None,
+                }
+            })
+            .collect();
+
+        let changed =
+            apply_album_consensus(&inputs, &mut results, &AutoTagOptions::default(), false).await;
+        assert!(changed.is_empty());
+
+        for (i, (_, _, alb, tag)) in items.iter().enumerate() {
+            assert_eq!(
+                results[i].enriched_metadata.as_ref().map(|m| m.album.as_str()),
+                Some(*alb)
+            );
+            assert_eq!(
+                results[i]
+                    .enriched_metadata
+                    .as_ref()
+                    .and_then(|m| m.artwork.as_ref()),
+                Some(&make_artwork(tag))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_name_breaks_tie_in_consensus() {
+        let folder = r"C:\Library\Daft Punk - Discovery (2001) [FLAC]";
+        let disc_art = make_artwork("discovery");
+        let hits_art = make_artwork("hits");
+
+        let inputs: Vec<LookupTrackInput> = (0..4)
+            .map(|i| {
+                make_input(
+                    &format!("d-{}", i),
+                    &format!(r"{}\0{} - Track {}.flac", folder, i + 1, i + 1),
+                    &format!("Track {}", i + 1),
+                    "Daft Punk",
+                    "",
+                )
+            })
+            .collect();
+
+        let mut results = Vec::new();
+        for i in 0..2 {
+            let disc = make_candidate(
+                &format!("disc-{}", i),
+                "iTunes",
+                &format!("Track {}", i + 1),
+                "Daft Punk",
+                "Discovery",
+                "2001",
+                Some("https://example.com/discovery.jpg"),
+                0.92,
+                false,
+            );
+            let mut enr = disc.metadata.clone();
+            enr.artwork = Some(disc_art.clone());
+            results.push(TrackLookupResult {
+                track_id: inputs[i].id.clone(),
+                best_candidate: Some(disc.clone()),
+                all_candidates: vec![disc],
+                enriched_metadata: Some(enr),
+                error_message: None,
+            });
+        }
+        for i in 2..4 {
+            let hits = make_candidate(
+                &format!("hits-{}", i),
+                "iTunes",
+                &format!("Track {}", i + 1),
+                "Daft Punk",
+                "Musique Vol. 1",
+                "2006",
+                Some("https://example.com/hits.jpg"),
+                0.91,
+                true,
+            );
+            let disc = make_candidate(
+                &format!("disc-{}", i),
+                "iTunes",
+                &format!("Track {}", i + 1),
+                "Daft Punk",
+                "Discovery",
+                "2001",
+                Some("https://example.com/discovery.jpg"),
+                0.88,
+                false,
+            );
+            let mut enr = hits.metadata.clone();
+            enr.artwork = Some(hits_art.clone());
+            results.push(TrackLookupResult {
+                track_id: inputs[i].id.clone(),
+                best_candidate: Some(hits.clone()),
+                all_candidates: vec![hits, disc],
+                enriched_metadata: Some(enr),
+                error_message: None,
+            });
+        }
+
+        let changed =
+            apply_album_consensus(&inputs, &mut results, &AutoTagOptions::default(), false).await;
+        assert_eq!(changed.len(), 2);
+
+        for res in &results {
+            assert_eq!(
+                res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()),
+                Some("Discovery")
+            );
+            assert_eq!(
+                res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()),
+                Some(&disc_art)
+            );
+        }
+    }
 }

@@ -19,12 +19,12 @@ xattr -dr com.apple.quarantine /Applications/TagCraft.app
 ```
 
 #### Manual Download
-1. Download `TagCraft-1.0.0-macOS.zip` and extract it.
+1. Download `TagCraft-1.1.0-macOS.zip` (Universal `x86_64 arm64`) and extract it.
 2. Drag `TagCraft.app` into **Applications**.
 3. On first launch (since the build is locally signed without a paid Apple Developer ID): right-click `TagCraft.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagCraft.app` in Terminal).
 
 ### Windows 10 / 11 (x64)
-1. Download the `TagCraft_1.0.0_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
+1. Download the `TagCraft_1.1.0_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
 2. Run the installer — no administrator privileges required.
 3. On first launch, Windows SmartScreen may show a warning (build without a paid EV certificate) — click **More info → Run anyway**.
 
@@ -38,21 +38,23 @@ xattr -dr com.apple.quarantine /Applications/TagCraft.app
   - `M4A / MP4 / ALAC` (`moov/udta/meta/ilst` + `covr` + `stco`/`co64` offset recalculation)
   - `WAV` (`id3 ` + `LIST/INFO`) and `AIFF` (`ID3 `)
   - `OGG Vorbis` and `Opus` (`VorbisComment`/`OpusTags` + `METADATA_BLOCK_PICTURE` + CRC-32)
-- **Fast parallel auto-lookup for 100+ tracks**:
-  - Sources: **iTunes / Apple Music** (including international & Cyrillic catalogs), **Deezer** (BPM, durations, electronic music), and **MusicBrainz + Cover Art Archive** (fallback lookup).
-  - Smart cleanup of filenames and folder names from junk (`[320kbps]`, `(Official Video)`, site URLs, etc.).
+- **Fast parallel auto-lookup for 100+ tracks (`v1.1.0`)**:
+  - **Release-First Album Lookup & Consensus**: matches album folders directly against complete releases before per-track fallback, preserves exact live volume/disc numbers (`Vol. 75`, `Disc 2`, `CD1`), tracks `Anniversary` / `Deluxe` / `Digital Deluxe` / `Remastered` / `Expanded` editions separately, and keeps unified album artwork while leaving alternatives 1 click away.
+  - Sources: **iTunes / Apple Music** (including international & Cyrillic catalogs), **Deezer** (BPM, durations, electronic music), **Discogs** (with rate limiting, `label` & `catalogNumber` tags), **MusicBrainz + Cover Art Archive**, and optional **AcoustID / Chromaprint** (`fpcalc`) audio fingerprinting.
+  - Smart 3-stage filename/folder sanitizing (`[320kbps]`, `(Official Video)`, site URLs, untagged files, and inline underscores/ampersands like `005. R_I - The Wave.flac`).
   - Duration-aware scoring with filtering for compilations, karaoke, and covers.
   - HD cover art caching (1000×1000) across entire albums.
 - **Full control before writing**:
   - Highlights every modified field before clicking **Save** (`⌘S` / `Ctrl+S`).
   - Switch between matched candidates in 1 click.
   - Built-in **HD cover art gallery** + drag & drop for custom images.
-- **Batch tools**:
+  - Built-in **Update Checker** via GitHub Releases with SemVer comparison and `brew upgrade` hint.
+- **Batch tools & Audition Bar**:
   - Batch editing for selected tracks (`⌘` / `⇧` / `⌘A`).
   - **Tags from filename** using templates.
   - **Rename files from tags** with preview.
   - Clean junk from tags and auto-number tracks (`1…N`).
-  - Built-in mini player (`Space` to preview).
+  - Redesigned full-width **Audition Bar** with interactive cached **waveform scrubbing**, hover time indicator, `total`/`-remaining` toggle, volume/mute persistence, and refreshed **Light & Dark Mode** (`Space` to play/pause).
 
 ---
 

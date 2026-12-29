@@ -18,6 +18,7 @@ public struct AutoTagOptions: Equatable, Sendable {
     public var useAcoustID: Bool = false
     public var discogsToken: String = ""
     public var acoustIDAPIKey: String = ""
+    public var bypassCache: Bool = false
     public var minimumConfidence: Double = 0.48
     public var maxConcurrency: Int = 10
 
@@ -71,10 +72,10 @@ public enum BatchAutoTagger {
             let includeAlbum = (stageIdx == 0 && !stageQuery.albumHint.isEmpty)
 
             async let itunesResults: [SearchCandidate] = options.useITunes
-                ? OnlineProviders.searchITunes(query: stageQuery, trackDuration: track.properties.duration, limit: 10, includeAlbumInTerm: includeAlbum)
+                ? OnlineProviders.searchITunes(query: stageQuery, trackDuration: track.properties.duration, limit: 10, includeAlbumInTerm: includeAlbum, bypassCache: options.bypassCache)
                 : []
             async let deezerResults: [SearchCandidate] = options.useDeezer
-                ? OnlineProviders.searchDeezer(query: stageQuery, trackDuration: track.properties.duration, limit: 10, includeAlbumInTerm: includeAlbum)
+                ? OnlineProviders.searchDeezer(query: stageQuery, trackDuration: track.properties.duration, limit: 10, includeAlbumInTerm: includeAlbum, bypassCache: options.bypassCache)
                 : []
 
             let stageHits = await (itunesResults + deezerResults)
@@ -109,7 +110,8 @@ public enum BatchAutoTagger {
             let discogsHits = await DiscogsProvider.searchTrack(
                 query: cleanStage,
                 trackDuration: track.properties.duration,
-                token: options.discogsToken
+                token: options.discogsToken,
+                bypassCache: options.bypassCache
             )
             all.append(contentsOf: discogsHits)
             all.sort { $0.score > $1.score }
@@ -119,7 +121,7 @@ public enum BatchAutoTagger {
         let topScore = all.first?.score ?? 0
         if options.useMusicBrainzFallback && topScore < 0.72 && !Task.isCancelled {
             let mbQuery = stages.last ?? query
-            let mbResults = await OnlineProviders.searchMusicBrainz(query: mbQuery, trackDuration: track.properties.duration, limit: 6)
+            let mbResults = await OnlineProviders.searchMusicBrainz(query: mbQuery, trackDuration: track.properties.duration, limit: 6, bypassCache: options.bypassCache)
             all.append(contentsOf: mbResults)
             all.sort { $0.score > $1.score }
         }
@@ -135,7 +137,8 @@ public enum BatchAutoTagger {
                 fileURL: track.url,
                 trackDuration: track.properties.duration,
                 query: query,
-                apiKey: options.acoustIDAPIKey
+                apiKey: options.acoustIDAPIKey,
+                bypassCache: options.bypassCache
             ) {
                 all.append(contentsOf: fpHits)
                 all.sort { $0.score > $1.score }
@@ -187,7 +190,8 @@ public enum BatchAutoTagger {
             fileURL: track.url,
             trackDuration: track.properties.duration,
             query: query,
-            apiKey: options.acoustIDAPIKey
+            apiKey: options.acoustIDAPIKey,
+            bypassCache: options.bypassCache
         )
 
         switch outcome {
@@ -294,12 +298,12 @@ public enum BatchAutoTagger {
         var remainingTracks: [AudioTrack] = []
         var releaseMatchedIDs = Set<UUID>()
 
-        // Phase 1: Release-First Album Lookup for non-generic album folders (>= 2 tracks)
+        // Phase 1: Release-First Album Lookup for non-generic album folders (>= 2 tracks), unifying multi-disc subfolders (CD1/Disc 2/Side A)
         if options.searchMode == .albumFirst {
             var groupsByDir: [String: [AudioTrack]] = [:]
             var dirOrder: [String] = []
             for track in tracks {
-                let dirPath = track.url.deletingLastPathComponent().standardizedFileURL.path
+                let dirPath = FilenameParser.albumGroupDirectory(for: track.url).path
                 if groupsByDir[dirPath] == nil { dirOrder.append(dirPath) }
                 groupsByDir[dirPath, default: []].append(track)
             }
@@ -328,11 +332,24 @@ public enum BatchAutoTagger {
                     await onTrackStart(track.id)
                 }
 
+                var perDiscCounts: [Int: Int] = [:]
+                var hasMultiDisc = false
+                for track in group {
+                    let q = FilenameParser.extractQuery(for: track)
+                    if let d = Int(q.discNumberHint), d > 0 {
+                        perDiscCounts[d, default: 0] += 1
+                        if d > 1 { hasMultiDisc = true }
+                    }
+                }
+                let discCount = (perDiscCounts.keys.count > 1 || hasMultiDisc) ? max(perDiscCounts.keys.count, 2) : 1
+
                 let releases = await ReleaseFirstMatcher.fetchReleasesForFolder(
                     artistHint: artistHint,
                     albumHint: albumHint,
                     trackCount: group.count,
-                    options: options
+                    options: options,
+                    discCount: discCount,
+                    perDiscTrackCounts: perDiscCounts
                 )
 
                 guard !Task.isCancelled else { return }
@@ -466,11 +483,11 @@ public enum BatchAutoTagger {
             indexByTrackID[res.trackID] = idx
         }
 
-        // Group track IDs by parent directory
+        // Group track IDs by album root directory (unifies CD1 / Disc 2 / Side A/B subfolders)
         var groupsByDir: [String: [UUID]] = [:]
         for res in results {
             guard let track = trackByID[res.trackID] else { continue }
-            let dirPath = track.url.deletingLastPathComponent().standardizedFileURL.path
+            let dirPath = FilenameParser.albumGroupDirectory(for: track.url).path
             groupsByDir[dirPath, default: []].append(res.trackID)
         }
 

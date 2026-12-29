@@ -41,7 +41,7 @@ static DISCOGS_SUFFIX_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\s*\(\d+\)\s*$").unwrap());
 
 static DISCOGS_POS_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^(\d{1,2})[\-\.](\d{1,3})$").unwrap());
+    Lazy::new(|| Regex::new(r"(?i)^(?:(?:cd|disc|disk|d)\s*)?(\d{1,2})[\-\.](\d{1,3})$").unwrap());
 
 // ============================================================================
 // 1. Discogs API + Rate Limiter (<= 55 req/min, X-Discogs-Ratelimit-Remaining, 429)
@@ -199,10 +199,20 @@ pub fn parse_discogs_duration(raw: &str) -> Option<f64> {
     }
 }
 
+#[allow(dead_code)]
 pub fn parse_discogs_position(pos: &str, fallback_index: u32) -> (u32, u32) {
+    parse_discogs_position_with_default(pos, fallback_index, 1)
+}
+
+pub fn parse_discogs_position_with_default(
+    pos: &str,
+    fallback_index: u32,
+    default_disc: u32,
+) -> (u32, u32) {
+    let base_disc = default_disc.max(1);
     let trimmed = pos.trim();
     if trimmed.is_empty() {
-        return (1, fallback_index);
+        return (base_disc, fallback_index);
     }
     if let Some(caps) = DISCOGS_POS_RE.captures(trimmed) {
         if let (Some(d), Some(t)) = (
@@ -214,10 +224,10 @@ pub fn parse_discogs_position(pos: &str, fallback_index: u32) -> (u32, u32) {
     }
     if let Ok(n) = trimmed.parse::<u32>() {
         if n > 0 {
-            return (1, n);
+            return (base_disc, n);
         }
     }
-    (1, fallback_index)
+    (base_disc, fallback_index)
 }
 
 pub fn parse_discogs_search_ids(raw: &str) -> Vec<i64> {
@@ -314,8 +324,17 @@ pub fn parse_discogs_release_detail(raw: &str) -> Option<AlbumRelease> {
 
     let mut tracks = Vec::new();
     let mut auto_num = 0u32;
+    let mut heading_disc = 1u32;
+    let mut per_heading_track = 0u32;
     for item in dto.tracklist.unwrap_or_default() {
         if let Some(ref t) = item.type_ {
+            if t.eq_ignore_ascii_case("heading") {
+                if let Some(d) = crate::lookup::parse_disc_number_from_text(&item.title) {
+                    heading_disc = d;
+                    per_heading_track = 0;
+                }
+                continue;
+            }
             if !t.is_empty() && !t.eq_ignore_ascii_case("track") {
                 continue;
             }
@@ -325,8 +344,17 @@ pub fn parse_discogs_release_detail(raw: &str) -> Option<AlbumRelease> {
             continue;
         }
         auto_num += 1;
-        let (disc_number, track_number) =
-            parse_discogs_position(item.position.as_deref().unwrap_or(""), auto_num);
+        per_heading_track += 1;
+        let fallback_idx = if heading_disc > 1 {
+            per_heading_track
+        } else {
+            auto_num
+        };
+        let (disc_number, track_number) = parse_discogs_position_with_default(
+            item.position.as_deref().unwrap_or(""),
+            fallback_idx,
+            heading_disc,
+        );
         let trk_artist = if let Some(ref ta) = item.artists {
             if !ta.is_empty() {
                 clean_discogs_artist(
@@ -368,48 +396,102 @@ pub fn parse_discogs_release_detail(raw: &str) -> Option<AlbumRelease> {
     })
 }
 
+async fn fetch_discogs_release_cached(id: i64, token: &str, bypass_cache: bool) -> Option<AlbumRelease> {
+    let key = crate::cache::make_key("discogs", "release-detail", &[&id.to_string()]);
+    let raw = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&key) {
+            hit
+        } else {
+            let rel_url = format!("https://api.discogs.com/releases/{}", id);
+            let fetched = discogs_get(&rel_url, token).await.ok()?;
+            crate::cache::shared().set(&key, &fetched);
+            fetched
+        }
+    } else {
+        let rel_url = format!("https://api.discogs.com/releases/{}", id);
+        let fetched = discogs_get(&rel_url, token).await.ok()?;
+        crate::cache::shared().set(&key, &fetched);
+        fetched
+    };
+    parse_discogs_release_detail(&raw)
+}
+
 pub async fn search_discogs_releases(
     artist: &str,
     album: &str,
     token: &str,
     max_details: usize,
+    bypass_cache: bool,
 ) -> Vec<AlbumRelease> {
     if token.trim().is_empty() {
         return Vec::new();
     }
-    let url = if !artist.is_empty() && !album.is_empty() {
-        format!(
-            "https://api.discogs.com/database/search?type=release&artist={}&release_title={}&per_page=6",
-            urlencoding::encode(artist),
-            urlencoding::encode(album)
-        )
-    } else {
-        let q = [artist, album]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if q.is_empty() {
-            return Vec::new();
+    let cache_key = crate::cache::make_key("discogs", "release-search", &[artist, album]);
+    let body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+            hit
+        } else {
+            let url = if !artist.is_empty() && !album.is_empty() {
+                format!(
+                    "https://api.discogs.com/database/search?type=release&artist={}&release_title={}&per_page=6",
+                    urlencoding::encode(artist),
+                    urlencoding::encode(album)
+                )
+            } else {
+                let q = [artist, album]
+                    .iter()
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if q.is_empty() {
+                    return Vec::new();
+                }
+                format!(
+                    "https://api.discogs.com/database/search?type=release&q={}&per_page=6",
+                    urlencoding::encode(&q)
+                )
+            };
+            let Ok(fetched) = discogs_get(&url, token).await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&cache_key, &fetched);
+            fetched
         }
-        format!(
-            "https://api.discogs.com/database/search?type=release&q={}&per_page=6",
-            urlencoding::encode(&q)
-        )
+    } else {
+        let url = if !artist.is_empty() && !album.is_empty() {
+            format!(
+                "https://api.discogs.com/database/search?type=release&artist={}&release_title={}&per_page=6",
+                urlencoding::encode(artist),
+                urlencoding::encode(album)
+            )
+        } else {
+            let q = [artist, album]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if q.is_empty() {
+                return Vec::new();
+            }
+            format!(
+                "https://api.discogs.com/database/search?type=release&q={}&per_page=6",
+                urlencoding::encode(&q)
+            )
+        };
+        let Ok(fetched) = discogs_get(&url, token).await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&cache_key, &fetched);
+        fetched
     };
 
-    let Ok(body) = discogs_get(&url, token).await else {
-        return Vec::new();
-    };
     let ids = parse_discogs_search_ids(&body);
     let mut releases = Vec::new();
     for id in ids.into_iter().take(max_details) {
-        let rel_url = format!("https://api.discogs.com/releases/{}", id);
-        if let Ok(detail_raw) = discogs_get(&rel_url, token).await {
-            if let Some(rel) = parse_discogs_release_detail(&detail_raw) {
-                releases.push(rel);
-            }
+        if let Some(rel) = fetch_discogs_release_cached(id, token, bypass_cache).await {
+            releases.push(rel);
         }
     }
     releases
@@ -419,79 +501,114 @@ pub async fn search_discogs_track(
     query: &ParsedTrackQuery,
     track_duration: f64,
     token: &str,
+    bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
     if token.trim().is_empty() {
         return Vec::new();
     }
-    let mut params = vec!["type=release".to_string(), "per_page=5".to_string()];
-    if !query.artist.is_empty() {
-        params.push(format!("artist={}", urlencoding::encode(&query.artist)));
-    }
-    if !query.title.is_empty() {
-        params.push(format!("track={}", urlencoding::encode(&query.title)));
-    }
-    if !query.album_hint.is_empty() {
-        params.push(format!(
-            "release_title={}",
-            urlencoding::encode(&query.album_hint)
-        ));
-    }
-    if query.artist.is_empty() && query.title.is_empty() {
-        let sq = query.search_query();
-        if sq.is_empty() {
-            return Vec::new();
-        }
-        params.push(format!("q={}", urlencoding::encode(&sq)));
-    }
-    let url = format!(
-        "https://api.discogs.com/database/search?{}",
-        params.join("&")
+    let cache_key = crate::cache::make_key(
+        "discogs",
+        "track-search",
+        &[&query.artist, &query.title, &query.album_hint],
     );
-    let Ok(body) = discogs_get(&url, token).await else {
-        return Vec::new();
+    let body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+            hit
+        } else {
+            let mut params = vec!["type=release".to_string(), "per_page=5".to_string()];
+            if !query.artist.is_empty() {
+                params.push(format!("artist={}", urlencoding::encode(&query.artist)));
+            }
+            if !query.title.is_empty() {
+                params.push(format!("track={}", urlencoding::encode(&query.title)));
+            }
+            if !query.album_hint.is_empty() {
+                params.push(format!(
+                    "release_title={}",
+                    urlencoding::encode(&query.album_hint)
+                ));
+            }
+            if query.artist.is_empty() && query.title.is_empty() {
+                let sq = query.search_query();
+                if sq.is_empty() {
+                    return Vec::new();
+                }
+                params.push(format!("q={}", urlencoding::encode(&sq)));
+            }
+            let url = format!("https://api.discogs.com/database/search?{}", params.join("&"));
+            let Ok(fetched) = discogs_get(&url, token).await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&cache_key, &fetched);
+            fetched
+        }
+    } else {
+        let mut params = vec!["type=release".to_string(), "per_page=5".to_string()];
+        if !query.artist.is_empty() {
+            params.push(format!("artist={}", urlencoding::encode(&query.artist)));
+        }
+        if !query.title.is_empty() {
+            params.push(format!("track={}", urlencoding::encode(&query.title)));
+        }
+        if !query.album_hint.is_empty() {
+            params.push(format!(
+                "release_title={}",
+                urlencoding::encode(&query.album_hint)
+            ));
+        }
+        if query.artist.is_empty() && query.title.is_empty() {
+            let sq = query.search_query();
+            if sq.is_empty() {
+                return Vec::new();
+            }
+            params.push(format!("q={}", urlencoding::encode(&sq)));
+        }
+        let url = format!("https://api.discogs.com/database/search?{}", params.join("&"));
+        let Ok(fetched) = discogs_get(&url, token).await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&cache_key, &fetched);
+        fetched
     };
     let ids = parse_discogs_search_ids(&body);
     let mut out = Vec::new();
     for id in ids.into_iter().take(2) {
-        let rel_url = format!("https://api.discogs.com/releases/{}", id);
-        if let Ok(detail_raw) = discogs_get(&rel_url, token).await {
-            if let Some(rel) = parse_discogs_release_detail(&detail_raw) {
-                let total = rel.tracks.len();
-                for trk in &rel.tracks {
-                    let mut meta = AudioMetadata::default();
-                    meta.title = trk.title.clone();
-                    meta.artist = if trk.artist.is_empty() {
-                        rel.artist.clone()
-                    } else {
-                        trk.artist.clone()
-                    };
-                    meta.album = rel.title.clone();
-                    meta.album_artist = rel.artist.clone();
-                    meta.year = rel.year.clone();
-                    meta.genre = rel.genre.clone();
-                    meta.label = rel.label.clone();
-                    meta.catalog_number = rel.catalog_number.clone();
-                    meta.track_number = trk.track_number.to_string();
-                    if total > 0 {
-                        meta.track_total = total.to_string();
-                    }
-                    if trk.disc_number > 1 {
-                        meta.disc_number = trk.disc_number.to_string();
-                    }
-                    let mut cand = SearchCandidate {
-                        id: format!("{}-t{}-{}", rel.id, trk.disc_number, trk.track_number),
-                        source: "Discogs".into(),
-                        metadata: meta,
-                        artwork_url: rel.artwork_url.clone(),
-                        thumbnail_url: rel.thumbnail_url.clone(),
-                        duration: trk.duration,
-                        score: 0.0,
-                        release_id: Some(rel.id.clone()),
-                        is_compilation: rel.is_compilation,
-                    };
-                    cand.score = score_candidate(&cand, query, track_duration);
-                    out.push(cand);
+        if let Some(rel) = fetch_discogs_release_cached(id, token, bypass_cache).await {
+            let total = rel.tracks.len();
+            for trk in &rel.tracks {
+                let mut meta = AudioMetadata::default();
+                meta.title = trk.title.clone();
+                meta.artist = if trk.artist.is_empty() {
+                    rel.artist.clone()
+                } else {
+                    trk.artist.clone()
+                };
+                meta.album = rel.title.clone();
+                meta.album_artist = rel.artist.clone();
+                meta.year = rel.year.clone();
+                meta.genre = rel.genre.clone();
+                meta.label = rel.label.clone();
+                meta.catalog_number = rel.catalog_number.clone();
+                meta.track_number = trk.track_number.to_string();
+                if total > 0 {
+                    meta.track_total = total.to_string();
                 }
+                if trk.disc_number > 1 {
+                    meta.disc_number = trk.disc_number.to_string();
+                }
+                let mut cand = SearchCandidate {
+                    id: format!("{}-t{}-{}", rel.id, trk.disc_number, trk.track_number),
+                    source: "Discogs".into(),
+                    metadata: meta,
+                    artwork_url: rel.artwork_url.clone(),
+                    thumbnail_url: rel.thumbnail_url.clone(),
+                    duration: trk.duration,
+                    score: 0.0,
+                    release_id: Some(rel.id.clone()),
+                    is_compilation: rel.is_compilation,
+                };
+                cand.score = score_candidate(&cand, query, track_duration);
+                out.push(cand);
             }
         }
     }
@@ -777,6 +894,7 @@ pub async fn lookup_acoustid_track(
     query: &ParsedTrackQuery,
     api_key: &str,
     fpcalc_override: Option<&str>,
+    bypass_cache: bool,
 ) -> AcoustIdOutcome {
     let clean_key = api_key.trim();
     if clean_key.is_empty() {
@@ -813,30 +931,68 @@ pub async fn lookup_acoustid_track(
         return AcoustIdOutcome::Failed("Failed to parse fpcalc output".into());
     };
 
-    {
-        let mut last = ACOUSTID_LAST_REQ.lock().await;
-        let elapsed = last.elapsed();
-        let min_gap = Duration::from_millis(350);
-        if elapsed < min_gap {
-            tokio::time::sleep(min_gap - elapsed).await;
-        }
-        *last = Instant::now();
-    }
+    let rounded_dur = (fp.duration.round() as u64).to_string();
+    let cache_key = crate::cache::make_key("acoustid", "lookup", &[&rounded_dur, &fp.fingerprint]);
+    let body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+            hit
+        } else {
+            {
+                let mut last = ACOUSTID_LAST_REQ.lock().await;
+                let elapsed = last.elapsed();
+                let min_gap = Duration::from_millis(350);
+                if elapsed < min_gap {
+                    tokio::time::sleep(min_gap - elapsed).await;
+                }
+                *last = Instant::now();
+            }
 
-    let url = format!(
-        "https://api.acoustid.org/v2/lookup?client={}&duration={}&fingerprint={}&meta=recordings+releasegroups+releases",
-        urlencoding::encode(clean_key),
-        fp.duration.round() as u64,
-        urlencoding::encode(&fp.fingerprint)
-    );
-    let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-        return AcoustIdOutcome::Failed("Failed to reach AcoustID API".into());
-    };
-    if !resp.status().is_success() {
-        return AcoustIdOutcome::Failed(format!("AcoustID returned HTTP {}", resp.status().as_u16()));
-    }
-    let Ok(body) = resp.text().await else {
-        return AcoustIdOutcome::Failed("Failed to read AcoustID response".into());
+            let url = format!(
+                "https://api.acoustid.org/v2/lookup?client={}&duration={}&fingerprint={}&meta=recordings+releasegroups+releases",
+                urlencoding::encode(clean_key),
+                rounded_dur,
+                urlencoding::encode(&fp.fingerprint)
+            );
+            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+                return AcoustIdOutcome::Failed("Failed to reach AcoustID API".into());
+            };
+            if !resp.status().is_success() {
+                return AcoustIdOutcome::Failed(format!("AcoustID returned HTTP {}", resp.status().as_u16()));
+            }
+            let Ok(text) = resp.text().await else {
+                return AcoustIdOutcome::Failed("Failed to read AcoustID response".into());
+            };
+            crate::cache::shared().set(&cache_key, &text);
+            text
+        }
+    } else {
+        {
+            let mut last = ACOUSTID_LAST_REQ.lock().await;
+            let elapsed = last.elapsed();
+            let min_gap = Duration::from_millis(350);
+            if elapsed < min_gap {
+                tokio::time::sleep(min_gap - elapsed).await;
+            }
+            *last = Instant::now();
+        }
+
+        let url = format!(
+            "https://api.acoustid.org/v2/lookup?client={}&duration={}&fingerprint={}&meta=recordings+releasegroups+releases",
+            urlencoding::encode(clean_key),
+            rounded_dur,
+            urlencoding::encode(&fp.fingerprint)
+        );
+        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+            return AcoustIdOutcome::Failed("Failed to reach AcoustID API".into());
+        };
+        if !resp.status().is_success() {
+            return AcoustIdOutcome::Failed(format!("AcoustID returned HTTP {}", resp.status().as_u16()));
+        }
+        let Ok(text) = resp.text().await else {
+            return AcoustIdOutcome::Failed("Failed to read AcoustID response".into());
+        };
+        crate::cache::shared().set(&cache_key, &text);
+        text
     };
 
     let eff_dur = if track_duration > 10.0 {
@@ -864,6 +1020,8 @@ pub async fn fetch_releases_for_folder(
     album_hint: &str,
     track_count: usize,
     options: &AutoTagOptions,
+    disc_count: usize,
+    per_disc_counts: &HashMap<u32, usize>,
 ) -> Vec<AlbumRelease> {
     let query_text = [artist_hint.trim(), album_hint.trim()]
         .iter()
@@ -875,31 +1033,32 @@ pub async fn fetch_releases_for_folder(
         return Vec::new();
     }
 
+    let bypass = options.bypass_cache;
     let (it, dz, dg, mb) = tokio::join!(
         async {
             if options.use_itunes {
-                fetch_itunes_releases(&query_text, track_count).await
+                fetch_itunes_releases(&query_text, track_count, bypass).await
             } else {
                 Vec::new()
             }
         },
         async {
             if options.use_deezer {
-                fetch_deezer_releases(&query_text, track_count).await
+                fetch_deezer_releases(&query_text, track_count, bypass).await
             } else {
                 Vec::new()
             }
         },
         async {
             if options.use_discogs && !options.discogs_token.trim().is_empty() {
-                search_discogs_releases(artist_hint, album_hint, &options.discogs_token, 2).await
+                search_discogs_releases(artist_hint, album_hint, &options.discogs_token, 2, bypass).await
             } else {
                 Vec::new()
             }
         },
         async {
             if options.use_musicbrainz_fallback {
-                fetch_mb_releases(artist_hint, album_hint, track_count).await
+                fetch_mb_releases(artist_hint, album_hint, track_count, disc_count, per_disc_counts, bypass).await
             } else {
                 Vec::new()
             }
@@ -925,6 +1084,23 @@ pub fn match_folder_to_releases(
     }
 
     let queries: Vec<ParsedTrackQuery> = inputs.iter().map(extract_query).collect();
+    let mut local_disc_counts: HashMap<u32, usize> = HashMap::new();
+    let mut has_explicit_multi_disc = false;
+    for q in &queries {
+        if let Ok(d) = q.disc_number_hint.parse::<u32>() {
+            if d > 0 {
+                *local_disc_counts.entry(d).or_insert(0) += 1;
+                if d > 1 {
+                    has_explicit_multi_disc = true;
+                }
+            }
+        }
+    }
+    let local_disc_count = if local_disc_counts.len() > 1 || has_explicit_multi_disc {
+        local_disc_counts.len().max(2)
+    } else {
+        1
+    };
 
     struct Eval {
         release_idx: usize,
@@ -939,14 +1115,24 @@ pub fn match_folder_to_releases(
         if rel.tracks.is_empty() {
             continue;
         }
+        let mut release_disc_counts: HashMap<u32, usize> = HashMap::new();
+        for rt in &rel.tracks {
+            *release_disc_counts.entry(rt.disc_number.max(1)).or_insert(0) += 1;
+        }
+        let release_disc_count = release_disc_counts.len().max(1);
+        let is_multi_disc = local_disc_count > 1 || release_disc_count > 1;
+
         let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
         for (local_idx, inp) in inputs.iter().enumerate() {
             let q = &queries[local_idx];
             let local_num = q.track_number_hint.parse::<u32>().ok();
+            let local_disc = q.disc_number_hint.parse::<u32>().ok().filter(|&d| d > 0);
             for (t_idx, r_trk) in rel.tracks.iter().enumerate() {
                 let s = pair_match_score(
                     &q.title,
                     local_num,
+                    local_disc,
+                    is_multi_disc,
                     inp.duration,
                     r_trk,
                     rel.tracks.len() == inputs.len(),
@@ -992,6 +1178,16 @@ pub fn match_folder_to_releases(
             coverage * 0.42 + avg_pair * 0.31 + alb_sim * 0.12 + count_score * 0.15;
         if rel.tracks.len() == inputs.len() {
             overall += 0.05;
+        }
+        if local_disc_count > 1 {
+            if release_disc_count == local_disc_count {
+                overall += 0.08;
+                if release_disc_counts == local_disc_counts {
+                    overall += 0.06;
+                }
+            } else if release_disc_count == 1 {
+                overall -= 0.12;
+            }
         }
         overall += version_adj;
         if rel.artwork_url.is_some() {
@@ -1069,6 +1265,8 @@ pub fn match_folder_to_releases(
 fn pair_match_score(
     local_title: &str,
     local_track_num: Option<u32>,
+    local_disc_num: Option<u32>,
+    is_multi_disc: bool,
     local_duration: f64,
     rel_track: &AlbumReleaseTrack,
     track_count_matches: bool,
@@ -1086,6 +1284,22 @@ fn pair_match_score(
     } else {
         score += 0.06;
     }
+
+    let disc_mismatches = if is_multi_disc {
+        if let Some(ld) = local_disc_num {
+            if ld == rel_track.disc_number.max(1) {
+                score += 0.14;
+                false
+            } else {
+                score -= 0.28;
+                true
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
 
     let mut duration_tight = false;
     if local_duration > 10.0 {
@@ -1111,10 +1325,12 @@ fn pair_match_score(
         score += 0.06;
     }
 
-    if track_num_matches && duration_tight {
-        score = score.max(0.80);
-    } else if track_num_matches && track_count_matches && rel_track.duration.is_none() && title_sim >= 0.35 {
-        score = score.max(0.68);
+    if !disc_mismatches {
+        if track_num_matches && duration_tight {
+            score = score.max(0.80);
+        } else if track_num_matches && track_count_matches && rel_track.duration.is_none() && title_sim >= 0.35 {
+            score = score.max(0.68);
+        }
     }
 
     score.clamp(0.0, 1.0)
@@ -1125,6 +1341,15 @@ fn make_candidate_from_release(
     track: &AlbumReleaseTrack,
     score: f64,
 ) -> SearchCandidate {
+    let disc_set: HashSet<u32> = release.tracks.iter().map(|t| t.disc_number.max(1)).collect();
+    let disc_total = disc_set.len().max(1);
+    let track_disc = track.disc_number.max(1);
+    let per_disc_total = release
+        .tracks
+        .iter()
+        .filter(|t| t.disc_number.max(1) == track_disc)
+        .count();
+
     let mut meta = AudioMetadata::default();
     meta.title = track.title.clone();
     meta.artist = if track.artist.is_empty() {
@@ -1139,10 +1364,15 @@ fn make_candidate_from_release(
     meta.label = release.label.clone();
     meta.catalog_number = release.catalog_number.clone();
     meta.track_number = track.track_number.to_string();
-    if !release.tracks.is_empty() {
+    if per_disc_total > 0 {
+        meta.track_total = per_disc_total.to_string();
+    } else if !release.tracks.is_empty() {
         meta.track_total = release.tracks.len().to_string();
     }
-    if track.disc_number > 1 {
+    if disc_total > 1 {
+        meta.disc_number = track_disc.to_string();
+        meta.disc_total = disc_total.to_string();
+    } else if track.disc_number > 1 {
         meta.disc_number = track.disc_number.to_string();
     }
     SearchCandidate {
@@ -1158,15 +1388,40 @@ fn make_candidate_from_release(
     }
 }
 
-async fn fetch_itunes_releases(term: &str, track_count: usize) -> Vec<AlbumRelease> {
-    let url = format!(
-        "https://itunes.apple.com/search?term={}&media=music&entity=album&limit=6",
-        urlencoding::encode(term)
-    );
-    let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-        return Vec::new();
+async fn fetch_itunes_releases(term: &str, track_count: usize, bypass_cache: bool) -> Vec<AlbumRelease> {
+    let search_key = crate::cache::make_key("itunes", "album-search", &[term]);
+    let search_body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&search_key) {
+            hit
+        } else {
+            let url = format!(
+                "https://itunes.apple.com/search?term={}&media=music&entity=album&limit=6",
+                urlencoding::encode(term)
+            );
+            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+                return Vec::new();
+            };
+            let Ok(text) = resp.text().await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&search_key, &text);
+            text
+        }
+    } else {
+        let url = format!(
+            "https://itunes.apple.com/search?term={}&media=music&entity=album&limit=6",
+            urlencoding::encode(term)
+        );
+        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+            return Vec::new();
+        };
+        let Ok(text) = resp.text().await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&search_key, &text);
+        text
     };
-    let Ok(decoded) = resp.json::<ITunesAlbumSearchDTO>().await else {
+    let Ok(decoded) = serde_json::from_str::<ITunesAlbumSearchDTO>(&search_body) else {
         return Vec::new();
     };
     let mut items: Vec<_> = decoded
@@ -1181,11 +1436,33 @@ async fn fetch_itunes_releases(term: &str, track_count: usize) -> Vec<AlbumRelea
     let mut releases = Vec::new();
     for item in items.into_iter().take(2) {
         let Some(cid) = item.collection_id else { continue };
-        let lurl = format!("https://itunes.apple.com/lookup?id={}&entity=song", cid);
-        let Ok(lresp) = PROVIDER_CLIENT.get(&lurl).send().await else {
-            continue;
+        let lookup_key = crate::cache::make_key("itunes", "album-lookup", &[&cid.to_string()]);
+        let lbody = if !bypass_cache {
+            if let Some(hit) = crate::cache::shared().get(&lookup_key) {
+                hit
+            } else {
+                let lurl = format!("https://itunes.apple.com/lookup?id={}&entity=song", cid);
+                let Ok(lresp) = PROVIDER_CLIENT.get(&lurl).send().await else {
+                    continue;
+                };
+                let Ok(text) = lresp.text().await else {
+                    continue;
+                };
+                crate::cache::shared().set(&lookup_key, &text);
+                text
+            }
+        } else {
+            let lurl = format!("https://itunes.apple.com/lookup?id={}&entity=song", cid);
+            let Ok(lresp) = PROVIDER_CLIENT.get(&lurl).send().await else {
+                continue;
+            };
+            let Ok(text) = lresp.text().await else {
+                continue;
+            };
+            crate::cache::shared().set(&lookup_key, &text);
+            text
         };
-        let Ok(ldec) = lresp.json::<ITunesLookupDTO>().await else {
+        let Ok(ldec) = serde_json::from_str::<ITunesLookupDTO>(&lbody) else {
             continue;
         };
         let tracks: Vec<AlbumReleaseTrack> = ldec
@@ -1241,15 +1518,40 @@ async fn fetch_itunes_releases(term: &str, track_count: usize) -> Vec<AlbumRelea
     releases
 }
 
-async fn fetch_deezer_releases(term: &str, track_count: usize) -> Vec<AlbumRelease> {
-    let url = format!(
-        "https://api.deezer.com/search/album?q={}&limit=6",
-        urlencoding::encode(term)
-    );
-    let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-        return Vec::new();
+async fn fetch_deezer_releases(term: &str, track_count: usize, bypass_cache: bool) -> Vec<AlbumRelease> {
+    let search_key = crate::cache::make_key("deezer", "album-search", &[term]);
+    let search_body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&search_key) {
+            hit
+        } else {
+            let url = format!(
+                "https://api.deezer.com/search/album?q={}&limit=6",
+                urlencoding::encode(term)
+            );
+            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+                return Vec::new();
+            };
+            let Ok(text) = resp.text().await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&search_key, &text);
+            text
+        }
+    } else {
+        let url = format!(
+            "https://api.deezer.com/search/album?q={}&limit=6",
+            urlencoding::encode(term)
+        );
+        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+            return Vec::new();
+        };
+        let Ok(text) = resp.text().await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&search_key, &text);
+        text
     };
-    let Ok(decoded) = resp.json::<DeezerAlbumListDTO>().await else {
+    let Ok(decoded) = serde_json::from_str::<DeezerAlbumListDTO>(&search_body) else {
         return Vec::new();
     };
     let mut items = decoded.data;
@@ -1259,11 +1561,33 @@ async fn fetch_deezer_releases(term: &str, track_count: usize) -> Vec<AlbumRelea
 
     let mut releases = Vec::new();
     for item in items.into_iter().take(2) {
-        let durl = format!("https://api.deezer.com/album/{}", item.id);
-        let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
-            continue;
+        let detail_key = crate::cache::make_key("deezer", "album-detail", &[&item.id.to_string()]);
+        let dbody = if !bypass_cache {
+            if let Some(hit) = crate::cache::shared().get(&detail_key) {
+                hit
+            } else {
+                let durl = format!("https://api.deezer.com/album/{}", item.id);
+                let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
+                    continue;
+                };
+                let Ok(text) = dresp.text().await else {
+                    continue;
+                };
+                crate::cache::shared().set(&detail_key, &text);
+                text
+            }
+        } else {
+            let durl = format!("https://api.deezer.com/album/{}", item.id);
+            let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
+                continue;
+            };
+            let Ok(text) = dresp.text().await else {
+                continue;
+            };
+            crate::cache::shared().set(&detail_key, &text);
+            text
         };
-        let Ok(detail) = dresp.json::<DeezerFullAlbumDTO>().await else {
+        let Ok(detail) = serde_json::from_str::<DeezerFullAlbumDTO>(&dbody) else {
             continue;
         };
         let rel_artist = detail.artist.map(|a| a.name).unwrap_or_default();
@@ -1319,155 +1643,266 @@ async fn fetch_deezer_releases(term: &str, track_count: usize) -> Vec<AlbumRelea
     releases
 }
 
-async fn fetch_mb_releases(artist: &str, album: &str, track_count: usize) -> Vec<AlbumRelease> {
+async fn fetch_mb_releases(
+    artist: &str,
+    album: &str,
+    track_count: usize,
+    disc_count: usize,
+    per_disc_counts: &HashMap<u32, usize>,
+    bypass_cache: bool,
+) -> Vec<AlbumRelease> {
     if album.is_empty() {
         return Vec::new();
-    }
-    {
-        let mut last = MB_REL_LAST_REQ.lock().await;
-        let elapsed = last.elapsed();
-        let min_gap = Duration::from_millis(1050);
-        if elapsed < min_gap {
-            tokio::time::sleep(min_gap - elapsed).await;
-        }
-        *last = Instant::now();
     }
 
     let mut parts = vec![format!("release:\"{}\"", album.replace('"', ""))];
     if !artist.is_empty() {
         parts.push(format!("artist:\"{}\"", artist.replace('"', "")));
     }
-    if track_count > 0 {
+    if track_count > 0 && disc_count <= 1 {
         parts.push(format!("tracks:{}", track_count));
     }
-    let url = format!(
-        "https://musicbrainz.org/ws/2/release/?query={}&fmt=json&limit=4",
-        urlencoding::encode(&parts.join(" AND "))
-    );
-    let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-        return Vec::new();
-    };
-    let Ok(sdec) = resp.json::<MBReleaseSearchDTO>().await else {
-        return Vec::new();
-    };
-    let Some(top) = sdec
-        .releases
-        .iter()
-        .find(|r| r.status.as_deref() == Some("Official"))
-        .or_else(|| sdec.releases.first())
-    else {
-        return Vec::new();
+    let lucene = parts.join(" AND ");
+    let search_key = crate::cache::make_key("musicbrainz", "release-search", &[&lucene]);
+
+    let search_body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&search_key) {
+            hit
+        } else {
+            {
+                let mut last = MB_REL_LAST_REQ.lock().await;
+                let elapsed = last.elapsed();
+                let min_gap = Duration::from_millis(1050);
+                if elapsed < min_gap {
+                    tokio::time::sleep(min_gap - elapsed).await;
+                }
+                *last = Instant::now();
+            }
+            let url = format!(
+                "https://musicbrainz.org/ws/2/release/?query={}&fmt=json&limit=6",
+                urlencoding::encode(&lucene)
+            );
+            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+                return Vec::new();
+            };
+            let Ok(text) = resp.text().await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&search_key, &text);
+            text
+        }
+    } else {
+        {
+            let mut last = MB_REL_LAST_REQ.lock().await;
+            let elapsed = last.elapsed();
+            let min_gap = Duration::from_millis(1050);
+            if elapsed < min_gap {
+                tokio::time::sleep(min_gap - elapsed).await;
+            }
+            *last = Instant::now();
+        }
+        let url = format!(
+            "https://musicbrainz.org/ws/2/release/?query={}&fmt=json&limit=6",
+            urlencoding::encode(&lucene)
+        );
+        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
+            return Vec::new();
+        };
+        let Ok(text) = resp.text().await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&search_key, &text);
+        text
     };
 
-    {
-        let mut last = MB_REL_LAST_REQ.lock().await;
-        let elapsed = last.elapsed();
-        let min_gap = Duration::from_millis(1050);
-        if elapsed < min_gap {
-            tokio::time::sleep(min_gap - elapsed).await;
-        }
-        *last = Instant::now();
+    let Ok(mut sdec) = serde_json::from_str::<MBReleaseSearchDTO>(&search_body) else {
+        return Vec::new();
+    };
+    if sdec.releases.is_empty() {
+        return Vec::new();
     }
 
-    let durl = format!(
-        "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels&fmt=json",
-        top.id
-    );
-    let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
-        return Vec::new();
-    };
-    let Ok(detail) = dresp.json::<MBReleaseDetailDTO>().await else {
-        return Vec::new();
-    };
-
-    let rel_artist = detail
-        .artist_credit
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| {
-            let n = c
-                .name
-                .or_else(|| c.artist.map(|a| a.name))
-                .unwrap_or_default();
-            format!("{}{}", n, c.joinphrase.unwrap_or_default())
-        })
-        .collect::<String>();
-
-    let first_label = detail.label_info.as_ref().and_then(|ls| ls.first());
-    let label = first_label
-        .and_then(|li| li.label.as_ref())
-        .map(|l| l.name.clone())
-        .unwrap_or_default();
-    let catalog_number = first_label
-        .and_then(|li| li.catalog_number.clone())
-        .unwrap_or_default();
-    let year = detail
-        .date
-        .as_deref()
-        .map(extract_year)
-        .unwrap_or_default();
-    let caa = Some(format!(
-        "https://coverartarchive.org/release/{}/front-500",
-        detail.id
-    ));
-
-    let mut tracks = Vec::new();
-    for med in detail.media.unwrap_or_default() {
-        let dnum = med.position.unwrap_or(1);
-        for (i, t) in med.tracks.unwrap_or_default().into_iter().enumerate() {
-            let t_title = t
-                .title
-                .or_else(|| t.recording.as_ref().and_then(|r| r.title.clone()))
-                .unwrap_or_default();
-            if t_title.is_empty() {
-                continue;
+    sdec.releases.sort_by_key(|item| {
+        let mut s: i32 = 0;
+        if item.status.as_deref() == Some("Official") {
+            s += 20;
+        }
+        let m_count = item.media.as_ref().map(|m| m.len()).unwrap_or(1);
+        if disc_count > 1 {
+            if m_count == disc_count {
+                s += 30;
+            } else {
+                s -= (m_count as i32 - disc_count as i32).abs() * 12;
             }
-            let t_artist = t
-                .artist_credit
-                .map(|cs| {
-                    cs.into_iter()
-                        .map(|c| {
-                            let n = c
-                                .name
-                                .or_else(|| c.artist.map(|a| a.name))
-                                .unwrap_or_default();
-                            format!("{}{}", n, c.joinphrase.unwrap_or_default())
-                        })
-                        .collect::<String>()
-                })
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| rel_artist.clone());
-            let dur = t
-                .length
-                .or_else(|| t.recording.and_then(|r| r.length))
-                .map(|ms| ms as f64 / 1000.0);
-            tracks.push(AlbumReleaseTrack {
-                track_number: t.position.unwrap_or((i + 1) as u32),
-                disc_number: dnum,
-                title: t_title,
-                artist: t_artist,
-                duration: dur,
+            if let Some(media) = &item.media {
+                if !per_disc_counts.is_empty() {
+                    let mut exact_discs = 0i32;
+                    for (idx, m) in media.iter().enumerate() {
+                        let pos = m.position.unwrap_or((idx + 1) as u32);
+                        if let Some(tc) = m.track_count {
+                            if per_disc_counts.get(&pos).copied() == Some(tc as usize) {
+                                exact_discs += 1;
+                            }
+                        }
+                    }
+                    s += exact_discs * 10;
+                }
+            }
+        }
+        if let Some(total) = item.track_count {
+            if track_count > 0 {
+                s -= (total as i32 - track_count as i32).abs() * 2;
+            }
+        }
+        -s
+    });
+
+    let max_details = if disc_count > 1 { 2 } else { 1 };
+    let mut results = Vec::new();
+    for top in sdec.releases.into_iter().take(max_details) {
+        let detail_key = crate::cache::make_key("musicbrainz", "release-detail", &[&top.id]);
+        let dbody = if !bypass_cache {
+            if let Some(hit) = crate::cache::shared().get(&detail_key) {
+                hit
+            } else {
+                {
+                    let mut last = MB_REL_LAST_REQ.lock().await;
+                    let elapsed = last.elapsed();
+                    let min_gap = Duration::from_millis(1050);
+                    if elapsed < min_gap {
+                        tokio::time::sleep(min_gap - elapsed).await;
+                    }
+                    *last = Instant::now();
+                }
+                let durl = format!(
+                    "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels&fmt=json",
+                    top.id
+                );
+                let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
+                    continue;
+                };
+                let Ok(text) = dresp.text().await else {
+                    continue;
+                };
+                crate::cache::shared().set(&detail_key, &text);
+                text
+            }
+        } else {
+            {
+                let mut last = MB_REL_LAST_REQ.lock().await;
+                let elapsed = last.elapsed();
+                let min_gap = Duration::from_millis(1050);
+                if elapsed < min_gap {
+                    tokio::time::sleep(min_gap - elapsed).await;
+                }
+                *last = Instant::now();
+            }
+            let durl = format!(
+                "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels&fmt=json",
+                top.id
+            );
+            let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
+                continue;
+            };
+            let Ok(text) = dresp.text().await else {
+                continue;
+            };
+            crate::cache::shared().set(&detail_key, &text);
+            text
+        };
+        let Ok(detail) = serde_json::from_str::<MBReleaseDetailDTO>(&dbody) else {
+            continue;
+        };
+
+        let rel_artist = detail
+            .artist_credit
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| {
+                let n = c
+                    .name
+                    .or_else(|| c.artist.map(|a| a.name))
+                    .unwrap_or_default();
+                format!("{}{}", n, c.joinphrase.unwrap_or_default())
+            })
+            .collect::<String>();
+
+        let first_label = detail.label_info.as_ref().and_then(|ls| ls.first());
+        let label = first_label
+            .and_then(|li| li.label.as_ref())
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        let catalog_number = first_label
+            .and_then(|li| li.catalog_number.clone())
+            .unwrap_or_default();
+        let year = detail
+            .date
+            .as_deref()
+            .map(extract_year)
+            .unwrap_or_default();
+        let caa = Some(format!(
+            "https://coverartarchive.org/release/{}/front-500",
+            detail.id
+        ));
+
+        let mut tracks = Vec::new();
+        for med in detail.media.unwrap_or_default() {
+            let dnum = med.position.unwrap_or(1);
+            for (i, t) in med.tracks.unwrap_or_default().into_iter().enumerate() {
+                let t_title = t
+                    .title
+                    .or_else(|| t.recording.as_ref().and_then(|r| r.title.clone()))
+                    .unwrap_or_default();
+                if t_title.is_empty() {
+                    continue;
+                }
+                let t_artist = t
+                    .artist_credit
+                    .map(|cs| {
+                        cs.into_iter()
+                            .map(|c| {
+                                let n = c
+                                    .name
+                                    .or_else(|| c.artist.map(|a| a.name))
+                                    .unwrap_or_default();
+                                format!("{}{}", n, c.joinphrase.unwrap_or_default())
+                            })
+                            .collect::<String>()
+                    })
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| rel_artist.clone());
+                let dur = t
+                    .length
+                    .or_else(|| t.recording.and_then(|r| r.length))
+                    .map(|ms| ms as f64 / 1000.0);
+                tracks.push(AlbumReleaseTrack {
+                    track_number: t.position.unwrap_or((i + 1) as u32),
+                    disc_number: dnum,
+                    title: t_title,
+                    artist: t_artist,
+                    duration: dur,
+                });
+            }
+        }
+
+        if !tracks.is_empty() {
+            results.push(AlbumRelease {
+                id: format!("mb-rel-{}", detail.id),
+                source: "MusicBrainz".into(),
+                title: detail.title,
+                artist: rel_artist.clone(),
+                year,
+                genre: String::new(),
+                label,
+                catalog_number,
+                artwork_url: caa.clone(),
+                thumbnail_url: caa,
+                tracks,
+                is_compilation: rel_artist.to_lowercase().contains("various"),
             });
         }
     }
-
-    if tracks.is_empty() {
-        return Vec::new();
-    }
-    vec![AlbumRelease {
-        id: format!("mb-rel-{}", detail.id),
-        source: "MusicBrainz".into(),
-        title: detail.title,
-        artist: rel_artist.clone(),
-        year,
-        genre: String::new(),
-        label,
-        catalog_number,
-        artwork_url: caa.clone(),
-        thumbnail_url: caa,
-        tracks,
-        is_compilation: rel_artist.to_lowercase().contains("various"),
-    }]
+    results
 }
 
 // ============================================================================
@@ -1667,9 +2102,19 @@ struct MBReleaseSearchDTO {
 }
 
 #[derive(Deserialize)]
+struct MBReleaseSummaryMediumDTO {
+    position: Option<u32>,
+    #[serde(rename = "track-count")]
+    track_count: Option<u32>,
+}
+
+#[derive(Deserialize)]
 struct MBReleaseSummaryDTO {
     id: String,
     status: Option<String>,
+    #[serde(rename = "track-count")]
+    track_count: Option<u32>,
+    media: Option<Vec<MBReleaseSummaryMediumDTO>>,
 }
 
 #[derive(Deserialize)]
@@ -2011,6 +2456,7 @@ mod tests {
             album_hint: String::new(),
             folder_album_hint: String::new(),
             track_number_hint: String::new(),
+            disc_number_hint: String::new(),
         };
         let hits = parse_acoustid_response(json, 367.0, &q);
         assert_eq!(hits.len(), 1);
@@ -2031,6 +2477,7 @@ mod tests {
             &q,
             "test-key",
             Some("/tmp/definitely-missing-fpcalc-binary"),
+            false,
         )
         .await;
         assert!(matches!(outcome, AcoustIdOutcome::FpcalcNotFound));
@@ -2120,5 +2567,119 @@ mod tests {
             );
             assert!(res.all_candidates.iter().any(|c| c.metadata.album == "Live Trax, Vol. 74"));
         }
+    }
+
+    #[test]
+    fn multi_disc_box_set_release_first_and_discogs_headings() {
+        let base = r"C:\Music\Pink Floyd - The Wall (1979)";
+        let track_specs = [
+            ("CD1", "01 - In the Flesh?", 199.0),
+            ("CD1", "02 - The Thin Ice", 147.0),
+            ("CD1", "03 - Another Brick in the Wall, Pt. 1", 191.0),
+            ("CD2", "01 - Hey You", 280.0),
+            ("CD2", "02 - Is There Anybody Out There?", 164.0),
+            ("CD2", "03 - Comfortably Numb", 382.0),
+        ];
+        let inputs: Vec<LookupTrackInput> = track_specs
+            .iter()
+            .enumerate()
+            .map(|(i, (sub, name, dur))| LookupTrackInput {
+                id: format!("box-{}", i + 1),
+                path: format!(r"{}\{}\{}.flac", base, sub, name),
+                file_base_name: (*name).into(),
+                duration: *dur,
+                current: AudioMetadata::default(),
+                custom_query: None,
+            })
+            .collect();
+
+        let single_disc = AlbumRelease {
+            id: "rel-single".into(),
+            source: "iTunes".into(),
+            title: "The Wall".into(),
+            artist: "Pink Floyd".into(),
+            year: "1979".into(),
+            genre: "Rock".into(),
+            label: String::new(),
+            catalog_number: String::new(),
+            artwork_url: Some("https://example.com/wall-1cd.jpg".into()),
+            thumbnail_url: None,
+            is_compilation: false,
+            tracks: vec![
+                AlbumReleaseTrack { track_number: 1, disc_number: 1, title: "In the Flesh?".into(), artist: "Pink Floyd".into(), duration: Some(199.0) },
+                AlbumReleaseTrack { track_number: 2, disc_number: 1, title: "The Thin Ice".into(), artist: "Pink Floyd".into(), duration: Some(147.0) },
+                AlbumReleaseTrack { track_number: 3, disc_number: 1, title: "Another Brick in the Wall, Pt. 1".into(), artist: "Pink Floyd".into(), duration: Some(191.0) },
+                AlbumReleaseTrack { track_number: 4, disc_number: 1, title: "Hey You".into(), artist: "Pink Floyd".into(), duration: Some(280.0) },
+                AlbumReleaseTrack { track_number: 5, disc_number: 1, title: "Is There Anybody Out There?".into(), artist: "Pink Floyd".into(), duration: Some(164.0) },
+                AlbumReleaseTrack { track_number: 6, disc_number: 1, title: "Comfortably Numb".into(), artist: "Pink Floyd".into(), duration: Some(382.0) },
+            ],
+        };
+
+        let two_disc = AlbumRelease {
+            id: "rel-box-2cd".into(),
+            source: "MusicBrainz".into(),
+            title: "The Wall".into(),
+            artist: "Pink Floyd".into(),
+            year: "1979".into(),
+            genre: "Rock".into(),
+            label: String::new(),
+            catalog_number: String::new(),
+            artwork_url: Some("https://example.com/wall-2cd.jpg".into()),
+            thumbnail_url: None,
+            is_compilation: false,
+            tracks: vec![
+                AlbumReleaseTrack { track_number: 1, disc_number: 1, title: "In the Flesh?".into(), artist: "Pink Floyd".into(), duration: Some(199.0) },
+                AlbumReleaseTrack { track_number: 2, disc_number: 1, title: "The Thin Ice".into(), artist: "Pink Floyd".into(), duration: Some(147.0) },
+                AlbumReleaseTrack { track_number: 3, disc_number: 1, title: "Another Brick in the Wall, Pt. 1".into(), artist: "Pink Floyd".into(), duration: Some(191.0) },
+                AlbumReleaseTrack { track_number: 1, disc_number: 2, title: "Hey You".into(), artist: "Pink Floyd".into(), duration: Some(280.0) },
+                AlbumReleaseTrack { track_number: 2, disc_number: 2, title: "Is There Anybody Out There?".into(), artist: "Pink Floyd".into(), duration: Some(164.0) },
+                AlbumReleaseTrack { track_number: 3, disc_number: 2, title: "Comfortably Numb".into(), artist: "Pink Floyd".into(), duration: Some(382.0) },
+            ],
+        };
+
+        let m = match_folder_to_releases(&inputs, &[single_disc, two_disc], "The Wall", &HashMap::new())
+            .expect("expected 2-disc box set match");
+        assert_eq!(m.release.id, "rel-box-2cd");
+        assert_eq!(m.matched_results.len(), 6);
+
+        let by_id: HashMap<&str, &TrackLookupResult> = m
+            .matched_results
+            .iter()
+            .map(|r| (r.track_id.as_str(), r))
+            .collect();
+        for i in 0..3 {
+            let meta = by_id[format!("box-{}", i + 1).as_str()].enriched_metadata.as_ref().unwrap();
+            assert_eq!(meta.disc_number, "1");
+            assert_eq!(meta.disc_total, "2");
+            assert_eq!(meta.track_number, (i + 1).to_string());
+            assert_eq!(meta.track_total, "3");
+        }
+        for i in 3..6 {
+            let meta = by_id[format!("box-{}", i + 1).as_str()].enriched_metadata.as_ref().unwrap();
+            assert_eq!(meta.disc_number, "2");
+            assert_eq!(meta.disc_total, "2");
+            assert_eq!(meta.track_number, (i - 2).to_string());
+            assert_eq!(meta.track_total, "3");
+        }
+
+        // Discogs multi-disc headings & CD2-02 position
+        let discogs_json = r#"{
+          "id": 999001,
+          "title": "The Wall",
+          "artists_sort": "Pink Floyd",
+          "year": 1979,
+          "tracklist": [
+            { "position": "", "type_": "heading", "title": "Disc 1" },
+            { "position": "1", "type_": "track", "title": "In the Flesh?", "duration": "3:19" },
+            { "position": "", "type_": "heading", "title": "Disc 2" },
+            { "position": "1", "type_": "track", "title": "Hey You", "duration": "4:40" },
+            { "position": "CD2-02", "type_": "track", "title": "Comfortably Numb", "duration": "6:22" }
+          ]
+        }"#;
+        let parsed = parse_discogs_release_detail(discogs_json).expect("should parse multi-disc Discogs");
+        assert_eq!(parsed.tracks.len(), 3);
+        assert_eq!((parsed.tracks[0].disc_number, parsed.tracks[0].track_number), (1, 1));
+        assert_eq!((parsed.tracks[1].disc_number, parsed.tracks[1].track_number), (2, 1));
+        assert_eq!((parsed.tracks[2].disc_number, parsed.tracks[2].track_number), (2, 2));
     }
 }

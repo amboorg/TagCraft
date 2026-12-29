@@ -78,6 +78,7 @@ public final class AppStore {
     public var isTestingDiscogs: Bool = false
     public var discogsTestMessage: String? = nil
     public var discogsTestSuccess: Bool = false
+    public var cacheStats: LookupCacheStats = LookupCacheStats(entryCount: 0, totalBytes: 0)
 
     public init() {
         let savedDiscogs = CredentialStore.load(.discogsToken)
@@ -108,6 +109,27 @@ public final class AppStore {
 
     public func refreshFpcalcStatus() {
         fpcalcStatus = AcoustIDService.detectFpcalc()
+    }
+
+    public func refreshCacheStats() {
+        Task {
+            let stats = await LookupCache.shared.stats()
+            await MainActor.run {
+                self.cacheStats = stats
+            }
+        }
+    }
+
+    public func clearLookupCache() {
+        Task {
+            let removed = await LookupCache.shared.clear()
+            await ArtworkImageCache.shared.clear()
+            let stats = await LookupCache.shared.stats()
+            await MainActor.run {
+                self.cacheStats = stats
+                self.showToast(String(localized: "Cleared \(removed) cached release entries", comment: "Toast after clearing the local release cache"))
+            }
+        }
     }
 
     public func testDiscogsConnection() {

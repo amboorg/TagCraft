@@ -15,6 +15,7 @@
 		2C0467103AD2211517979697 /* TagCraftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3072329D806D77C48DADCE4F /* TagCraftApp.swift */; };
 		3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */; };
 		395FF20E13D875726C6C450F /* SearchCandidate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71FFDD20545BF58FAD3DDBB /* SearchCandidate.swift */; };
+		41DB16D76A2C5392C50678CC /* CacheAndMultiDiscTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */; };
 		51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */; };
 		5B8243443EF8690B3BBB7772 /* ID3Codec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D3F7677E6C05945B7227513 /* ID3Codec.swift */; };
 		6115C0711EC5E6EB8E92EE72 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */; };
@@ -34,6 +35,7 @@
 		AAF75FE86CAB95B8BCB919F4 /* MetadataMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */; };
 		AE4819FA1CCC1C32FA5D737A /* CoverGallerySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9C661D3B04A59E87FE2D0BC /* CoverGallerySheet.swift */; };
 		AEA9076DAD1C30A9BCEFE416 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */; };
+		B4A23D92EEC9713307A5E978 /* LookupCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4994EA9C00562CBFE29EFAF0 /* LookupCache.swift */; };
 		BF1E34E0798F961AD59D4FAF /* AlbumConsensusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */; };
 		BF8FE0DE32B97F89BBAD2A88 /* MiniPlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */; };
 		C39C0C39AE6F8CB24653D047 /* OnlineProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */; };
@@ -72,6 +74,7 @@
 		3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataMatcher.swift; sourceTree = "<group>"; };
 		42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPlayerBar.swift; sourceTree = "<group>"; };
 		42AA20B44AC9EBF33725DDF5 /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
+		4994EA9C00562CBFE29EFAF0 /* LookupCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupCache.swift; sourceTree = "<group>"; };
 		4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>"; };
 		52810581799F5529E2D9FE04 /* AudioMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMetadata.swift; sourceTree = "<group>"; };
 		54B2D6D9F40AC3DAF3AFEA9A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -87,6 +90,7 @@
 		999C44E8B9FF150AE2635F2E /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		9D3F7677E6C05945B7227513 /* ID3Codec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID3Codec.swift; sourceTree = "<group>"; };
 		A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchAutoTagger.swift; sourceTree = "<group>"; };
+		CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheAndMultiDiscTests.swift; sourceTree = "<group>"; };
 		CF85D35A0F07F18816DE669A /* TrackListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackListView.swift; sourceTree = "<group>"; };
 		D1F2C98A029BC86D8141DDC5 /* AudioTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTrack.swift; sourceTree = "<group>"; };
 		D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodecPreservationTests.swift; sourceTree = "<group>"; };
@@ -128,6 +132,7 @@
 				A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */,
 				13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */,
 				2D3A20D4BE34FDBDEE9E6085 /* FilenameParser.swift */,
+				4994EA9C00562CBFE29EFAF0 /* LookupCache.swift */,
 				3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */,
 				24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */,
 				5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */,
@@ -201,6 +206,7 @@
 			isa = PBXGroup;
 			children = (
 				888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */,
+				CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */,
 				D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */,
 				7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */,
 			);
@@ -318,6 +324,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BF1E34E0798F961AD59D4FAF /* AlbumConsensusTests.swift in Sources */,
+				41DB16D76A2C5392C50678CC /* CacheAndMultiDiscTests.swift in Sources */,
 				51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */,
 				3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */,
 			);
@@ -345,6 +352,7 @@
 				100A155738C62ED0EADD5D00 /* FilenameParser.swift in Sources */,
 				5B8243443EF8690B3BBB7772 /* ID3Codec.swift in Sources */,
 				E64DB81F72746C3C7E2ED8AB /* InspectorView.swift in Sources */,
+				B4A23D92EEC9713307A5E978 /* LookupCache.swift in Sources */,
 				9C3739CEDF333F11F1983D19 /* MP4Codec.swift in Sources */,
 				029C0E6BF8E336E8C5204A57 /* MainWindowView.swift in Sources */,
 				AAF75FE86CAB95B8BCB919F4 /* MetadataMatcher.swift in Sources */,

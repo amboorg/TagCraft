@@ -16,12 +16,14 @@ public enum ReleaseFirstMatcher {
         return URLSession(configuration: config)
     }()
 
-    /// Searches enabled providers for full album releases matching folder hints and track count `N`
+    /// Searches enabled providers for full album releases matching folder hints, track count `N`, and multi-disc layout
     public static func fetchReleasesForFolder(
         artistHint: String,
         albumHint: String,
         trackCount: Int,
-        options: AutoTagOptions
+        options: AutoTagOptions,
+        discCount: Int = 1,
+        perDiscTrackCounts: [Int: Int] = [:]
     ) async -> [AlbumRelease] {
         let queryText = [artistHint, albumHint]
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -30,16 +32,23 @@ public enum ReleaseFirstMatcher {
         guard !queryText.isEmpty else { return [] }
 
         async let itunesReleases: [AlbumRelease] = options.useITunes
-            ? fetchITunesReleases(term: queryText, trackCount: trackCount)
+            ? fetchITunesReleases(term: queryText, trackCount: trackCount, bypassCache: options.bypassCache)
             : []
         async let deezerReleases: [AlbumRelease] = options.useDeezer
-            ? fetchDeezerReleases(term: queryText, trackCount: trackCount)
+            ? fetchDeezerReleases(term: queryText, trackCount: trackCount, bypassCache: options.bypassCache)
             : []
         async let discogsReleases: [AlbumRelease] = (options.useDiscogs && !options.discogsToken.isEmpty)
-            ? DiscogsProvider.searchReleases(artist: artistHint, album: albumHint, token: options.discogsToken, maxDetails: 2)
+            ? DiscogsProvider.searchReleases(artist: artistHint, album: albumHint, token: options.discogsToken, maxDetails: 2, bypassCache: options.bypassCache)
             : []
         async let mbReleases: [AlbumRelease] = options.useMusicBrainzFallback
-            ? fetchMusicBrainzReleases(artist: artistHint, album: albumHint, trackCount: trackCount)
+            ? fetchMusicBrainzReleases(
+                artist: artistHint,
+                album: albumHint,
+                trackCount: trackCount,
+                discCount: discCount,
+                perDiscTrackCounts: perDiscTrackCounts,
+                bypassCache: options.bypassCache
+            )
             : []
 
         let combined = await (itunesReleases + deezerReleases + discogsReleases + mbReleases)
@@ -58,6 +67,15 @@ public enum ReleaseFirstMatcher {
         guard tracks.count >= 2, !releases.isEmpty else { return nil }
 
         let queries = tracks.map { FilenameParser.extractQuery(for: $0) }
+        var localDiscCounts: [Int: Int] = [:]
+        var hasExplicitMultiDisc = false
+        for q in queries {
+            if let d = Int(q.discNumberHint), d > 0 {
+                localDiscCounts[d, default: 0] += 1
+                if d > 1 { hasExplicitMultiDisc = true }
+            }
+        }
+        let localDiscCount = (localDiscCounts.keys.count > 1 || hasExplicitMultiDisc) ? max(localDiscCounts.keys.count, 2) : 1
 
         struct ReleaseEvaluation {
             let release: AlbumRelease
@@ -69,17 +87,27 @@ public enum ReleaseFirstMatcher {
         var evaluations: [ReleaseEvaluation] = []
 
         for release in releases where !release.tracks.isEmpty {
+            var releaseDiscCounts: [Int: Int] = [:]
+            for rt in release.tracks {
+                releaseDiscCounts[max(1, rt.discNumber), default: 0] += 1
+            }
+            let releaseDiscCount = max(1, releaseDiscCounts.keys.count)
+            let isMultiDiscContext = localDiscCount > 1 || releaseDiscCount > 1
+
             // Compute all (localIdx, relIdx, pairScore) candidates
             var pairs: [(localIdx: Int, relIdx: Int, score: Double)] = []
             for (localIdx, track) in tracks.enumerated() {
                 let q = queries[localIdx]
                 let localTrackNum = Int(q.trackNumberHint)
+                let localDiscNum = Int(q.discNumberHint)
                 let localDur = track.properties.duration
 
                 for (relIdx, relTrack) in release.tracks.enumerated() {
                     let s = pairMatchScore(
                         localTitle: q.title,
                         localTrackNum: localTrackNum,
+                        localDiscNum: localDiscNum,
+                        isMultiDiscContext: isMultiDiscContext,
                         localDuration: localDur,
                         releaseTrack: relTrack,
                         trackCountMatches: release.tracks.count == tracks.count
@@ -124,6 +152,16 @@ public enum ReleaseFirstMatcher {
 
             var overall = coverage * 0.42 + avgPairScore * 0.31 + albumSim * 0.12 + countScore * 0.15
             if release.tracks.count == tracks.count { overall += 0.05 }
+            if localDiscCount > 1 {
+                if releaseDiscCount == localDiscCount {
+                    overall += 0.08
+                    if releaseDiscCounts == localDiscCounts {
+                        overall += 0.06
+                    }
+                } else if releaseDiscCount == 1 {
+                    overall -= 0.12
+                }
+            }
             overall += versionAdj
             if release.artworkURL != nil { overall += 0.02 }
             if !release.label.isEmpty { overall += 0.01 }
@@ -191,6 +229,8 @@ public enum ReleaseFirstMatcher {
     private static func pairMatchScore(
         localTitle: String,
         localTrackNum: Int?,
+        localDiscNum: Int?,
+        isMultiDiscContext: Bool,
         localDuration: TimeInterval,
         releaseTrack: AlbumReleaseTrack,
         trackCountMatches: Bool
@@ -207,6 +247,19 @@ public enum ReleaseFirstMatcher {
             }
         } else {
             score += 0.06
+        }
+
+        let discMismatches: Bool
+        if isMultiDiscContext, let localDisc = localDiscNum {
+            if localDisc == releaseTrack.discNumber {
+                score += 0.14
+                discMismatches = false
+            } else {
+                score -= 0.28
+                discMismatches = true
+            }
+        } else {
+            discMismatches = false
         }
 
         var durationMatchesTightly = false
@@ -227,13 +280,15 @@ public enum ReleaseFirstMatcher {
             score += 0.06
         }
 
-        // Messy/garbled filename rescue: matching track number + duration within ±5s
-        if trackNumMatches && durationMatchesTightly {
-            score = max(score, 0.80)
-        } else if trackNumMatches && trackCountMatches && releaseTrack.duration == nil && score < 0.62 {
-            // If release has no durations but track count matches 1:1 and track number aligns
-            if titleSim >= 0.35 {
-                score = max(score, 0.68)
+        // Messy/garbled filename rescue: matching track number + duration within ±5s (never override disc mismatch)
+        if !discMismatches {
+            if trackNumMatches && durationMatchesTightly {
+                score = max(score, 0.80)
+            } else if trackNumMatches && trackCountMatches && releaseTrack.duration == nil && score < 0.62 {
+                // If release has no durations but track count matches 1:1 and track number aligns
+                if titleSim >= 0.35 {
+                    score = max(score, 0.68)
+                }
             }
         }
 
@@ -245,6 +300,10 @@ public enum ReleaseFirstMatcher {
         track: AlbumReleaseTrack,
         score: Double
     ) -> SearchCandidate {
+        let discNumbers = Set(release.tracks.map { max(1, $0.discNumber) })
+        let discTotal = max(1, discNumbers.count)
+        let perDiscTotal = release.tracks.filter { max(1, $0.discNumber) == max(1, track.discNumber) }.count
+
         var meta = AudioMetadata()
         meta.title = track.title
         meta.artist = track.artist.isEmpty ? release.artist : track.artist
@@ -255,8 +314,17 @@ public enum ReleaseFirstMatcher {
         meta.label = release.label
         meta.catalogNumber = release.catalogNumber
         meta.trackNumber = "\(track.trackNumber)"
-        if !release.tracks.isEmpty { meta.trackTotal = "\(release.tracks.count)" }
-        if track.discNumber > 1 { meta.discNumber = "\(track.discNumber)" }
+        if perDiscTotal > 0 {
+            meta.trackTotal = "\(perDiscTotal)"
+        } else if !release.tracks.isEmpty {
+            meta.trackTotal = "\(release.tracks.count)"
+        }
+        if discTotal > 1 {
+            meta.discNumber = "\(max(1, track.discNumber))"
+            meta.discTotal = "\(discTotal)"
+        } else if track.discNumber > 1 {
+            meta.discNumber = "\(track.discNumber)"
+        }
 
         return SearchCandidate(
             id: "\(release.id)-t\(track.discNumber)-\(track.trackNumber)",
@@ -273,7 +341,7 @@ public enum ReleaseFirstMatcher {
 
     // MARK: - Provider Album Fetchers
 
-    private static func fetchITunesReleases(term: String, trackCount: Int) async -> [AlbumRelease] {
+    private static func fetchITunesReleases(term: String, trackCount: Int, bypassCache: Bool = false) async -> [AlbumRelease] {
         var comps = URLComponents(string: "https://itunes.apple.com/search")
         comps?.queryItems = [
             URLQueryItem(name: "term", value: term),
@@ -281,10 +349,19 @@ public enum ReleaseFirstMatcher {
             URLQueryItem(name: "entity", value: "album"),
             URLQueryItem(name: "limit", value: "6")
         ]
-        guard let url = comps?.url,
-              let (data, _) = try? await session.data(from: url),
-              let resp = try? JSONDecoder().decode(ITunesAlbumSearchDTO.self, from: data)
-        else { return [] }
+        guard let url = comps?.url else { return [] }
+
+        let searchKey = LookupCache.makeKey(provider: "itunes", kind: "album-search", parts: [term])
+        let data: Data
+        if !bypassCache, let cached = await LookupCache.shared.get(key: searchKey) {
+            data = cached
+        } else if let (fetched, _) = try? await session.data(from: url) {
+            await LookupCache.shared.set(key: searchKey, payload: fetched)
+            data = fetched
+        } else {
+            return []
+        }
+        guard let resp = try? JSONDecoder().decode(ITunesAlbumSearchDTO.self, from: data) else { return [] }
 
         let sorted = resp.results
             .filter { $0.collectionId != nil }
@@ -297,10 +374,20 @@ public enum ReleaseFirstMatcher {
         var releases: [AlbumRelease] = []
         for item in sorted.prefix(2) {
             guard let colID = item.collectionId,
-                  let lookupURL = URL(string: "https://itunes.apple.com/lookup?id=\(colID)&entity=song"),
-                  let (lData, _) = try? await session.data(from: lookupURL),
-                  let lResp = try? JSONDecoder().decode(ITunesLookupDTO.self, from: lData)
+                  let lookupURL = URL(string: "https://itunes.apple.com/lookup?id=\(colID)&entity=song")
             else { continue }
+
+            let lookupKey = LookupCache.makeKey(provider: "itunes", kind: "album-lookup", parts: ["\(colID)"])
+            let lData: Data
+            if !bypassCache, let cached = await LookupCache.shared.get(key: lookupKey) {
+                lData = cached
+            } else if let (fetched, _) = try? await session.data(from: lookupURL) {
+                await LookupCache.shared.set(key: lookupKey, payload: fetched)
+                lData = fetched
+            } else {
+                continue
+            }
+            guard let lResp = try? JSONDecoder().decode(ITunesLookupDTO.self, from: lData) else { continue }
 
             let songs = lResp.results.filter { $0.wrapperType == "track" && ($0.trackName?.isEmpty == false) }
             guard !songs.isEmpty else { continue }
@@ -341,16 +428,25 @@ public enum ReleaseFirstMatcher {
         return releases
     }
 
-    private static func fetchDeezerReleases(term: String, trackCount: Int) async -> [AlbumRelease] {
+    private static func fetchDeezerReleases(term: String, trackCount: Int, bypassCache: Bool = false) async -> [AlbumRelease] {
         var comps = URLComponents(string: "https://api.deezer.com/search/album")
         comps?.queryItems = [
             URLQueryItem(name: "q", value: term),
             URLQueryItem(name: "limit", value: "6")
         ]
-        guard let url = comps?.url,
-              let (data, _) = try? await session.data(from: url),
-              let resp = try? JSONDecoder().decode(DeezerAlbumListDTO.self, from: data)
-        else { return [] }
+        guard let url = comps?.url else { return [] }
+
+        let searchKey = LookupCache.makeKey(provider: "deezer", kind: "album-search", parts: [term])
+        let data: Data
+        if !bypassCache, let cached = await LookupCache.shared.get(key: searchKey) {
+            data = cached
+        } else if let (fetched, _) = try? await session.data(from: url) {
+            await LookupCache.shared.set(key: searchKey, payload: fetched)
+            data = fetched
+        } else {
+            return []
+        }
+        guard let resp = try? JSONDecoder().decode(DeezerAlbumListDTO.self, from: data) else { return [] }
 
         let sorted = resp.data.sorted { lhs, rhs in
             let dl = abs((lhs.nb_tracks ?? trackCount) - trackCount)
@@ -360,10 +456,18 @@ public enum ReleaseFirstMatcher {
 
         var releases: [AlbumRelease] = []
         for item in sorted.prefix(2) {
-            guard let detailURL = URL(string: "https://api.deezer.com/album/\(item.id)"),
-                  let (dData, _) = try? await session.data(from: detailURL),
-                  let detail = try? JSONDecoder().decode(DeezerFullAlbumDTO.self, from: dData)
-            else { continue }
+            guard let detailURL = URL(string: "https://api.deezer.com/album/\(item.id)") else { continue }
+            let detailKey = LookupCache.makeKey(provider: "deezer", kind: "album-detail", parts: ["\(item.id)"])
+            let dData: Data
+            if !bypassCache, let cached = await LookupCache.shared.get(key: detailKey) {
+                dData = cached
+            } else if let (fetched, _) = try? await session.data(from: detailURL) {
+                await LookupCache.shared.set(key: detailKey, payload: fetched)
+                dData = fetched
+            } else {
+                continue
+            }
+            guard let detail = try? JSONDecoder().decode(DeezerFullAlbumDTO.self, from: dData) else { continue }
 
             let rawTracks = detail.tracks?.data ?? []
             guard !rawTracks.isEmpty else { continue }
@@ -405,13 +509,15 @@ public enum ReleaseFirstMatcher {
         return releases
     }
 
-    private static func fetchMusicBrainzReleases(artist: String, album: String, trackCount: Int) async -> [AlbumRelease] {
+    private static func fetchMusicBrainzReleases(
+        artist: String,
+        album: String,
+        trackCount: Int,
+        discCount: Int = 1,
+        perDiscTrackCounts: [Int: Int] = [:],
+        bypassCache: Bool = false
+    ) async -> [AlbumRelease] {
         guard !album.isEmpty else { return [] }
-        do {
-            try await MusicBrainzRateLimiter.shared.waitTurn()
-        } catch {
-            return []
-        }
 
         let escAlbum = album.replacingOccurrences(of: "\"", with: "")
         var parts = ["release:\"\(escAlbum)\""]
@@ -419,88 +525,135 @@ public enum ReleaseFirstMatcher {
             let escArtist = artist.replacingOccurrences(of: "\"", with: "")
             parts.append("artist:\"\(escArtist)\"")
         }
-        if trackCount > 0 {
+        if trackCount > 0 && discCount <= 1 {
             parts.append("tracks:\(trackCount)")
         }
+        let lucene = parts.joined(separator: " AND ")
 
-        var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/")
-        comps?.queryItems = [
-            URLQueryItem(name: "query", value: parts.joined(separator: " AND ")),
-            URLQueryItem(name: "fmt", value: "json"),
-            URLQueryItem(name: "limit", value: "4")
-        ]
-        guard let url = comps?.url else { return [] }
-
-        var req = URLRequest(url: url)
-        req.setValue("TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
-
-        guard let (data, resp) = try? await session.data(for: req),
-              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
-              let searchResp = try? JSONDecoder().decode(MBReleaseSearchDTO.self, from: data),
-              let topID = (searchResp.releases.first(where: { $0.status == "Official" }) ?? searchResp.releases.first)?.id
-        else { return [] }
-
-        do {
-            try await MusicBrainzRateLimiter.shared.waitTurn()
-        } catch {
-            return []
+        let searchKey = LookupCache.makeKey(provider: "musicbrainz", kind: "release-search", parts: [lucene])
+        let data: Data
+        if !bypassCache, let cached = await LookupCache.shared.get(key: searchKey) {
+            data = cached
+        } else {
+            do { try await MusicBrainzRateLimiter.shared.waitTurn() } catch { return [] }
+            var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/")
+            comps?.queryItems = [
+                URLQueryItem(name: "query", value: lucene),
+                URLQueryItem(name: "fmt", value: "json"),
+                URLQueryItem(name: "limit", value: "6")
+            ]
+            guard let url = comps?.url else { return [] }
+            var req = URLRequest(url: url)
+            req.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+            guard let (fetched, resp) = try? await session.data(for: req),
+                  let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
+            else { return [] }
+            await LookupCache.shared.set(key: searchKey, payload: fetched)
+            data = fetched
         }
 
-        guard let detailURL = URL(string: "https://musicbrainz.org/ws/2/release/\(topID)?inc=recordings+artist-credits+labels&fmt=json") else {
-            return []
-        }
-        var dReq = URLRequest(url: detailURL)
-        dReq.setValue("TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
-
-        guard let (dData, dResp) = try? await session.data(for: dReq),
-              let dHttp = dResp as? HTTPURLResponse, (200...299).contains(dHttp.statusCode),
-              let detail = try? JSONDecoder().decode(MBReleaseDetailDTO.self, from: dData)
+        guard let searchResp = try? JSONDecoder().decode(MBReleaseSearchDTO.self, from: data),
+              !searchResp.releases.isEmpty
         else { return [] }
 
-        let relArtist = detail.artistCredit?.map { ($0.name ?? $0.artist?.name ?? "") + ($0.joinphrase ?? "") }.joined() ?? ""
-        let labelInfo = detail.labelInfo?.first
-        let label = labelInfo?.label?.name ?? ""
-        let catno = labelInfo?.catalogNumber ?? ""
-        let year = detail.date.map { ID3Codec.extractYear($0) } ?? ""
-        let caaURL = URL(string: "https://coverartarchive.org/release/\(detail.id)/front-500")
+        // Rank MusicBrainz release hits by Official status, medium-count, per-disc track-count, and total tracks
+        let ranked = searchResp.releases.sorted { lhs, rhs in
+            func rankScore(_ item: MBReleaseSearchDTO.Item) -> Int {
+                var s = 0
+                if item.status == "Official" { s += 20 }
+                let mCount = item.media?.count ?? 1
+                if discCount > 1 {
+                    if mCount == discCount { s += 30 }
+                    else { s -= abs(mCount - discCount) * 12 }
+                    if let media = item.media, !perDiscTrackCounts.isEmpty {
+                        var exactDiscs = 0
+                        for (idx, m) in media.enumerated() {
+                            let pos = m.position ?? (idx + 1)
+                            if let tc = m.trackCount, perDiscTrackCounts[pos] == tc {
+                                exactDiscs += 1
+                            }
+                        }
+                        s += exactDiscs * 10
+                    }
+                }
+                if let total = item.trackCount, trackCount > 0 {
+                    s -= abs(total - trackCount) * 2
+                }
+                return s
+            }
+            return rankScore(lhs) > rankScore(rhs)
+        }
 
-        var tracks: [AlbumReleaseTrack] = []
-        for medium in (detail.media ?? []) {
-            let discNum = medium.position ?? 1
-            for (idx, trk) in (medium.tracks ?? []).enumerated() {
-                let tTitle = trk.title ?? trk.recording?.title ?? ""
-                guard !tTitle.isEmpty else { continue }
-                let tArtist = trk.artistCredit?.map { ($0.name ?? $0.artist?.name ?? "") + ($0.joinphrase ?? "") }.joined() ?? relArtist
-                let dur = (trk.length ?? trk.recording?.length).map { Double($0) / 1000.0 }
-                tracks.append(
-                    AlbumReleaseTrack(
-                        trackNumber: trk.position ?? (idx + 1),
-                        discNumber: discNum,
-                        title: tTitle,
-                        artist: tArtist,
-                        duration: dur
+        var results: [AlbumRelease] = []
+        let maxDetails = discCount > 1 ? 2 : 1
+        for candidate in ranked.prefix(maxDetails) {
+            guard !Task.isCancelled else { break }
+            let detailKey = LookupCache.makeKey(provider: "musicbrainz", kind: "release-detail", parts: [candidate.id])
+            let dData: Data
+            if !bypassCache, let cached = await LookupCache.shared.get(key: detailKey) {
+                dData = cached
+            } else {
+                do { try await MusicBrainzRateLimiter.shared.waitTurn() } catch { break }
+                guard let detailURL = URL(string: "https://musicbrainz.org/ws/2/release/\(candidate.id)?inc=recordings+artist-credits+labels&fmt=json") else {
+                    continue
+                }
+                var dReq = URLRequest(url: detailURL)
+                dReq.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                guard let (fetched, dResp) = try? await session.data(for: dReq),
+                      let dHttp = dResp as? HTTPURLResponse, (200...299).contains(dHttp.statusCode)
+                else { continue }
+                await LookupCache.shared.set(key: detailKey, payload: fetched)
+                dData = fetched
+            }
+
+            guard let detail = try? JSONDecoder().decode(MBReleaseDetailDTO.self, from: dData) else { continue }
+            let relArtist = detail.artistCredit?.map { ($0.name ?? $0.artist?.name ?? "") + ($0.joinphrase ?? "") }.joined() ?? ""
+            let labelInfo = detail.labelInfo?.first
+            let label = labelInfo?.label?.name ?? ""
+            let catno = labelInfo?.catalogNumber ?? ""
+            let year = detail.date.map { ID3Codec.extractYear($0) } ?? ""
+            let caaURL = URL(string: "https://coverartarchive.org/release/\(detail.id)/front-500")
+
+            var tracks: [AlbumReleaseTrack] = []
+            for medium in (detail.media ?? []) {
+                let discNum = medium.position ?? 1
+                for (idx, trk) in (medium.tracks ?? []).enumerated() {
+                    let tTitle = trk.title ?? trk.recording?.title ?? ""
+                    guard !tTitle.isEmpty else { continue }
+                    let tArtist = trk.artistCredit?.map { ($0.name ?? $0.artist?.name ?? "") + ($0.joinphrase ?? "") }.joined() ?? relArtist
+                    let dur = (trk.length ?? trk.recording?.length).map { Double($0) / 1000.0 }
+                    tracks.append(
+                        AlbumReleaseTrack(
+                            trackNumber: trk.position ?? (idx + 1),
+                            discNumber: discNum,
+                            title: tTitle,
+                            artist: tArtist,
+                            duration: dur
+                        )
+                    )
+                }
+            }
+
+            if !tracks.isEmpty {
+                results.append(
+                    AlbumRelease(
+                        id: "mb-rel-\(detail.id)",
+                        source: .musicBrainz,
+                        title: detail.title,
+                        artist: relArtist,
+                        year: year,
+                        genre: "",
+                        label: label,
+                        catalogNumber: catno,
+                        artworkURL: caaURL,
+                        thumbnailURL: caaURL,
+                        tracks: tracks,
+                        isCompilation: relArtist.lowercased().contains("various")
                     )
                 )
             }
         }
-
-        guard !tracks.isEmpty else { return [] }
-        return [
-            AlbumRelease(
-                id: "mb-rel-\(detail.id)",
-                source: .musicBrainz,
-                title: detail.title,
-                artist: relArtist,
-                year: year,
-                genre: "",
-                label: label,
-                catalogNumber: catno,
-                artworkURL: caaURL,
-                thumbnailURL: caaURL,
-                tracks: tracks,
-                isCompilation: relArtist.lowercased().contains("various")
-            )
-        ]
+        return results
     }
 }
 
@@ -565,9 +718,23 @@ private struct DeezerFullAlbumDTO: Decodable {
 }
 
 private struct MBReleaseSearchDTO: Decodable {
+    struct MediumSummary: Decodable {
+        let position: Int?
+        let trackCount: Int?
+        enum CodingKeys: String, CodingKey {
+            case position
+            case trackCount = "track-count"
+        }
+    }
     struct Item: Decodable {
         let id: String
         let status: String?
+        let trackCount: Int?
+        let media: [MediumSummary]?
+        enum CodingKeys: String, CodingKey {
+            case id, status, media
+            case trackCount = "track-count"
+        }
     }
     let releases: [Item]
 }

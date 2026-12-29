@@ -49,7 +49,11 @@ static JUNK_REGEXES: Lazy<Vec<Regex>> = Lazy::new(|| {
 });
 
 static LEADING_TRACK_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^(?:(?:\d{1,2}-)?(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$").unwrap());
+    Lazy::new(|| Regex::new(r"^(?:(?:0*(\d{1,2})-)?0*(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$").unwrap());
+static EXPLICIT_DISC_TRACK_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:disc|disk|cd|d)\s*0*(\d{1,2})\s*[\.\-\s_]+\s*0*(\d{1,3})(?:\s*[\.\-\)_]\s*|\s+)(.+)$")
+        .unwrap()
+});
 
 static PAREN_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\(\[].*?[\)\]]").unwrap());
 static FEAT_RE: Lazy<Regex> =
@@ -78,8 +82,37 @@ static FOLDER_YEAR_RE: Lazy<Regex> = Lazy::new(|| {
 });
 static LEADING_YEAR_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^((?:19|20)\d{2})\s*[\-\.]\s*(.+)$").unwrap());
-static DISC_FOLDER_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)^(?:cd|disc|disk)\s*\d{1,2}$").unwrap());
+static DISC_SUBFOLDER_NUM_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:cd|disc|disk)\s*[\-_]?\s*0*(\d{1,2})(?:\s*[\(\[\-–—:].*)?$").unwrap()
+});
+static DISC_SUBFOLDER_SIDE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)^side\s*([a-d])(?:\s*[\(\[\-–—:].*)?$").unwrap());
+
+pub fn parse_disc_number_from_text(input: &str) -> Option<u32> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(caps) = DISC_SUBFOLDER_NUM_RE.captures(trimmed) {
+        if let Some(n) = caps.get(1).and_then(|m| m.as_str().parse::<u32>().ok()) {
+            if (1..=99).contains(&n) {
+                return Some(n);
+            }
+        }
+    }
+    if let Some(caps) = DISC_SUBFOLDER_SIDE_RE.captures(trimmed) {
+        if let Some(letter) = caps.get(1).map(|m| m.as_str().to_ascii_lowercase()) {
+            return match letter.as_str() {
+                "a" => Some(1),
+                "b" => Some(2),
+                "c" => Some(3),
+                "d" => Some(4),
+                _ => None,
+            };
+        }
+    }
+    None
+}
 
 const GENERIC_FOLDERS: &[&str] = &[
     "music", "downloads", "desktop", "documents", "songs", "tracks", "audio", "mp3", "flac",
@@ -119,6 +152,7 @@ pub struct ParsedTrackQuery {
     pub album_hint: String,
     pub folder_album_hint: String,
     pub track_number_hint: String,
+    pub disc_number_hint: String,
 }
 
 impl ParsedTrackQuery {
@@ -229,7 +263,7 @@ pub fn clean_for_fallback_search_with_options(
 ) -> String {
     let mut text = clean_string_with_options(input, preserve_inline_underscores);
     if let Some(caps) = LEADING_TRACK_RE.captures(&text.clone()) {
-        if let (Some(num_m), Some(rem_m)) = (caps.get(1), caps.get(2)) {
+        if let (Some(num_m), Some(rem_m)) = (caps.get(2), caps.get(3)) {
             if let Ok(n) = num_m.as_str().parse::<u32>() {
                 let rem = rem_m.as_str().trim();
                 if (1..=999).contains(&n) && !rem.is_empty() {
@@ -284,6 +318,7 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
         album_hint: cleaned_album.clone(),
         folder_album_hint: query.folder_album_hint.clone(),
         track_number_hint: query.track_number_hint.clone(),
+        disc_number_hint: query.disc_number_hint.clone(),
     };
     let term2 = if !stage2.album_hint.is_empty() {
         stage2.search_query_with_album()
@@ -300,6 +335,7 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
             album_hint: String::new(),
             folder_album_hint: query.folder_album_hint.clone(),
             track_number_hint: query.track_number_hint.clone(),
+            disc_number_hint: query.disc_number_hint.clone(),
         };
         let amp_term = amp_q.search_query();
         push_unique(amp_q, amp_term);
@@ -316,6 +352,7 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
             album_hint: String::new(),
             folder_album_hint: query.folder_album_hint.clone(),
             track_number_hint: query.track_number_hint.clone(),
+            disc_number_hint: query.disc_number_hint.clone(),
         };
         let space_term = space_q.search_query();
         push_unique(space_q, space_term);
@@ -328,6 +365,7 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
         album_hint: String::new(),
         folder_album_hint: query.folder_album_hint.clone(),
         track_number_hint: query.track_number_hint.clone(),
+        disc_number_hint: query.disc_number_hint.clone(),
     };
     let term3 = stage3.search_query();
     push_unique(stage3, term3);
@@ -347,6 +385,7 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
             album_hint: String::new(),
             folder_album_hint: query.folder_album_hint.clone(),
             track_number_hint: query.track_number_hint.clone(),
+            disc_number_hint: query.disc_number_hint.clone(),
         };
         let t_term = title_only.search_query();
         push_unique(title_only, t_term);
@@ -368,25 +407,53 @@ pub fn split_artist_title(text: &str) -> Option<(String, String)> {
     None
 }
 
-pub fn parse_filename_with_track(raw_name: &str) -> (String, String, String) {
+pub fn parse_filename_with_disc(raw_name: &str) -> (String, String, String, String) {
     let mut name = clean_string_with_options(raw_name, raw_name.contains(' '));
+    let mut disc_num = String::new();
     let mut track_num = String::new();
-    if let Some(caps) = LEADING_TRACK_RE.captures(&name.clone()) {
-        if let (Some(num_m), Some(rem_m)) = (caps.get(1), caps.get(2)) {
-            if let Ok(n) = num_m.as_str().parse::<u32>() {
+
+    if let Some(caps) = EXPLICIT_DISC_TRACK_RE.captures(&name.clone()) {
+        if let (Some(d_m), Some(t_m), Some(rem_m)) = (caps.get(1), caps.get(2), caps.get(3)) {
+            if let (Ok(d), Ok(t)) = (d_m.as_str().parse::<u32>(), t_m.as_str().parse::<u32>()) {
                 let rem = rem_m.as_str().trim();
-                if (1..=999).contains(&n) && !rem.is_empty() {
-                    track_num = n.to_string();
+                if (1..=99).contains(&d) && (1..=999).contains(&t) && !rem.is_empty() {
+                    disc_num = d.to_string();
+                    track_num = t.to_string();
                     name = rem.to_string();
                 }
             }
         }
     }
-    if let Some((a, t)) = split_artist_title(&name) {
-        (track_num, a, t)
-    } else {
-        (track_num, String::new(), name)
+
+    if track_num.is_empty() {
+        if let Some(caps) = LEADING_TRACK_RE.captures(&name.clone()) {
+            if let (Some(num_m), Some(rem_m)) = (caps.get(2), caps.get(3)) {
+                if let Ok(n) = num_m.as_str().parse::<u32>() {
+                    let rem = rem_m.as_str().trim();
+                    if (1..=999).contains(&n) && !rem.is_empty() {
+                        if let Some(d) = caps.get(1).and_then(|m| m.as_str().parse::<u32>().ok()) {
+                            if (1..=99).contains(&d) {
+                                disc_num = d.to_string();
+                            }
+                        }
+                        track_num = n.to_string();
+                        name = rem.to_string();
+                    }
+                }
+            }
+        }
     }
+
+    if let Some((a, t)) = split_artist_title(&name) {
+        (disc_num, track_num, a, t)
+    } else {
+        (disc_num, track_num, String::new(), name)
+    }
+}
+
+pub fn parse_filename_with_track(raw_name: &str) -> (String, String, String) {
+    let (_, trk, a, t) = parse_filename_with_disc(raw_name);
+    (trk, a, t)
 }
 
 #[allow(dead_code)]
@@ -395,6 +462,7 @@ pub fn parse_filename(raw_name: &str) -> (String, String) {
     (a, t)
 }
 
+#[allow(dead_code)]
 pub fn parent_directory_key(path_str: &str) -> String {
     let normalized = path_str.replace('\\', "/");
     let trimmed = normalized.trim_end_matches('/');
@@ -403,6 +471,37 @@ pub fn parent_directory_key(path_str: &str) -> String {
         Some(_) => "/".to_string(),
         None => String::new(),
     }
+}
+
+/// Returns the album root directory path (preserving case) for grouping multi-disc subfolders
+/// (`Album/CD1`, `Album/Disc 2`, `Album/Side A`) into a single Release-First / Consensus group.
+pub fn album_group_dir(path_str: &str) -> String {
+    let normalized = path_str.replace('\\', "/");
+    let trimmed = normalized.trim_end_matches('/');
+    let Some(parent_idx) = trimmed.rfind('/') else {
+        return String::new();
+    };
+    if parent_idx == 0 {
+        return "/".to_string();
+    }
+    let parent = &trimmed[..parent_idx];
+    let parent_name = parent.rsplit('/').next().unwrap_or("");
+    if parse_disc_number_from_text(parent_name).is_some() {
+        if let Some(grand_idx) = parent.rfind('/') {
+            if grand_idx > 0 {
+                let grand = &parent[..grand_idx];
+                let grand_name = grand.rsplit('/').next().unwrap_or("");
+                if !is_generic_name(&clean_folder_component(grand_name)) {
+                    return grand.to_string();
+                }
+            }
+        }
+    }
+    parent.to_string()
+}
+
+pub fn album_group_key(path_str: &str) -> String {
+    album_group_dir(path_str).to_lowercase()
 }
 
 fn dir_segments_for_file(path_str: &str) -> Vec<String> {
@@ -421,7 +520,7 @@ fn dir_segments_for_file(path_str: &str) -> Vec<String> {
 pub fn parse_parent_folder(path_str: &str) -> (String, String) {
     let mut dirs = dir_segments_for_file(path_str);
     if let Some(last) = dirs.last() {
-        if DISC_FOLDER_RE.is_match(last.trim()) && dirs.len() >= 2 {
+        if parse_disc_number_from_text(last).is_some() && dirs.len() >= 2 {
             dirs.pop();
         }
     }
@@ -489,6 +588,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
                     album_hint: String::new(),
                     folder_album_hint: String::new(),
                     track_number_hint: String::new(),
+                    disc_number_hint: String::new(),
                 };
             }
             return ParsedTrackQuery {
@@ -497,6 +597,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
                 album_hint: String::new(),
                 folder_album_hint: String::new(),
                 track_number_hint: String::new(),
+                disc_number_hint: String::new(),
             };
         }
     }
@@ -509,7 +610,8 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
     } else {
         raw_tag_album
     };
-    let (file_track_num, file_artist, file_title) = parse_filename_with_track(&input.file_base_name);
+    let (file_disc_num, file_track_num, file_artist, file_title) =
+        parse_filename_with_disc(&input.file_base_name);
     let (folder_artist, folder_album) = parse_parent_folder(&input.path);
 
     let mut artist = if !tag_artist.is_empty() {
@@ -547,12 +649,36 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
         file_track_num
     };
 
+    let tag_disc = input
+        .current
+        .disc_number
+        .trim()
+        .split('/')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|&n| n > 0)
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    let folder_disc = dir_segments_for_file(&input.path)
+        .last()
+        .and_then(|seg| parse_disc_number_from_text(seg))
+        .map(|n| n.to_string())
+        .unwrap_or_default();
+    let disc_number_hint = if !tag_disc.is_empty() {
+        tag_disc
+    } else if !file_disc_num.is_empty() {
+        file_disc_num
+    } else {
+        folder_disc
+    };
+
     ParsedTrackQuery {
         artist,
         title,
         album_hint,
         folder_album_hint: folder_album,
         track_number_hint,
+        disc_number_hint,
     }
 }
 
@@ -893,10 +1019,15 @@ pub async fn fetch_artwork(url: &str) -> Option<ArtworkPayload> {
     Some(payload)
 }
 
+pub async fn clear_artwork_cache() {
+    ARTWORK_CACHE.lock().await.clear();
+}
+
 async fn search_itunes(
     query: &ParsedTrackQuery,
     track_duration: f64,
     include_album_in_term: bool,
+    bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
     let term = if include_album_in_term {
         query.search_query_with_album()
@@ -907,9 +1038,9 @@ async fn search_itunes(
         return Vec::new();
     }
     let country = if query.contains_cyrillic() { "RU" } else { "US" };
-    let mut results = fetch_itunes_tracks(&term, country, query, track_duration).await;
+    let mut results = fetch_itunes_tracks(&term, country, query, track_duration, bypass_cache).await;
     if results.is_empty() && country == "RU" {
-        results = fetch_itunes_tracks(&term, "US", query, track_duration).await;
+        results = fetch_itunes_tracks(&term, "US", query, track_duration, bypass_cache).await;
     }
     results
 }
@@ -919,16 +1050,43 @@ async fn fetch_itunes_tracks(
     country: &str,
     query: &ParsedTrackQuery,
     track_duration: f64,
+    bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
-    let url = format!(
-        "https://itunes.apple.com/search?term={}&media=music&entity=song&country={}&limit=10",
-        urlencoding::encode(term),
-        country
-    );
-    let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-        return Vec::new();
+    let cache_key = crate::cache::make_key("itunes", "song-search", &[country, term, "10"]);
+    let body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+            hit
+        } else {
+            let url = format!(
+                "https://itunes.apple.com/search?term={}&media=music&entity=song&country={}&limit=10",
+                urlencoding::encode(term),
+                country
+            );
+            let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
+                return Vec::new();
+            };
+            let Ok(text) = resp.text().await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&cache_key, &text);
+            text
+        }
+    } else {
+        let url = format!(
+            "https://itunes.apple.com/search?term={}&media=music&entity=song&country={}&limit=10",
+            urlencoding::encode(term),
+            country
+        );
+        let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
+            return Vec::new();
+        };
+        let Ok(text) = resp.text().await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&cache_key, &text);
+        text
     };
-    let Ok(decoded) = resp.json::<ITunesResponse>().await else {
+    let Ok(decoded) = serde_json::from_str::<ITunesResponse>(&body) else {
         return Vec::new();
     };
     decoded
@@ -1002,6 +1160,7 @@ async fn search_deezer(
     query: &ParsedTrackQuery,
     track_duration: f64,
     include_album_in_term: bool,
+    bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
     let q = if include_album_in_term
         && !query.artist.is_empty()
@@ -1022,14 +1181,14 @@ async fn search_deezer(
     if q.is_empty() {
         return Vec::new();
     }
-    let mut results = fetch_deezer_tracks(&q, query, track_duration).await;
+    let mut results = fetch_deezer_tracks(&q, query, track_duration, bypass_cache).await;
     if results.is_empty() && !query.artist.is_empty() {
         let broad = if include_album_in_term {
             query.search_query_with_album()
         } else {
             query.search_query()
         };
-        results = fetch_deezer_tracks(&broad, query, track_duration).await;
+        results = fetch_deezer_tracks(&broad, query, track_duration, bypass_cache).await;
     }
     results
 }
@@ -1038,15 +1197,41 @@ async fn fetch_deezer_tracks(
     q: &str,
     query: &ParsedTrackQuery,
     track_duration: f64,
+    bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
-    let url = format!(
-        "https://api.deezer.com/search?q={}&limit=10",
-        urlencoding::encode(q)
-    );
-    let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-        return Vec::new();
+    let cache_key = crate::cache::make_key("deezer", "track-search", &[q, "10"]);
+    let body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+            hit
+        } else {
+            let url = format!(
+                "https://api.deezer.com/search?q={}&limit=10",
+                urlencoding::encode(q)
+            );
+            let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
+                return Vec::new();
+            };
+            let Ok(text) = resp.text().await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&cache_key, &text);
+            text
+        }
+    } else {
+        let url = format!(
+            "https://api.deezer.com/search?q={}&limit=10",
+            urlencoding::encode(q)
+        );
+        let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
+            return Vec::new();
+        };
+        let Ok(text) = resp.text().await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&cache_key, &text);
+        text
     };
-    let Ok(decoded) = resp.json::<DeezerSearchResponse>().await else {
+    let Ok(decoded) = serde_json::from_str::<DeezerSearchResponse>(&body) else {
         return Vec::new();
     };
     decoded
@@ -1157,18 +1342,13 @@ async fn enrich_deezer(meta: &mut AudioMetadata, track_id: &str, album_id: Optio
     }
 }
 
-async fn search_musicbrainz(query: &ParsedTrackQuery, track_duration: f64) -> Vec<SearchCandidate> {
+async fn search_musicbrainz(
+    query: &ParsedTrackQuery,
+    track_duration: f64,
+    bypass_cache: bool,
+) -> Vec<SearchCandidate> {
     if query.search_query().is_empty() {
         return Vec::new();
-    }
-    {
-        let mut last = MB_RATE_LIMIT.lock().await;
-        let elapsed = last.elapsed();
-        let min_gap = Duration::from_millis(1050);
-        if elapsed < min_gap {
-            tokio::time::sleep(min_gap - elapsed).await;
-        }
-        *last = Instant::now();
     }
 
     let lucene = if !query.artist.is_empty() && !query.title.is_empty() {
@@ -1181,14 +1361,57 @@ async fn search_musicbrainz(query: &ParsedTrackQuery, track_duration: f64) -> Ve
         query.search_query()
     };
 
-    let url = format!(
-        "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=6",
-        urlencoding::encode(&lucene)
-    );
-    let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-        return Vec::new();
+    let cache_key = crate::cache::make_key("musicbrainz", "recording-search", &[&lucene, "6"]);
+    let body = if !bypass_cache {
+        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+            hit
+        } else {
+            {
+                let mut last = MB_RATE_LIMIT.lock().await;
+                let elapsed = last.elapsed();
+                let min_gap = Duration::from_millis(1050);
+                if elapsed < min_gap {
+                    tokio::time::sleep(min_gap - elapsed).await;
+                }
+                *last = Instant::now();
+            }
+            let url = format!(
+                "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=6",
+                urlencoding::encode(&lucene)
+            );
+            let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
+                return Vec::new();
+            };
+            let Ok(text) = resp.text().await else {
+                return Vec::new();
+            };
+            crate::cache::shared().set(&cache_key, &text);
+            text
+        }
+    } else {
+        {
+            let mut last = MB_RATE_LIMIT.lock().await;
+            let elapsed = last.elapsed();
+            let min_gap = Duration::from_millis(1050);
+            if elapsed < min_gap {
+                tokio::time::sleep(min_gap - elapsed).await;
+            }
+            *last = Instant::now();
+        }
+        let url = format!(
+            "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=6",
+            urlencoding::encode(&lucene)
+        );
+        let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
+            return Vec::new();
+        };
+        let Ok(text) = resp.text().await else {
+            return Vec::new();
+        };
+        crate::cache::shared().set(&cache_key, &text);
+        text
     };
-    let Ok(decoded) = resp.json::<MBResponse>().await else {
+    let Ok(decoded) = serde_json::from_str::<MBResponse>(&body) else {
         return Vec::new();
     };
 
@@ -1364,14 +1587,14 @@ pub async fn lookup_single(
         let (itunes_res, deezer_res) = tokio::join!(
             async {
                 if options.use_itunes {
-                    search_itunes(stage_q, input.duration, include_album).await
+                    search_itunes(stage_q, input.duration, include_album, options.bypass_cache).await
                 } else {
                     Vec::new()
                 }
             },
             async {
                 if options.use_deezer {
-                    search_deezer(stage_q, input.duration, include_album).await
+                    search_deezer(stage_q, input.duration, include_album, options.bypass_cache).await
                 } else {
                     Vec::new()
                 }
@@ -1399,6 +1622,7 @@ pub async fn lookup_single(
             clean_q,
             input.duration,
             &options.discogs_token,
+            options.bypass_cache,
         )
         .await;
         all.extend(dg);
@@ -1408,7 +1632,7 @@ pub async fn lookup_single(
     let top_score = all.first().map(|c| c.score).unwrap_or(0.0);
     if options.use_musicbrainz_fallback && top_score < 0.72 {
         let mb_q = stages.last().unwrap_or(&query);
-        let mb = search_musicbrainz(mb_q, input.duration).await;
+        let mb = search_musicbrainz(mb_q, input.duration, options.bypass_cache).await;
         all.extend(mb);
         all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     }
@@ -1425,6 +1649,7 @@ pub async fn lookup_single(
                 &query,
                 &options.acoustid_api_key,
                 None,
+                options.bypass_cache,
             )
             .await
         {
@@ -1502,6 +1727,7 @@ pub async fn lookup_fingerprint(
         &query,
         &options.acoustid_api_key,
         None,
+        options.bypass_cache,
     )
     .await;
 
@@ -1608,15 +1834,8 @@ pub async fn apply_album_consensus(
         let Some(inp) = input_by_id.get(res.track_id.as_str()) else {
             continue;
         };
-        let dir_key = parent_directory_key(&inp.path);
-        let raw_dir = {
-            let norm = inp.path.replace('\\', "/");
-            let trimmed = norm.trim_end_matches('/');
-            match trimmed.rfind('/') {
-                Some(pos) if pos > 0 => trimmed[..pos].to_string(),
-                _ => String::new(),
-            }
-        };
+        let dir_key = album_group_key(&inp.path);
+        let raw_dir = album_group_dir(&inp.path);
         groups_by_dir
             .entry(dir_key)
             .or_insert_with(|| (raw_dir, Vec::new()))
@@ -2779,6 +2998,7 @@ mod tests {
             album_hint: "Live Trax, Vol. 75".into(),
             folder_album_hint: "Live Trax, Vol. 75".into(),
             track_number_hint: "1".into(),
+            disc_number_hint: String::new(),
         };
         let c75 = make_candidate("v75", "iTunes", "Seek Up", "Dave Matthews Band", "Live Trax, Vol. 75", "2025", None, 0.0, false);
         let c74 = make_candidate("v74", "iTunes", "Seek Up", "Dave Matthews Band", "Live Trax, Vol. 74", "2024", None, 0.0, false);
@@ -2834,6 +3054,74 @@ mod tests {
             assert_eq!(res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()), Some(deluxe_album));
             assert_eq!(res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()), Some(&deluxe_art));
             assert!(res.all_candidates.iter().any(|c| c.metadata.album == standard_album));
+        }
+    }
+
+    #[tokio::test]
+    async fn multi_disc_subfolders_unify_in_album_consensus_and_flat_filenames_extract_disc() {
+        let base = r"C:\Library\Pink Floyd - The Wall (1979)";
+        let expected_key = base.replace('\\', "/").to_lowercase();
+        for p in [
+            format!(r"{}\CD1\01 - In the Flesh?.flac", base),
+            format!(r"{}\CD01\02 - The Thin Ice.flac", base),
+            format!(r"{}\Disc 2\01 - Hey You.flac", base),
+            format!(r"{}\Disk 2\02 - Comfortably Numb.flac", base),
+            format!(r"{}\Side A\01 - Track A.flac", base),
+            format!(r"{}\Side B\01 - Track B.flac", base),
+        ] {
+            assert_eq!(album_group_key(&p), expected_key, "failed for {}", p);
+        }
+
+        // Distinct Live Trax volumes must NOT merge
+        assert_ne!(
+            album_group_key(r"C:\Library\Dave Matthews Band - Live Trax, Vol. 75\01 - Seek Up.flac"),
+            album_group_key(r"C:\Library\Dave Matthews Band - Live Trax, Vol. 74\01 - Seek Up.flac")
+        );
+
+        let (d1, t1, _, title1) = parse_filename_with_disc("1-01 - In the Flesh?");
+        assert_eq!((d1.as_str(), t1.as_str(), title1.as_str()), ("1", "1", "In the Flesh?"));
+        let (d2, t2, _, title2) = parse_filename_with_disc("Disc 2 - 03 - Comfortably Numb");
+        assert_eq!((d2.as_str(), t2.as_str(), title2.as_str()), ("2", "3", "Comfortably Numb"));
+
+        let wall_art = make_artwork("wall-cover");
+        let comp_art = make_artwork("comp-cover");
+        let inputs = vec![
+            make_input("w-1", &format!(r"{}\CD1\01 - In the Flesh?.flac", base), "In the Flesh?", "Pink Floyd", ""),
+            make_input("w-2", &format!(r"{}\CD1\02 - The Thin Ice.flac", base), "The Thin Ice", "Pink Floyd", ""),
+            make_input("w-3", &format!(r"{}\CD2\01 - Hey You.flac", base), "Hey You", "Pink Floyd", ""),
+            make_input("w-4", &format!(r"{}\CD2\02 - Comfortably Numb.flac", base), "Comfortably Numb", "Pink Floyd", ""),
+        ];
+
+        let mut results = Vec::new();
+        for i in 0..3 {
+            let c = make_candidate(&format!("wall-{}", i), "iTunes", &inputs[i].current.title, "Pink Floyd", "The Wall", "1979", Some("https://example.com/wall.jpg"), 0.95, false);
+            let mut enr = c.metadata.clone();
+            enr.artwork = Some(wall_art.clone());
+            results.push(TrackLookupResult {
+                track_id: inputs[i].id.clone(),
+                best_candidate: Some(c.clone()),
+                all_candidates: vec![c],
+                enriched_metadata: Some(enr),
+                error_message: None,
+            });
+        }
+        let drift = make_candidate("comp-3", "iTunes", "Comfortably Numb", "Pink Floyd", "Echoes: Best Of", "2001", Some("https://example.com/comp.jpg"), 0.91, true);
+        let wall3 = make_candidate("wall-3", "iTunes", "Comfortably Numb", "Pink Floyd", "The Wall", "1979", Some("https://example.com/wall.jpg"), 0.87, false);
+        let mut enr3 = drift.metadata.clone();
+        enr3.artwork = Some(comp_art);
+        results.push(TrackLookupResult {
+            track_id: inputs[3].id.clone(),
+            best_candidate: Some(drift.clone()),
+            all_candidates: vec![drift, wall3],
+            enriched_metadata: Some(enr3),
+            error_message: None,
+        });
+
+        let changed = apply_album_consensus(&inputs, &mut results, &AutoTagOptions::default(), false).await;
+        assert!(!changed.is_empty());
+        for res in &results {
+            assert_eq!(res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()), Some("The Wall"));
+            assert_eq!(res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()), Some(&wall_art));
         }
     }
 }

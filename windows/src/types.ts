@@ -78,8 +78,14 @@ export interface AutoTagOptions {
   useMusicbrainzFallback: boolean;
   useDiscogs: boolean;
   useAcoustid: boolean;
+  bypassCache?: boolean;
   minimumConfidence: number;
   maxConcurrency: number;
+}
+
+export interface LookupCacheStats {
+  entryCount: number;
+  totalBytes: number;
 }
 
 export interface StoredCredentials {

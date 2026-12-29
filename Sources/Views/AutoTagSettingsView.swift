@@ -162,6 +162,35 @@ public struct AutoTagSettingsView: View {
 
                 Divider()
 
+                // Local Release Cache
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Local Release Cache", comment: "Section header for local release cache settings")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+
+                    Toggle(
+                        String(localized: "Bypass cache on search", comment: "Toggle to ignore local disk cache during lookup"),
+                        isOn: $store.autoTagOptions.bypassCache
+                    )
+
+                    HStack {
+                        Button {
+                            store.clearLookupCache()
+                        } label: {
+                            Text("Clear Cache", comment: "Button to clear the local release cache")
+                        }
+                        Spacer()
+                        Text("\(store.cacheStats.entryCount) entries")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .onAppear {
+                    store.refreshCacheStats()
+                }
+
+                Divider()
+
                 // Software Updates
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Updates", comment: "Section header for app update settings")

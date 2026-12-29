@@ -74,6 +74,7 @@ const DEFAULT_OPTIONS: AutoTagOptions = {
   useMusicbrainzFallback: true,
   useDiscogs: false,
   useAcoustid: false,
+  bypassCache: false,
   minimumConfidence: 0.48,
   maxConcurrency: 10,
 };
@@ -1379,6 +1380,33 @@ export default function App() {
                             className="field-input"
                             style={{ width: 58, textAlign: "center", padding: "3px 5px" }}
                           />
+                        </div>
+
+                        <div className="menu-sep" />
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>Local Release Cache</div>
+                        <label className="settings-row">
+                          <span>Bypass cache on search</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(options.bypassCache)}
+                            onChange={(e) => setOptions({ ...options, bypassCache: e.target.checked })}
+                          />
+                        </label>
+                        <div className="settings-row" style={{ gap: 6 }}>
+                          <button
+                            className="btn btn-secondary"
+                            style={{ padding: "3px 10px", fontSize: 11 }}
+                            onClick={async () => {
+                              try {
+                                const removed = await invoke<number>("clear_lookup_cache");
+                                notify(`Cleared ${removed} cached release entries`);
+                              } catch (err) {
+                                notify(`Failed to clear cache: ${String(err)}`, true);
+                              }
+                            }}
+                          >
+                            Clear Cache
+                          </button>
                         </div>
 
                         <div className="menu-sep" />

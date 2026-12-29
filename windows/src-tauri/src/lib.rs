@@ -1,4 +1,5 @@
 mod audio;
+mod cache;
 mod credentials;
 mod lookup;
 mod models;
@@ -124,12 +125,12 @@ async fn lookup_batch_tracks(
     let mut remaining_inputs: Vec<LookupTrackInput> = Vec::new();
     let mut release_matched_ids: HashSet<String> = HashSet::new();
 
-    // Phase 1: Release-First Album Lookup for non-generic album folders (>= 2 tracks)
+    // Phase 1: Release-First Album Lookup for non-generic album folders (>= 2 tracks), unifying CD1/Disc 2/Side A/B subfolders
     if opts.search_mode == "albumFirst" {
         let mut groups: HashMap<String, Vec<LookupTrackInput>> = HashMap::new();
         let mut dir_order: Vec<String> = Vec::new();
         for inp in inputs {
-            let dir_key = lookup::parent_directory_key(&inp.path);
+            let dir_key = lookup::album_group_key(&inp.path);
             if !groups.contains_key(&dir_key) {
                 dir_order.push(dir_key.clone());
             }
@@ -173,11 +174,32 @@ async fn lookup_batch_tracks(
                 let _ = app.emit("lookup-start", &inp.id);
             }
 
+            let mut per_disc_counts: HashMap<u32, usize> = HashMap::new();
+            let mut has_multi_disc = false;
+            for inp in &group {
+                let q = lookup::extract_query(inp);
+                if let Ok(d) = q.disc_number_hint.parse::<u32>() {
+                    if d > 0 {
+                        *per_disc_counts.entry(d).or_insert(0) += 1;
+                        if d > 1 {
+                            has_multi_disc = true;
+                        }
+                    }
+                }
+            }
+            let disc_count = if per_disc_counts.len() > 1 || has_multi_disc {
+                per_disc_counts.len().max(2)
+            } else {
+                1
+            };
+
             let releases = providers::fetch_releases_for_folder(
                 &artist_hint,
                 &album_hint,
                 group.len(),
                 &opts,
+                disc_count,
+                &per_disc_counts,
             )
             .await;
 
@@ -304,6 +326,20 @@ async fn check_for_updates(app: AppHandle) -> UpdateCheckResult {
 }
 
 #[tauri::command]
+fn get_lookup_cache_stats() -> cache::LookupCacheStats {
+    cache::shared().stats()
+}
+
+#[tauri::command]
+async fn clear_lookup_cache() -> usize {
+    let removed = tokio::task::spawn_blocking(|| cache::shared().clear())
+        .await
+        .unwrap_or(0);
+    lookup::clear_artwork_cache().await;
+    removed
+}
+
+#[tauri::command]
 fn cancel_batch_lookup(state: State<'_, AppState>) {
     state.cancel_lookup.store(true, Ordering::SeqCst);
 }
@@ -371,6 +407,8 @@ pub fn run() {
             test_discogs_token,
             check_fpcalc_status,
             check_for_updates,
+            get_lookup_cache_stats,
+            clear_lookup_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TagCraft");

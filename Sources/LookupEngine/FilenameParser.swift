@@ -7,6 +7,7 @@ public struct ParsedTrackQuery: Sendable {
     public var folderAlbumHint: String
     public var yearHint: String
     public var trackNumberHint: String
+    public var discNumberHint: String
 
     public init(
         artist: String,
@@ -14,7 +15,8 @@ public struct ParsedTrackQuery: Sendable {
         albumHint: String = "",
         folderAlbumHint: String = "",
         yearHint: String = "",
-        trackNumberHint: String = ""
+        trackNumberHint: String = "",
+        discNumberHint: String = ""
     ) {
         self.artist = artist
         self.title = title
@@ -22,6 +24,7 @@ public struct ParsedTrackQuery: Sendable {
         self.folderAlbumHint = folderAlbumHint
         self.yearHint = yearHint
         self.trackNumberHint = trackNumberHint
+        self.discNumberHint = discNumberHint
     }
 
     public var searchQuery: String {
@@ -71,10 +74,57 @@ public enum FilenameParser {
         "треки", "песни", "альбомы", "сборник", "разное", "разные", "various", "unknown", "inbox", "tmp", "temp"
     ]
 
-    private static let discFolderRegex = try? NSRegularExpression(
-        pattern: #"^(?:cd|disc|disk)\s*\d{1,2}$"#,
+    private static let discSubfolderNumRegex = try? NSRegularExpression(
+        pattern: #"^(?:cd|disc|disk)\s*[\-_]?\s*0*(\d{1,2})(?:\s*[\(\[\-–—:].*)?$"#,
         options: [.caseInsensitive]
     )
+
+    private static let discSubfolderSideRegex = try? NSRegularExpression(
+        pattern: #"^side\s*([a-d])(?:\s*[\(\[\-–—:].*)?$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Parses a disc/side folder or heading name ("CD1", "CD02", "Disc 2", "Disk 1", "Side A", "Side B") into a 1-based disc index.
+    public static func parseDiscNumberFromText(_ input: String) -> Int? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let ns = trimmed as NSString
+        let range = NSRange(location: 0, length: ns.length)
+
+        if let regex = discSubfolderNumRegex,
+           let m = regex.firstMatch(in: trimmed, options: [], range: range),
+           m.numberOfRanges > 1,
+           let n = Int(ns.substring(with: m.range(at: 1))),
+           n >= 1 && n <= 99 {
+            return n
+        }
+        if let regex = discSubfolderSideRegex,
+           let m = regex.firstMatch(in: trimmed, options: [], range: range),
+           m.numberOfRanges > 1 {
+            switch ns.substring(with: m.range(at: 1)).lowercased() {
+            case "a": return 1
+            case "b": return 2
+            case "c": return 3
+            case "d": return 4
+            default: break
+            }
+        }
+        return nil
+    }
+
+    /// Returns the album root directory for grouping tracks into a single Release-First / Consensus unit.
+    /// Steps up out of disc subfolders (`Album/CD1`, `Album/Disc 2`, `Album/Side B`) when the parent is non-generic.
+    public static func albumGroupDirectory(for url: URL) -> URL {
+        let parent = url.deletingLastPathComponent().standardizedFileURL
+        if parseDiscNumberFromText(parent.lastPathComponent) != nil {
+            let albumRoot = parent.deletingLastPathComponent()
+            let cleanRoot = cleanFolderComponent(albumRoot.lastPathComponent)
+            if !cleanRoot.isEmpty && !genericFolderNames.contains(cleanRoot.lowercased()) {
+                return albumRoot
+            }
+        }
+        return parent
+    }
 
     private static let folderReleaseJunkPatterns: [String] = [
         #"\b(?:web|web-dl|vinyl|vinyl\s*rip|cd-rip|lossless|flac|mp3|alac|wav|24\s*bit|16\s*bit)\b"#
@@ -216,7 +266,8 @@ public enum FilenameParser {
             albumHint: cleanedAlbum,
             folderAlbumHint: query.folderAlbumHint,
             yearHint: query.yearHint,
-            trackNumberHint: query.trackNumberHint
+            trackNumberHint: query.trackNumberHint,
+            discNumberHint: query.discNumberHint
         )
         let stage2Term = !stage2.albumHint.isEmpty ? stage2.searchQueryWithAlbum : stage2.searchQuery
         appendIfNew(stage2, term: stage2Term)
@@ -231,7 +282,8 @@ public enum FilenameParser {
                 albumHint: "",
                 folderAlbumHint: query.folderAlbumHint,
                 yearHint: query.yearHint,
-                trackNumberHint: query.trackNumberHint
+                trackNumberHint: query.trackNumberHint,
+                discNumberHint: query.discNumberHint
             )
             appendIfNew(ampQuery, term: ampQuery.searchQuery)
 
@@ -245,7 +297,8 @@ public enum FilenameParser {
                 albumHint: "",
                 folderAlbumHint: query.folderAlbumHint,
                 yearHint: query.yearHint,
-                trackNumberHint: query.trackNumberHint
+                trackNumberHint: query.trackNumberHint,
+                discNumberHint: query.discNumberHint
             )
             appendIfNew(spaceQuery, term: spaceQuery.searchQuery)
         }
@@ -257,7 +310,8 @@ public enum FilenameParser {
             albumHint: "",
             folderAlbumHint: query.folderAlbumHint,
             yearHint: query.yearHint,
-            trackNumberHint: query.trackNumberHint
+            trackNumberHint: query.trackNumberHint,
+            discNumberHint: query.discNumberHint
         )
         appendIfNew(stage3, term: stage3.searchQuery)
 
@@ -272,7 +326,8 @@ public enum FilenameParser {
                 albumHint: "",
                 folderAlbumHint: query.folderAlbumHint,
                 yearHint: query.yearHint,
-                trackNumberHint: query.trackNumberHint
+                trackNumberHint: query.trackNumberHint,
+                discNumberHint: query.discNumberHint
             )
             appendIfNew(titleOnly, term: titleOnly.searchQuery)
         }
@@ -288,7 +343,7 @@ public enum FilenameParser {
         let tagAlbum = genericFolderNames.contains(rawTagAlbum.lowercased()) ? "" : rawTagAlbum
         let tagYear = ID3Codec.extractYear(track.draft.year)
 
-        let fromFile = parseFilename(track.fileBaseName)
+        let fromFile = parseFilenameWithDisc(track.fileBaseName)
         let fromFolder = parseParentFolders(url: track.url)
 
         var artist = !tagArtist.isEmpty ? tagArtist : fromFile.artist
@@ -312,30 +367,68 @@ public enum FilenameParser {
             title = cleanString(track.fileBaseName)
         }
 
+        let tagDiscRaw = track.draft.discNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tagDisc = tagDiscRaw.split(separator: "/").first.flatMap { Int($0) }.map { "\($0)" } ?? ""
+        let folderDisc = parseDiscNumberFromText(track.url.deletingLastPathComponent().lastPathComponent).map { "\($0)" } ?? ""
+        let discHint = !tagDisc.isEmpty ? tagDisc : (!fromFile.discNumber.isEmpty ? fromFile.discNumber : folderDisc)
+
         return ParsedTrackQuery(
             artist: artist,
             title: title,
             albumHint: album,
             folderAlbumHint: fromFolder.album,
             yearHint: year,
-            trackNumberHint: !track.draft.trackNumber.isEmpty ? track.draft.trackNumber : fromFile.trackNumber
+            trackNumberHint: !track.draft.trackNumber.isEmpty ? track.draft.trackNumber : fromFile.trackNumber,
+            discNumberHint: discHint
         )
     }
 
     public static func parseFilename(_ rawName: String) -> (trackNumber: String, artist: String, title: String) {
+        let parsed = parseFilenameWithDisc(rawName)
+        return (parsed.trackNumber, parsed.artist, parsed.title)
+    }
+
+    public static func parseFilenameWithDisc(_ rawName: String) -> (discNumber: String, trackNumber: String, artist: String, title: String) {
         var name = cleanString(rawName, preserveInlineUnderscores: rawName.contains(" "))
+        var discNum = ""
         var trackNum = ""
 
+        // Match explicit disc prefix like "Disc 1 - 01 - Title", "CD2 - 03 Title", "D1-04 Title"
+        if let explicitDiscRe = try? NSRegularExpression(
+            pattern: #"^(?:disc|disk|cd|d)\s*0*(\d{1,2})\s*[\.\-\s_]+\s*0*(\d{1,3})(?:\s*[\.\-\)_]\s*|\s+)(.+)$"#,
+            options: [.caseInsensitive]
+        ) {
+            let range = NSRange(name.startIndex..<name.endIndex, in: name)
+            if let match = explicitDiscRe.firstMatch(in: name, options: [], range: range),
+               let rD = Range(match.range(at: 1), in: name),
+               let rT = Range(match.range(at: 2), in: name),
+               let rRem = Range(match.range(at: 3), in: name),
+               let d = Int(name[rD]), d >= 1 && d <= 99,
+               let t = Int(name[rT]), t >= 1 && t <= 999 {
+                let remainder = String(name[rRem]).trimmingCharacters(in: .whitespaces)
+                if !remainder.isEmpty {
+                    discNum = "\(d)"
+                    trackNum = "\(t)"
+                    name = remainder
+                }
+            }
+        }
+
         // Match leading track number like "005. ", "01 - ", "1_ ", "1-04 ", "03 "
-        if let regex = try? NSRegularExpression(pattern: #"^(?:(?:\d{1,2}-)?(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$"#) {
+        if trackNum.isEmpty,
+           let regex = try? NSRegularExpression(pattern: #"^(?:(?:0*(\d{1,2})-)?0*(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$"#) {
             let range = NSRange(name.startIndex..<name.endIndex, in: name)
             if let match = regex.firstMatch(in: name, options: [], range: range),
-               let r1 = Range(match.range(at: 1), in: name),
-               let r2 = Range(match.range(at: 2), in: name) {
-                let numCandidate = String(name[r1])
-                let remainder = String(name[r2]).trimmingCharacters(in: .whitespaces)
+               let r2 = Range(match.range(at: 2), in: name),
+               let r3 = Range(match.range(at: 3), in: name) {
+                let numCandidate = String(name[r2])
+                let remainder = String(name[r3]).trimmingCharacters(in: .whitespaces)
                 // Avoid stripping years like "1984 - Title" or "2020" (4 digits don't match \d{1,3})
                 if let n = Int(numCandidate), n >= 1 && n <= 999 && !remainder.isEmpty {
+                    if let r1 = Range(match.range(at: 1), in: name),
+                       let d = Int(name[r1]), d >= 1 && d <= 99 {
+                        discNum = "\(d)"
+                    }
                     trackNum = "\(n)"
                     name = remainder
                 }
@@ -343,10 +436,10 @@ public enum FilenameParser {
         }
 
         if let split = splitArtistTitle(name) {
-            return (trackNum, split.artist, split.title)
+            return (discNum, trackNum, split.artist, split.title)
         }
 
-        return (trackNum, "", name)
+        return (discNum, trackNum, "", name)
     }
 
     public static func splitArtistTitle(_ text: String) -> (artist: String, title: String)? {
@@ -374,14 +467,10 @@ public enum FilenameParser {
         var dirURL = url.deletingLastPathComponent()
         var parent = dirURL.lastPathComponent
 
-        // Step up out of disc subfolders like "CD1", "Disc 2"
-        if let discRegex = discFolderRegex {
-            let trimmedParent = parent.trimmingCharacters(in: .whitespacesAndNewlines)
-            let range = NSRange(trimmedParent.startIndex..<trimmedParent.endIndex, in: trimmedParent)
-            if discRegex.firstMatch(in: trimmedParent, options: [], range: range) != nil {
-                dirURL = dirURL.deletingLastPathComponent()
-                parent = dirURL.lastPathComponent
-            }
+        // Step up out of disc subfolders like "CD1", "CD02", "Disc 2", "Disk 1", "Side A/B"
+        if parseDiscNumberFromText(parent) != nil {
+            dirURL = dirURL.deletingLastPathComponent()
+            parent = dirURL.lastPathComponent
         }
 
         let grandParent = dirURL.deletingLastPathComponent().lastPathComponent

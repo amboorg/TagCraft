@@ -147,7 +147,8 @@ public enum AcoustIDService {
         trackDuration: TimeInterval,
         query: ParsedTrackQuery,
         apiKey: String,
-        fpcalcPath: String? = nil
+        fpcalcPath: String? = nil,
+        bypassCache: Bool = false
     ) async -> AcoustIDLookupOutcome {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { return .missingAPIKey }
@@ -169,22 +170,31 @@ public enum AcoustIDService {
             return .failed("Failed to compute audio fingerprint with fpcalc")
         }
 
+        let roundedDur = "\(Int(fp.duration.rounded()))"
+        let cacheKey = LookupCache.makeKey(provider: "acoustid", kind: "lookup", parts: [roundedDur, fp.fingerprint])
         do {
-            try await AcoustIDRateLimiter.shared.waitTurn()
-            var comps = URLComponents(string: "https://api.acoustid.org/v2/lookup")
-            comps?.queryItems = [
-                URLQueryItem(name: "client", value: trimmedKey),
-                URLQueryItem(name: "duration", value: "\(Int(fp.duration.rounded()))"),
-                URLQueryItem(name: "fingerprint", value: fp.fingerprint),
-                URLQueryItem(name: "meta", value: "recordings releasegroups releases")
-            ]
-            guard let url = comps?.url else { return .failed("Invalid AcoustID URL") }
+            let data: Data
+            if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
+                data = cached
+            } else {
+                try await AcoustIDRateLimiter.shared.waitTurn()
+                var comps = URLComponents(string: "https://api.acoustid.org/v2/lookup")
+                comps?.queryItems = [
+                    URLQueryItem(name: "client", value: trimmedKey),
+                    URLQueryItem(name: "duration", value: roundedDur),
+                    URLQueryItem(name: "fingerprint", value: fp.fingerprint),
+                    URLQueryItem(name: "meta", value: "recordings releasegroups releases")
+                ]
+                guard let url = comps?.url else { return .failed("Invalid AcoustID URL") }
 
-            var req = URLRequest(url: url)
-            req.setValue("TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
-            let (data, resp) = try await session.data(for: req)
-            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                return .failed("AcoustID service returned an error")
+                var req = URLRequest(url: url)
+                req.setValue("TagCraft/1.2.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                let (fetched, resp) = try await session.data(for: req)
+                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    return .failed("AcoustID service returned an error")
+                }
+                await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                data = fetched
             }
 
             let effectiveDuration = trackDuration > 10 ? trackDuration : fp.duration

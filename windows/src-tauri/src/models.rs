@@ -106,6 +106,8 @@ pub struct AutoTagOptions {
     pub discogs_token: String,
     #[serde(default)]
     pub acoustid_api_key: String,
+    #[serde(default)]
+    pub bypass_cache: bool,
     pub minimum_confidence: f64,
     pub max_concurrency: usize,
 }
@@ -123,6 +125,7 @@ impl Default for AutoTagOptions {
             use_acoustid: false,
             discogs_token: String::new(),
             acoustid_api_key: String::new(),
+            bypass_cache: false,
             minimum_confidence: 0.48,
             max_concurrency: 10,
         }

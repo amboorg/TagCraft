@@ -169,34 +169,44 @@ public enum DiscogsProvider {
         artist: String,
         album: String,
         token: String,
-        maxDetails: Int = 2
+        maxDetails: Int = 2,
+        bypassCache: Bool = false
     ) async -> [AlbumRelease] {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else { return [] }
         let searchTerm = [artist, album].filter { !$0.isEmpty }.joined(separator: " ")
         guard !searchTerm.isEmpty else { return [] }
 
-        var comps = URLComponents(string: "https://api.discogs.com/database/search")
-        var items = [
-            URLQueryItem(name: "type", value: "release"),
-            URLQueryItem(name: "per_page", value: "6")
-        ]
-        if !artist.isEmpty && !album.isEmpty {
-            items.append(URLQueryItem(name: "artist", value: artist))
-            items.append(URLQueryItem(name: "release_title", value: album))
-        } else {
-            items.append(URLQueryItem(name: "q", value: searchTerm))
-        }
-        comps?.queryItems = items
-        guard let url = comps?.url else { return [] }
-
+        let cacheKey = LookupCache.makeKey(provider: "discogs", kind: "release-search", parts: [artist, album])
         do {
-            guard let (data, _) = try await fetchWithRateLimit(url: url, token: trimmedToken) else { return [] }
+            let data: Data
+            if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
+                data = cached
+            } else {
+                var comps = URLComponents(string: "https://api.discogs.com/database/search")
+                var items = [
+                    URLQueryItem(name: "type", value: "release"),
+                    URLQueryItem(name: "per_page", value: "6")
+                ]
+                if !artist.isEmpty && !album.isEmpty {
+                    items.append(URLQueryItem(name: "artist", value: artist))
+                    items.append(URLQueryItem(name: "release_title", value: album))
+                } else {
+                    items.append(URLQueryItem(name: "q", value: searchTerm))
+                }
+                comps?.queryItems = items
+                guard let url = comps?.url,
+                      let (fetched, _) = try await fetchWithRateLimit(url: url, token: trimmedToken)
+                else { return [] }
+                await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                data = fetched
+            }
+
             let releaseIDs = parseSearchReleaseIDs(data: data)
             var releases: [AlbumRelease] = []
             for id in releaseIDs.prefix(maxDetails) {
                 guard !Task.isCancelled else { break }
-                if let detail = await fetchRelease(id: id, token: trimmedToken) {
+                if let detail = await fetchRelease(id: id, token: trimmedToken, bypassCache: bypassCache) {
                     releases.append(detail)
                 }
             }
@@ -210,32 +220,42 @@ public enum DiscogsProvider {
     public static func searchTrack(
         query: ParsedTrackQuery,
         trackDuration: TimeInterval,
-        token: String
+        token: String,
+        bypassCache: Bool = false
     ) async -> [SearchCandidate] {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty else { return [] }
 
-        var comps = URLComponents(string: "https://api.discogs.com/database/search")
-        var items = [
-            URLQueryItem(name: "type", value: "release"),
-            URLQueryItem(name: "per_page", value: "5")
-        ]
-        if !query.artist.isEmpty { items.append(URLQueryItem(name: "artist", value: query.artist)) }
-        if !query.title.isEmpty { items.append(URLQueryItem(name: "track", value: query.title)) }
-        if !query.albumHint.isEmpty { items.append(URLQueryItem(name: "release_title", value: query.albumHint)) }
-        if query.artist.isEmpty && query.title.isEmpty {
-            items.append(URLQueryItem(name: "q", value: query.searchQuery))
-        }
-        comps?.queryItems = items
-        guard let url = comps?.url else { return [] }
-
+        let cacheKey = LookupCache.makeKey(provider: "discogs", kind: "track-search", parts: [query.artist, query.title, query.albumHint])
         do {
-            guard let (data, _) = try await fetchWithRateLimit(url: url, token: trimmedToken) else { return [] }
+            let data: Data
+            if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
+                data = cached
+            } else {
+                var comps = URLComponents(string: "https://api.discogs.com/database/search")
+                var items = [
+                    URLQueryItem(name: "type", value: "release"),
+                    URLQueryItem(name: "per_page", value: "5")
+                ]
+                if !query.artist.isEmpty { items.append(URLQueryItem(name: "artist", value: query.artist)) }
+                if !query.title.isEmpty { items.append(URLQueryItem(name: "track", value: query.title)) }
+                if !query.albumHint.isEmpty { items.append(URLQueryItem(name: "release_title", value: query.albumHint)) }
+                if query.artist.isEmpty && query.title.isEmpty {
+                    items.append(URLQueryItem(name: "q", value: query.searchQuery))
+                }
+                comps?.queryItems = items
+                guard let url = comps?.url,
+                      let (fetched, _) = try await fetchWithRateLimit(url: url, token: trimmedToken)
+                else { return [] }
+                await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                data = fetched
+            }
+
             let releaseIDs = parseSearchReleaseIDs(data: data)
             var candidates: [SearchCandidate] = []
             for id in releaseIDs.prefix(2) {
                 guard !Task.isCancelled else { break }
-                if let release = await fetchRelease(id: id, token: trimmedToken) {
+                if let release = await fetchRelease(id: id, token: trimmedToken, bypassCache: bypassCache) {
                     candidates.append(contentsOf: candidatesFromRelease(release, query: query, trackDuration: trackDuration))
                 }
             }
@@ -245,10 +265,15 @@ public enum DiscogsProvider {
         }
     }
 
-    public static func fetchRelease(id: Int, token: String) async -> AlbumRelease? {
+    public static func fetchRelease(id: Int, token: String, bypassCache: Bool = false) async -> AlbumRelease? {
+        let cacheKey = LookupCache.makeKey(provider: "discogs", kind: "release-detail", parts: ["\(id)"])
+        if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
+            return parseReleaseDetail(data: cached)
+        }
         guard let url = URL(string: "https://api.discogs.com/releases/\(id)") else { return nil }
         do {
             guard let (data, _) = try await fetchWithRateLimit(url: url, token: token) else { return nil }
+            await LookupCache.shared.set(key: cacheKey, payload: data)
             return parseReleaseDetail(data: data)
         } catch {
             return nil
@@ -306,15 +331,30 @@ public enum DiscogsProvider {
 
         var tracks: [AlbumReleaseTrack] = []
         var autoNumber = 0
+        var headingDisc = 1
+        var perHeadingTrack = 0
         for item in (decoded.tracklist ?? []) {
+            if let t = item.type_, t.lowercased() == "heading" {
+                if let parsedHeadingDisc = FilenameParser.parseDiscNumberFromText(item.title) {
+                    headingDisc = parsedHeadingDisc
+                    perHeadingTrack = 0
+                }
+                continue
+            }
             if let t = item.type_, t.lowercased() != "track" && !t.isEmpty {
                 continue
             }
             let trackTitle = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trackTitle.isEmpty else { continue }
             autoNumber += 1
+            perHeadingTrack += 1
 
-            let (discNum, trackNum) = parseDiscogsPosition(item.position ?? "", fallbackIndex: autoNumber)
+            let (parsedDisc, trackNum) = parseDiscogsPosition(
+                item.position ?? "",
+                fallbackIndex: headingDisc > 1 ? perHeadingTrack : autoNumber,
+                defaultDisc: headingDisc
+            )
+            let discNum = parsedDisc
             let trackArtist: String
             if let tArtists = item.artists, !tArtists.isEmpty {
                 trackArtist = cleanDiscogsArtist(tArtists.map(\.name).joined(separator: ", "))
@@ -415,13 +455,13 @@ public enum DiscogsProvider {
         return nil
     }
 
-    /// Parses Discogs track positions like "1", "2-03", "A1", "B2" into (disc, track)
-    public static func parseDiscogsPosition(_ pos: String, fallbackIndex: Int) -> (Int, Int) {
+    /// Parses Discogs track positions like "1", "2-03", "CD2-03", "A1", "B2" into (disc, track)
+    public static func parseDiscogsPosition(_ pos: String, fallbackIndex: Int, defaultDisc: Int = 1) -> (Int, Int) {
         let trimmed = pos.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return (1, fallbackIndex) }
+        guard !trimmed.isEmpty else { return (max(1, defaultDisc), fallbackIndex) }
 
-        // "2-03" or "1.04"
-        if let regex = try? NSRegularExpression(pattern: #"^(\d{1,2})[\-\.](\d{1,3})$"#) {
+        // "2-03", "1.04", "CD2-03", "D1-02"
+        if let regex = try? NSRegularExpression(pattern: #"^(?:(?:cd|disc|disk|d)\s*)?(\d{1,2})[\-\.](\d{1,3})$"#, options: [.caseInsensitive]) {
             let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
             if let m = regex.firstMatch(in: trimmed, options: [], range: range),
                let r1 = Range(m.range(at: 1), in: trimmed),
@@ -432,10 +472,10 @@ public enum DiscogsProvider {
         }
         // Simple numeric "1", "05"
         if let n = Int(trimmed), n > 0 {
-            return (1, n)
+            return (max(1, defaultDisc), n)
         }
         // Vinyl side positions like "A1", "B2" -> keep sequential fallbackIndex so track numbers stay 1..N
-        return (1, fallbackIndex)
+        return (max(1, defaultDisc), fallbackIndex)
     }
 }
 

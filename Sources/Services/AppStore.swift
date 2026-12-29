@@ -63,8 +63,79 @@ public final class AppStore {
     public var showSearchOptionsPopover: Bool = false
 
     public let player = AudioPlayerService()
+    public let updater = UpdateChecker()
 
-    public init() {}
+    // Provider credentials (stored in Keychain) & fpcalc detection
+    public var discogsToken: String = ""
+    public var acoustIDAPIKey: String = ""
+    public var fpcalcStatus: FpcalcStatus = .notFound
+    public var isTestingDiscogs: Bool = false
+    public var discogsTestMessage: String? = nil
+    public var discogsTestSuccess: Bool = false
+
+    public init() {
+        let savedDiscogs = CredentialStore.load(.discogsToken)
+        let savedAcoustID = CredentialStore.load(.acoustIDAPIKey)
+        self.discogsToken = savedDiscogs
+        self.acoustIDAPIKey = savedAcoustID
+        if !savedDiscogs.isEmpty {
+            self.autoTagOptions.useDiscogs = true
+        }
+        self.fpcalcStatus = AcoustIDService.detectFpcalc()
+        if !savedAcoustID.isEmpty && self.fpcalcStatus.isAvailable {
+            self.autoTagOptions.useAcoustID = true
+        }
+    }
+
+    public func saveDiscogsToken(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        discogsToken = trimmed
+        discogsTestMessage = nil
+        CredentialStore.save(trimmed, for: .discogsToken)
+    }
+
+    public func saveAcoustIDAPIKey(_ key: String) {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        acoustIDAPIKey = trimmed
+        CredentialStore.save(trimmed, for: .acoustIDAPIKey)
+    }
+
+    public func refreshFpcalcStatus() {
+        fpcalcStatus = AcoustIDService.detectFpcalc()
+    }
+
+    public func testDiscogsConnection() {
+        guard !isTestingDiscogs else { return }
+        let token = discogsToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            discogsTestSuccess = false
+            discogsTestMessage = String(localized: "Enter a Discogs token first", comment: "Error shown when testing an empty Discogs token")
+            return
+        }
+        isTestingDiscogs = true
+        discogsTestMessage = nil
+        Task {
+            let result = await DiscogsProvider.testToken(token)
+            await MainActor.run {
+                self.isTestingDiscogs = false
+                switch result {
+                case .success(let username):
+                    self.discogsTestSuccess = true
+                    self.discogsTestMessage = String(localized: "Connected as \(username)", comment: "Success status after testing Discogs token")
+                case .failure(let err):
+                    self.discogsTestSuccess = false
+                    self.discogsTestMessage = err.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func effectiveAutoTagOptions() -> AutoTagOptions {
+        var opts = autoTagOptions
+        opts.discogsToken = discogsToken
+        opts.acoustIDAPIKey = acoustIDAPIKey
+        return opts
+    }
 
     // MARK: - Computed Views & Counters
 
@@ -309,7 +380,7 @@ public final class AppStore {
         autoTagTotal = targets.count
         autoTagFound = 0
 
-        let options = autoTagOptions
+        let options = effectiveAutoTagOptions()
         let originalDrafts = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.draft) })
         let startTime = Date()
 
@@ -365,7 +436,7 @@ public final class AppStore {
     public func lookupSingleTrack(id: UUID, customQuery: String? = nil) {
         guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
         let track = tracks[idx]
-        let options = autoTagOptions
+        let options = effectiveAutoTagOptions()
         tracks[idx].status = .searching
 
         Task {
@@ -376,6 +447,27 @@ public final class AppStore {
                     self.showToast(String(localized: "Tags and cover art updated", comment: "Toast after single track lookup succeeds"))
                 } else {
                     self.showToast(String(localized: "No matches found — try refining the query", comment: "Toast when single track lookup finds nothing"), isError: true)
+                }
+            }
+        }
+    }
+
+    public func lookupFingerprintTrack(id: UUID) {
+        guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
+        let track = tracks[idx]
+        let options = effectiveAutoTagOptions()
+        tracks[idx].status = .searching
+
+        Task {
+            let result = await BatchAutoTagger.lookupFingerprint(track: track, options: options)
+            await MainActor.run {
+                self.applyLookupResult(result, options: options, incrementCounters: false)
+                if result.bestCandidate != nil {
+                    self.showToast(String(localized: "Fingerprint match applied", comment: "Toast after AcoustID fingerprint lookup succeeds"))
+                } else if let err = result.errorMessage {
+                    self.showToast(err, isError: true)
+                } else {
+                    self.showToast(String(localized: "No AcoustID fingerprint match found", comment: "Toast when AcoustID lookup finds no matching recording"), isError: true)
                 }
             }
         }

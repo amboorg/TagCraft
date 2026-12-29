@@ -1,11 +1,23 @@
 import Foundation
 
+public enum SearchMode: String, CaseIterable, Identifiable, Sendable {
+    case albumFirst = "albumFirst"
+    case trackByTrack = "trackByTrack"
+
+    public var id: String { rawValue }
+}
+
 public struct AutoTagOptions: Equatable, Sendable {
+    public var searchMode: SearchMode = .albumFirst
     public var overwriteExistingTags: Bool = true
     public var fetchArtwork: Bool = true
     public var useITunes: Bool = true
     public var useDeezer: Bool = true
     public var useMusicBrainzFallback: Bool = true
+    public var useDiscogs: Bool = false
+    public var useAcoustID: Bool = false
+    public var discogsToken: String = ""
+    public var acoustIDAPIKey: String = ""
     public var minimumConfidence: Double = 0.48
     public var maxConcurrency: Int = 10
 
@@ -21,7 +33,7 @@ public struct TrackLookupResult: Sendable {
 }
 
 public enum BatchAutoTagger {
-    /// Looks up a single track across configured providers, downloads HD cover art, and enriches metadata
+    /// Looks up a single track with 3-stage fallback search, optional Discogs & AcoustID, downloads HD cover art, and enriches metadata
     public static func lookupSingle(
         track: AudioTrack,
         options: AutoTagOptions,
@@ -38,7 +50,93 @@ public enum BatchAutoTagger {
             }
         }
 
-        guard !query.searchQuery.isEmpty else {
+        let hasEmptyTextTags = track.draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && track.draft.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        var all: [SearchCandidate] = []
+        let stages = FilenameParser.fallbackQueries(for: query)
+
+        // Multi-stage fallback text search:
+        // Stage 1: Full query (artist + title + album)
+        // Stage 2: Cleaned query (stripped track numbers, feat., (Original Mix), (Remastered), format junk)
+        // Stage 3: Artist + cleaned title only (no album) with ±5s duration verification
+        for (stageIdx, stageQuery) in stages.enumerated() {
+            guard !Task.isCancelled else { break }
+            let includeAlbum = (stageIdx == 0 && !stageQuery.albumHint.isEmpty)
+
+            async let itunesResults: [SearchCandidate] = options.useITunes
+                ? OnlineProviders.searchITunes(query: stageQuery, trackDuration: track.properties.duration, limit: 10, includeAlbumInTerm: includeAlbum)
+                : []
+            async let deezerResults: [SearchCandidate] = options.useDeezer
+                ? OnlineProviders.searchDeezer(query: stageQuery, trackDuration: track.properties.duration, limit: 10, includeAlbumInTerm: includeAlbum)
+                : []
+
+            let stageHits = await (itunesResults + deezerResults)
+            // Re-score against original query (preserving folder/album hints & track duration)
+            let rescored = stageHits.map { cand -> SearchCandidate in
+                let origScore = MetadataMatcher.score(candidate: cand, query: query, trackDuration: track.properties.duration)
+                let bestScore = max(cand.score, origScore)
+                return SearchCandidate(
+                    id: cand.id,
+                    source: cand.source,
+                    metadata: cand.metadata,
+                    artworkURL: cand.artworkURL,
+                    thumbnailURL: cand.thumbnailURL,
+                    duration: cand.duration,
+                    score: bestScore,
+                    releaseID: cand.releaseID,
+                    isCompilation: cand.isCompilation
+                )
+            }
+            all.append(contentsOf: rescored)
+            all.sort { $0.score > $1.score }
+
+            if let top = all.first, top.score >= 0.68 {
+                break
+            }
+        }
+
+        // Discogs lookup if enabled and token provided
+        let topScoreAfterPrimary = all.first?.score ?? 0
+        if options.useDiscogs && !options.discogsToken.isEmpty && topScoreAfterPrimary < 0.82 && !Task.isCancelled {
+            let cleanStage = stages.last ?? query
+            let discogsHits = await DiscogsProvider.searchTrack(
+                query: cleanStage,
+                trackDuration: track.properties.duration,
+                token: options.discogsToken
+            )
+            all.append(contentsOf: discogsHits)
+            all.sort { $0.score > $1.score }
+        }
+
+        // MusicBrainz fallback if no high-confidence hit yet
+        let topScore = all.first?.score ?? 0
+        if options.useMusicBrainzFallback && topScore < 0.72 && !Task.isCancelled {
+            let mbQuery = stages.last ?? query
+            let mbResults = await OnlineProviders.searchMusicBrainz(query: mbQuery, trackDuration: track.properties.duration, limit: 6)
+            all.append(contentsOf: mbResults)
+            all.sort { $0.score > $1.score }
+        }
+
+        // AcoustID fingerprint fallback for untagged rips or failed text search
+        let scoreBeforeFP = all.first?.score ?? 0
+        if options.useAcoustID
+            && !options.acoustIDAPIKey.isEmpty
+            && (hasEmptyTextTags || scoreBeforeFP < options.minimumConfidence)
+            && !Task.isCancelled
+        {
+            if case .matched(let fpHits) = await AcoustIDService.lookupTrack(
+                fileURL: track.url,
+                trackDuration: track.properties.duration,
+                query: query,
+                apiKey: options.acoustIDAPIKey
+            ) {
+                all.append(contentsOf: fpHits)
+                all.sort { $0.score > $1.score }
+            }
+        }
+
+        if all.isEmpty && query.searchQuery.isEmpty {
             return TrackLookupResult(
                 trackID: track.id,
                 bestCandidate: nil,
@@ -46,29 +144,6 @@ public enum BatchAutoTagger {
                 enrichedMetadata: nil,
                 errorMessage: String(localized: "Not enough data to search", comment: "Error when track has no tags or parseable filename")
             )
-        }
-
-        let finalQuery = query
-
-        // Fast parallel query: iTunes + Deezer simultaneously
-        async let itunesResults: [SearchCandidate] = options.useITunes
-            ? OnlineProviders.searchITunes(query: finalQuery, trackDuration: track.properties.duration, limit: 10)
-            : []
-        async let deezerResults: [SearchCandidate] = options.useDeezer
-            ? OnlineProviders.searchDeezer(query: finalQuery, trackDuration: track.properties.duration, limit: 10)
-            : []
-
-        var all = await (itunesResults + deezerResults)
-
-        // Sort by score descending
-        all.sort { $0.score > $1.score }
-
-        // MusicBrainz fallback if no high-confidence hit yet
-        let topScore = all.first?.score ?? 0
-        if options.useMusicBrainzFallback && topScore < 0.72 && !Task.isCancelled {
-            let mbResults = await OnlineProviders.searchMusicBrainz(query: finalQuery, trackDuration: track.properties.duration, limit: 6)
-            all.append(contentsOf: mbResults)
-            all.sort { $0.score > $1.score }
         }
 
         // Deduplicate very similar candidates (same normalized title + artist + album)
@@ -96,6 +171,66 @@ public enum BatchAutoTagger {
         )
     }
 
+    /// Runs explicit AcoustID/Chromaprint fingerprint lookup for a single track
+    public static func lookupFingerprint(
+        track: AudioTrack,
+        options: AutoTagOptions
+    ) async -> TrackLookupResult {
+        let query = FilenameParser.extractQuery(for: track)
+        let outcome = await AcoustIDService.lookupTrack(
+            fileURL: track.url,
+            trackDuration: track.properties.duration,
+            query: query,
+            apiKey: options.acoustIDAPIKey
+        )
+
+        switch outcome {
+        case .missingAPIKey:
+            return TrackLookupResult(
+                trackID: track.id,
+                bestCandidate: nil,
+                allCandidates: [],
+                enrichedMetadata: nil,
+                errorMessage: String(localized: "AcoustID API Key is not configured in Settings", comment: "Error when fingerprint lookup is invoked without an AcoustID API key")
+            )
+        case .fpcalcNotFound:
+            return TrackLookupResult(
+                trackID: track.id,
+                bestCandidate: nil,
+                allCandidates: [],
+                enrichedMetadata: nil,
+                errorMessage: String(localized: "fpcalc not found. Install Chromaprint: brew install chromaprint", comment: "Error when fpcalc binary is missing on macOS")
+            )
+        case .failed(let msg):
+            return TrackLookupResult(
+                trackID: track.id,
+                bestCandidate: nil,
+                allCandidates: [],
+                enrichedMetadata: nil,
+                errorMessage: msg
+            )
+        case .matched(let candidates):
+            let deduped = Array(deduplicateCandidates(candidates).prefix(8))
+            guard let best = deduped.first, best.score >= options.minimumConfidence else {
+                return TrackLookupResult(
+                    trackID: track.id,
+                    bestCandidate: nil,
+                    allCandidates: deduped,
+                    enrichedMetadata: nil,
+                    errorMessage: nil
+                )
+            }
+            let enriched = await buildEnrichedMetadata(for: best, allCandidates: deduped, fetchArtwork: options.fetchArtwork)
+            return TrackLookupResult(
+                trackID: track.id,
+                bestCandidate: best,
+                allCandidates: deduped,
+                enrichedMetadata: enriched,
+                errorMessage: nil
+            )
+        }
+    }
+
     /// Enriches a selected candidate with full artwork & cross-provider fields (e.g. BPM/Year/Genre)
     public static func buildEnrichedMetadata(
         for candidate: SearchCandidate,
@@ -113,6 +248,8 @@ public enum BatchAutoTagger {
             if meta.trackNumber.isEmpty && !alt.metadata.trackNumber.isEmpty { meta.trackNumber = alt.metadata.trackNumber }
             if meta.trackTotal.isEmpty && !alt.metadata.trackTotal.isEmpty { meta.trackTotal = alt.metadata.trackTotal }
             if meta.albumArtist.isEmpty && !alt.metadata.albumArtist.isEmpty { meta.albumArtist = alt.metadata.albumArtist }
+            if meta.label.isEmpty && !alt.metadata.label.isEmpty { meta.label = alt.metadata.label }
+            if meta.catalogNumber.isEmpty && !alt.metadata.catalogNumber.isEmpty { meta.catalogNumber = alt.metadata.catalogNumber }
         }
 
         // If winner is Deezer and still missing year/genre/bpm, fetch Deezer detail
@@ -138,8 +275,8 @@ public enum BatchAutoTagger {
         return meta
     }
 
-    /// Runs high-speed parallel auto-tagging across 100+ tracks with bounded concurrency,
-    /// followed by album-level consensus post-processing grouped by parent directory.
+    /// Runs Release-First album lookup (in `.albumFirst` mode) followed by high-speed parallel
+    /// per-track 3-stage fallback lookup and album-level consensus post-processing.
     public static func lookupBatch(
         tracks: [AudioTrack],
         options: AutoTagOptions,
@@ -148,16 +285,102 @@ public enum BatchAutoTagger {
         onConsensusUpdate: (@Sendable (TrackLookupResult) async -> Void)? = nil
     ) async {
         guard !tracks.isEmpty else { return }
+        var remainingTracks: [AudioTrack] = []
+        var releaseMatchedIDs = Set<UUID>()
+
+        // Phase 1: Release-First Album Lookup for non-generic album folders (>= 2 tracks)
+        if options.searchMode == .albumFirst {
+            var groupsByDir: [String: [AudioTrack]] = [:]
+            var dirOrder: [String] = []
+            for track in tracks {
+                let dirPath = track.url.deletingLastPathComponent().standardizedFileURL.path
+                if groupsByDir[dirPath] == nil { dirOrder.append(dirPath) }
+                groupsByDir[dirPath, default: []].append(track)
+            }
+
+            for dirPath in dirOrder {
+                guard !Task.isCancelled else { return }
+                let group = groupsByDir[dirPath] ?? []
+                guard group.count >= 2 else {
+                    remainingTracks.append(contentsOf: group)
+                    continue
+                }
+
+                let folderParsed = FilenameParser.parseParentFolders(url: group[0].url)
+                let sharedTagAlbum = dominantNonEmptyTag(group.map { $0.draft.album })
+                let sharedTagArtist = dominantNonEmptyTag(group.map { $0.draft.artist })
+                let albumHint = !sharedTagAlbum.isEmpty ? sharedTagAlbum : folderParsed.album
+                let artistHint = !sharedTagArtist.isEmpty ? sharedTagArtist : folderParsed.artist
+
+                // Skip generic folders with no album hint (e.g. Downloads with random tracks)
+                guard !albumHint.isEmpty else {
+                    remainingTracks.append(contentsOf: group)
+                    continue
+                }
+
+                for track in group {
+                    await onTrackStart(track.id)
+                }
+
+                let releases = await ReleaseFirstMatcher.fetchReleasesForFolder(
+                    artistHint: artistHint,
+                    albumHint: albumHint,
+                    trackCount: group.count,
+                    options: options
+                )
+
+                guard !Task.isCancelled else { return }
+
+                if let folderMatch = ReleaseFirstMatcher.matchFolderToReleases(
+                    tracks: group,
+                    releases: releases,
+                    folderAlbumHint: albumHint
+                ) {
+                    var sharedArtwork: ArtworkData? = nil
+                    if options.fetchArtwork, let artURL = folderMatch.release.artworkURL {
+                        sharedArtwork = await ArtworkImageCache.shared.fetchArtwork(from: artURL)
+                    }
+
+                    for res in folderMatch.matchedResults {
+                        var finalMeta = res.enrichedMetadata
+                        if let sharedArtwork {
+                            finalMeta?.artwork = sharedArtwork
+                        }
+                        let finalRes = TrackLookupResult(
+                            trackID: res.trackID,
+                            bestCandidate: res.bestCandidate,
+                            allCandidates: res.allCandidates,
+                            enrichedMetadata: finalMeta,
+                            errorMessage: nil
+                        )
+                        releaseMatchedIDs.insert(res.trackID)
+                        await onTrackComplete(finalRes)
+                    }
+
+                    for track in group where !releaseMatchedIDs.contains(track.id) {
+                        remainingTracks.append(track)
+                    }
+                } else {
+                    remainingTracks.append(contentsOf: group)
+                }
+            }
+        } else {
+            remainingTracks = tracks
+        }
+
+        guard !Task.isCancelled, !remainingTracks.isEmpty else { return }
+
+        // Phase 2: Parallel per-track 3-stage fallback lookup for remaining tracks
         let concurrency = max(1, min(options.maxConcurrency, 16))
         var collectedResults: [TrackLookupResult] = []
-        collectedResults.reserveCapacity(tracks.count)
+        collectedResults.reserveCapacity(remainingTracks.count)
 
         await withTaskGroup(of: TrackLookupResult?.self) { group in
             var nextIndex = 0
 
             func enqueueNext() {
-                guard nextIndex < tracks.count, !Task.isCancelled else { return }
-                let track = tracks[nextIndex]
+                guard nextIndex < remainingTracks.count, !Task.isCancelled else { return }
+                let track = remainingTracks[nextIndex]
                 nextIndex += 1
                 group.addTask {
                     guard !Task.isCancelled else { return nil }
@@ -169,7 +392,7 @@ public enum BatchAutoTagger {
                 }
             }
 
-            for _ in 0..<min(concurrency, tracks.count) {
+            for _ in 0..<min(concurrency, remainingTracks.count) {
                 enqueueNext()
             }
 
@@ -183,9 +406,10 @@ public enum BatchAutoTagger {
 
         guard !Task.isCancelled, collectedResults.count >= 2 else { return }
 
+        // Phase 3: Album-Level Consensus post-processing (from v1.0.2)
         let beforeByID = Dictionary(uniqueKeysWithValues: collectedResults.map { ($0.trackID, $0) })
         let reconciled = await applyAlbumConsensus(
-            tracks: tracks,
+            tracks: remainingTracks,
             results: collectedResults,
             options: options
         )
@@ -200,6 +424,22 @@ public enum BatchAutoTagger {
                 await onConsensusUpdate?(updated)
             }
         }
+    }
+
+    private static func dominantNonEmptyTag(_ values: [String]) -> String {
+        var counts: [String: (raw: String, count: Int)] = [:]
+        for raw in values {
+            let cleaned = FilenameParser.cleanString(raw)
+            guard !cleaned.isEmpty else { continue }
+            let norm = MetadataMatcher.normalize(cleaned)
+            guard !norm.isEmpty else { continue }
+            let prev = counts[norm]
+            counts[norm] = (prev?.raw ?? cleaned, (prev?.count ?? 0) + 1)
+        }
+        guard let top = counts.values.max(by: { $0.count < $1.count }), top.count * 2 >= values.count else {
+            return ""
+        }
+        return top.raw
     }
 
     /// Post-processes batch lookup results grouped by parent directory so tracks from the same album folder
@@ -465,6 +705,8 @@ public enum BatchAutoTagger {
                     if meta.trackNumber.isEmpty && !alt.metadata.trackNumber.isEmpty { meta.trackNumber = alt.metadata.trackNumber }
                     if meta.trackTotal.isEmpty && !alt.metadata.trackTotal.isEmpty { meta.trackTotal = alt.metadata.trackTotal }
                     if meta.albumArtist.isEmpty && !alt.metadata.albumArtist.isEmpty { meta.albumArtist = alt.metadata.albumArtist }
+                    if meta.label.isEmpty && !alt.metadata.label.isEmpty { meta.label = alt.metadata.label }
+                    if meta.catalogNumber.isEmpty && !alt.metadata.catalogNumber.isEmpty { meta.catalogNumber = alt.metadata.catalogNumber }
                 }
 
                 if allowNetworkEnrichment && promoted.source == .deezer && (meta.year.isEmpty || meta.genre.isEmpty || meta.bpm.isEmpty) {

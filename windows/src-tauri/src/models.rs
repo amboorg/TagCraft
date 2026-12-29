@@ -29,6 +29,10 @@ pub struct AudioMetadata {
     pub comment: String,
     pub composer: String,
     pub isrc: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub catalog_number: String,
     pub artwork: Option<ArtworkPayload>,
 }
 
@@ -80,14 +84,28 @@ pub struct CoverArtOption {
     pub full_res_url: String,
 }
 
+fn default_search_mode() -> String {
+    "albumFirst".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutoTagOptions {
+    #[serde(default = "default_search_mode")]
+    pub search_mode: String,
     pub overwrite_existing_tags: bool,
     pub fetch_artwork: bool,
     pub use_itunes: bool,
     pub use_deezer: bool,
     pub use_musicbrainz_fallback: bool,
+    #[serde(default)]
+    pub use_discogs: bool,
+    #[serde(default)]
+    pub use_acoustid: bool,
+    #[serde(default)]
+    pub discogs_token: String,
+    #[serde(default)]
+    pub acoustid_api_key: String,
     pub minimum_confidence: f64,
     pub max_concurrency: usize,
 }
@@ -95,15 +113,79 @@ pub struct AutoTagOptions {
 impl Default for AutoTagOptions {
     fn default() -> Self {
         Self {
+            search_mode: default_search_mode(),
             overwrite_existing_tags: true,
             fetch_artwork: true,
             use_itunes: true,
             use_deezer: true,
             use_musicbrainz_fallback: true,
+            use_discogs: false,
+            use_acoustid: false,
+            discogs_token: String::new(),
+            acoustid_api_key: String::new(),
             minimum_confidence: 0.48,
             max_concurrency: 10,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredCredentials {
+    #[serde(default)]
+    pub discogs_token: String,
+    #[serde(default)]
+    pub acoustid_api_key: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FpcalcStatus {
+    pub available: bool,
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub version: String,
+    pub release_url: String,
+    pub download_url: String,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub status: String, // "available" | "upToDate" | "rateLimited" | "error"
+    pub current_version: String,
+    pub update: Option<AppUpdateInfo>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumReleaseTrack {
+    pub track_number: u32,
+    pub disc_number: u32,
+    pub title: String,
+    pub artist: String,
+    pub duration: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AlbumRelease {
+    pub id: String,
+    pub source: String,
+    pub title: String,
+    pub artist: String,
+    pub year: String,
+    pub genre: String,
+    pub label: String,
+    pub catalog_number: String,
+    pub artwork_url: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub tracks: Vec<AlbumReleaseTrack>,
+    pub is_compilation: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,6 +237,8 @@ pub enum TagField {
     Comment,
     Composer,
     Isrc,
+    Label,
+    CatalogNumber,
     Artwork,
 }
 

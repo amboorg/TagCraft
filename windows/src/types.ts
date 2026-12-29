@@ -22,6 +22,8 @@ export interface AudioMetadata {
   comment: string;
   composer: string;
   isrc: string;
+  label: string;
+  catalogNumber: string;
   artwork: ArtworkPayload | null;
 }
 
@@ -65,14 +67,43 @@ export interface CoverArtOption {
   fullResUrl: string;
 }
 
+export type SearchMode = "albumFirst" | "trackByTrack";
+
 export interface AutoTagOptions {
+  searchMode: SearchMode;
   overwriteExistingTags: boolean;
   fetchArtwork: boolean;
   useItunes: boolean;
   useDeezer: boolean;
   useMusicbrainzFallback: boolean;
+  useDiscogs: boolean;
+  useAcoustid: boolean;
   minimumConfidence: number;
   maxConcurrency: number;
+}
+
+export interface StoredCredentials {
+  discogsToken: string;
+  acoustidApiKey: string;
+}
+
+export interface FpcalcStatus {
+  available: boolean;
+  path: string | null;
+}
+
+export interface AppUpdateInfo {
+  version: string;
+  releaseUrl: string;
+  downloadUrl: string;
+  notes: string;
+}
+
+export interface UpdateCheckResult {
+  status: "available" | "upToDate" | "rateLimited" | "error";
+  currentVersion: string;
+  update: AppUpdateInfo | null;
+  message: string | null;
 }
 
 export interface TrackLookupResult {
@@ -141,6 +172,8 @@ export function emptyMetadata(): AudioMetadata {
     comment: "",
     composer: "",
     isrc: "",
+    label: "",
+    catalogNumber: "",
     artwork: null,
   };
 }
@@ -162,9 +195,11 @@ export function getModifiedFields(draft: AudioMetadata, original: AudioMetadata)
     "comment",
     "composer",
     "isrc",
+    "label",
+    "catalogNumber",
   ];
   for (const k of textKeys) {
-    if (draft[k] !== original[k]) diff.add(k);
+    if ((draft[k] || "") !== (original[k] || "")) diff.add(k);
   }
   const a1 = draft.artwork?.contentHash ?? null;
   const a2 = original.artwork?.contentHash ?? null;
@@ -193,11 +228,13 @@ export function mergeMetadata(
     "bpm",
     "composer",
     "isrc",
+    "label",
+    "catalogNumber",
   ];
   for (const k of textKeys) {
     const val = (incoming[k] || "").trim();
     if (!val) continue;
-    if (overwrite || !base[k].trim()) {
+    if (overwrite || !(base[k] || "").trim()) {
       next[k] = val;
     }
   }

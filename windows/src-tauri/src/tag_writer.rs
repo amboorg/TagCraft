@@ -14,7 +14,7 @@ use lofty::error::{ErrorKind, Id3v2ErrorKind, LoftyError};
 use lofty::file::{AudioFile, FileType};
 use lofty::flac::FlacFile;
 use lofty::id3::v2::{
-    CommentFrame, Frame, FrameId, Id3v2Tag, Id3v2TagFlags, Id3v2Version,
+    CommentFrame, ExtendedTextFrame, Frame, FrameId, Id3v2Tag, Id3v2TagFlags, Id3v2Version,
     TextInformationFrame,
 };
 use lofty::iff::aiff::AiffFile;
@@ -49,6 +49,8 @@ const ALL_FIELDS: &[TagField] = &[
     TagField::Comment,
     TagField::Composer,
     TagField::Isrc,
+    TagField::Label,
+    TagField::CatalogNumber,
     TagField::Artwork,
 ];
 
@@ -500,6 +502,8 @@ impl<'a> Edits<'a> {
             TagField::Bpm => &meta.bpm,
             TagField::Composer => &meta.composer,
             TagField::Isrc => &meta.isrc,
+            TagField::Label => &meta.label,
+            TagField::CatalogNumber => &meta.catalog_number,
             TagField::Comment => &meta.comment,
             TagField::TrackNumber => &meta.track_number,
             TagField::TrackTotal => &meta.track_total,
@@ -533,6 +537,7 @@ impl<'a> Edits<'a> {
             (TagField::Bpm, "TBPM"),
             (TagField::Composer, "TCOM"),
             (TagField::Isrc, "TSRC"),
+            (TagField::Label, "TPUB"),
         ];
         fn set(tag: &mut Id3v2Tag, id: &'static str, value: String) {
             let id = FrameId::Valid(Cow::Borrowed(id));
@@ -561,6 +566,19 @@ impl<'a> Edits<'a> {
                     (n, t) => format!("{n}/{t}"),
                 };
                 set(tag, id, value);
+            }
+        }
+        if self.changed(TagField::CatalogNumber) {
+            tag.retain(|f| {
+                !matches!(f, Frame::UserText(t) if t.description.eq_ignore_ascii_case("CATALOGNUMBER") || t.description.eq_ignore_ascii_case("CATALOG NUMBER"))
+            });
+            let catno = self.text(TagField::CatalogNumber);
+            if !catno.is_empty() {
+                tag.insert(Frame::UserText(ExtendedTextFrame::new(
+                    TextEncoding::UTF8,
+                    "CATALOGNUMBER".to_string(),
+                    catno.to_string(),
+                )));
             }
         }
         if self.changed(TagField::Year) {
@@ -649,6 +667,8 @@ impl<'a> Edits<'a> {
             (TagField::Bpm, &["BPM"]),
             (TagField::Composer, &["COMPOSER"]),
             (TagField::Isrc, &["ISRC"]),
+            (TagField::Label, &["PUBLISHER", "ORGANIZATION", "LABEL"]),
+            (TagField::CatalogNumber, &["CATALOGNUMBER", "CATALOG NUMBER"]),
             (TagField::Comment, &["COMMENT"]),
         ];
         fn set(tag: &mut VorbisComments, keys: &[&str], values: Vec<String>) {
@@ -731,6 +751,22 @@ impl<'a> Edits<'a> {
                 name: Cow::Borrowed("ISRC"),
             };
             let values = self.values(TagField::Isrc, count(tag, &ident));
+            set(tag, ident, to_text(values));
+        }
+        if self.changed(TagField::Label) {
+            let ident = AtomIdent::Freeform {
+                mean: Cow::Borrowed("com.apple.iTunes"),
+                name: Cow::Borrowed("LABEL"),
+            };
+            let values = self.values(TagField::Label, count(tag, &ident));
+            set(tag, ident, to_text(values));
+        }
+        if self.changed(TagField::CatalogNumber) {
+            let ident = AtomIdent::Freeform {
+                mean: Cow::Borrowed("com.apple.iTunes"),
+                name: Cow::Borrowed("CATALOGNUMBER"),
+            };
+            let values = self.values(TagField::CatalogNumber, count(tag, &ident));
             set(tag, ident, to_text(values));
         }
         if self.changed(TagField::Year) {

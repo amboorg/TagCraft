@@ -31,6 +31,13 @@ public struct ParsedTrackQuery: Sendable {
         return parts.joined(separator: " ")
     }
 
+    public var searchQueryWithAlbum: String {
+        let parts = [artist, title, albumHint]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.joined(separator: " ")
+    }
+
     public var containsCyrillic: Bool {
         let combined = artist + " " + title + " " + albumHint + " " + folderAlbumHint
         return combined.unicodeScalars.contains { scalar in
@@ -69,6 +76,19 @@ public enum FilenameParser {
         options: [.caseInsensitive]
     )
 
+    private static let folderReleaseJunkPatterns: [String] = [
+        #"\b(?:web|web-dl|vinyl|vinyl\s*rip|cd-rip|lossless|flac|mp3|alac|wav|24\s*bit|16\s*bit)\b"#
+    ]
+
+    private static let fallbackNoisePatterns: [String] = [
+        #"\(\s*(?:original\s*mix|extended\s*mix|club\s*mix|radio\s*edit|album\s*version|single\s*version|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|deluxe(?:\s*edition)?|bonus\s*track|explicit|clean|dirty|main\s*mix|dub\s*mix)\s*\)"#,
+        #"\[\s*(?:original\s*mix|extended\s*mix|club\s*mix|radio\s*edit|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|flac|mp3|web|vinyl|lossless|320\s*kbps?)[^\]]*\]"#,
+        #"\(\s*(?:feat|ft|featuring|prod|with)\.?\s+[^\)]*\)"#,
+        #"\[\s*(?:feat|ft|featuring|prod|with)\.?\s+[^\]]*\]"#,
+        #"\b(?:feat|ft|featuring|prod)\.?\s+.*$"#,
+        #"\b(?:64|96|128|160|192|224|256|320)\s*kbps\b"#
+    ]
+
     public static func cleanString(_ input: String) -> String {
         var text = input.replacingOccurrences(of: "_", with: " ")
         for pattern in junkPatterns {
@@ -81,6 +101,91 @@ public enum FilenameParser {
         text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
         text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—_.")))
         return text
+    }
+
+    /// Cleans folder names more aggressively (stripping standalone WEB / Vinyl / FLAC / lossless tags)
+    public static func cleanFolderComponent(_ input: String) -> String {
+        var text = cleanString(input)
+        for pattern in folderReleaseJunkPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+            }
+        }
+        text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—_.")))
+        return text
+    }
+
+    /// Strips leading track numbers, feat./ft., (Original Mix)/(Extended Mix)/(Remastered ...), and format junk for fallback search
+    public static func cleanForFallbackSearch(_ input: String) -> String {
+        var text = cleanString(input)
+        // Strip leading track numbers like "01 - ", "01. ", "01 "
+        if let regex = try? NSRegularExpression(pattern: #"^(?:(?:\d{1,2}-)?(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$"#) {
+            let range = NSRange(text.startIndex..<text.endIndex, in: text)
+            if let match = regex.firstMatch(in: text, options: [], range: range),
+               let r1 = Range(match.range(at: 1), in: text),
+               let r2 = Range(match.range(at: 2), in: text),
+               let n = Int(text[r1]), n >= 1 && n <= 199 {
+                let rem = String(text[r2]).trimmingCharacters(in: .whitespaces)
+                if !rem.isEmpty { text = rem }
+            }
+        }
+        for pattern in fallbackNoisePatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+            }
+        }
+        text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        return text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—_.")))
+    }
+
+    /// Builds ordered multi-stage fallback search queries:
+    /// Stage 1: Full query (artist + title + album when available)
+    /// Stage 2: Cleaned query (stripped track numbers, feat./ft., (Original Mix), (Remastered), format junk)
+    /// Stage 3: Artist + cleaned title only (no album) for duration-verified lookup
+    public static func fallbackQueries(for query: ParsedTrackQuery) -> [ParsedTrackQuery] {
+        var stages: [ParsedTrackQuery] = []
+        var seenTerms = Set<String>()
+
+        func appendIfNew(_ q: ParsedTrackQuery, term: String) {
+            let key = term.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty, seenTerms.insert(key).inserted else { return }
+            stages.append(q)
+        }
+
+        // Stage 1: Full query (artist + title + albumHint if present)
+        let stage1Term = !query.albumHint.isEmpty ? query.searchQueryWithAlbum : query.searchQuery
+        appendIfNew(query, term: stage1Term)
+
+        // Stage 2: Cleaned artist + cleaned title (keeping cleaned albumHint if present)
+        let cleanedArtist = cleanForFallbackSearch(query.artist)
+        let cleanedTitle = cleanForFallbackSearch(query.title)
+        let cleanedAlbum = cleanForFallbackSearch(query.albumHint)
+        let stage2 = ParsedTrackQuery(
+            artist: cleanedArtist,
+            title: cleanedTitle.isEmpty ? query.title : cleanedTitle,
+            albumHint: cleanedAlbum,
+            folderAlbumHint: query.folderAlbumHint,
+            yearHint: query.yearHint,
+            trackNumberHint: query.trackNumberHint
+        )
+        let stage2Term = !stage2.albumHint.isEmpty ? stage2.searchQueryWithAlbum : stage2.searchQuery
+        appendIfNew(stage2, term: stage2Term)
+
+        // Stage 3: Artist + cleaned title only (without album in query)
+        let stage3 = ParsedTrackQuery(
+            artist: cleanedArtist,
+            title: cleanedTitle.isEmpty ? query.title : cleanedTitle,
+            albumHint: "",
+            folderAlbumHint: query.folderAlbumHint,
+            yearHint: query.yearHint,
+            trackNumberHint: query.trackNumberHint
+        )
+        appendIfNew(stage3, term: stage3.searchQuery)
+
+        return stages
     }
 
     /// Builds the best search query from existing tags + filename + parent folder context
@@ -189,8 +294,8 @@ public enum FilenameParser {
 
         let grandParent = dirURL.deletingLastPathComponent().lastPathComponent
 
-        let cleanParent = cleanString(parent)
-        let cleanGrand = cleanString(grandParent)
+        let cleanParent = cleanFolderComponent(parent)
+        let cleanGrand = cleanFolderComponent(grandParent)
 
         guard !cleanParent.isEmpty, !genericFolderNames.contains(cleanParent.lowercased()) else {
             return ("", "", "")
@@ -364,6 +469,8 @@ public enum FilenameParser {
         cleaned.artist = cleanString(meta.artist)
         cleaned.album = cleanString(meta.album)
         cleaned.albumArtist = cleanString(meta.albumArtist)
+        cleaned.label = cleanString(meta.label)
+        cleaned.catalogNumber = meta.catalogNumber.trimmingCharacters(in: .whitespacesAndNewlines)
         cleaned.genre = meta.genre.trimmingCharacters(in: .whitespacesAndNewlines)
         cleaned.year = ID3Codec.extractYear(meta.year)
         // Strip URLs from comment

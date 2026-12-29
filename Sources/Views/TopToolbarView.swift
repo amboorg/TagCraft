@@ -313,36 +313,6 @@ public struct TopToolbarView: View {
     }
 
     private var searchSettingsPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Auto-Tag Settings", comment: "Popover header for auto-tagging options")
-                .font(.system(size: 13, weight: .semibold))
-
-            Toggle(String(localized: "Overwrite existing tags", comment: "Toggle to overwrite existing metadata during auto-tag"), isOn: $store.autoTagOptions.overwriteExistingTags)
-            Toggle(String(localized: "Download HD cover art (1000×1000)", comment: "Toggle to download HD album artwork during auto-tag"), isOn: $store.autoTagOptions.fetchArtwork)
-
-            Divider()
-
-            Text("Metadata Sources", comment: "Section header for online metadata providers")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
-
-            Toggle(String(localized: "iTunes / Apple Music (fast, global + Cyrillic)", comment: "Toggle for iTunes / Apple Music provider"), isOn: $store.autoTagOptions.useITunes)
-            Toggle(String(localized: "Deezer (fast, BPM, electronic)", comment: "Toggle for Deezer provider"), isOn: $store.autoTagOptions.useDeezer)
-            Toggle(String(localized: "MusicBrainz + Cover Art Archive (fallback)", comment: "Toggle for MusicBrainz fallback provider"), isOn: $store.autoTagOptions.useMusicBrainzFallback)
-
-            Divider()
-
-            HStack {
-                Text("Concurrent threads:", comment: "Label for parallel auto-tag concurrency stepper")
-                    .font(.system(size: 12))
-                Spacer()
-                Stepper("\(store.autoTagOptions.maxConcurrency)", value: $store.autoTagOptions.maxConcurrency, in: 2...16, step: 2)
-                    .monospacedDigit()
-            }
-        }
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .padding(14)
-        .frame(minWidth: 320, maxWidth: 380)
+        AutoTagSettingsView(store: store)
     }
 }

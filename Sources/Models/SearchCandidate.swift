@@ -4,6 +4,8 @@ public enum MetadataSource: String, CaseIterable, Identifiable, Sendable {
     case itunes = "iTunes"
     case deezer = "Deezer"
     case musicBrainz = "MusicBrainz"
+    case discogs = "Discogs"
+    case acoustID = "AcoustID"
 
     public var id: String { rawValue }
 
@@ -12,6 +14,8 @@ public enum MetadataSource: String, CaseIterable, Identifiable, Sendable {
         case .itunes: return "pink"
         case .deezer: return "purple"
         case .musicBrainz: return "orange"
+        case .discogs: return "blue"
+        case .acoustID: return "green"
         }
     }
 }
@@ -76,5 +80,70 @@ public struct CoverArtOption: Identifiable, Equatable, Sendable {
         self.subtitle = subtitle
         self.thumbnailURL = thumbnailURL
         self.fullResURL = fullResURL
+    }
+}
+
+public struct AlbumReleaseTrack: Equatable, Sendable {
+    public let trackNumber: Int
+    public let discNumber: Int
+    public let title: String
+    public let artist: String
+    public let duration: TimeInterval?
+
+    public init(
+        trackNumber: Int,
+        discNumber: Int = 1,
+        title: String,
+        artist: String = "",
+        duration: TimeInterval? = nil
+    ) {
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
+        self.title = title
+        self.artist = artist
+        self.duration = duration
+    }
+}
+
+public struct AlbumRelease: Equatable, Sendable {
+    public let id: String
+    public let source: MetadataSource
+    public let title: String
+    public let artist: String
+    public let year: String
+    public let genre: String
+    public let label: String
+    public let catalogNumber: String
+    public let artworkURL: URL?
+    public let thumbnailURL: URL?
+    public let tracks: [AlbumReleaseTrack]
+    public let isCompilation: Bool
+
+    public init(
+        id: String,
+        source: MetadataSource,
+        title: String,
+        artist: String,
+        year: String = "",
+        genre: String = "",
+        label: String = "",
+        catalogNumber: String = "",
+        artworkURL: URL? = nil,
+        thumbnailURL: URL? = nil,
+        tracks: [AlbumReleaseTrack],
+        isCompilation: Bool = false
+    ) {
+        self.id = id
+        self.source = source
+        self.title = title
+        self.artist = artist
+        self.year = year
+        self.genre = genre
+        self.label = label
+        self.catalogNumber = catalogNumber
+        self.artworkURL = artworkURL
+        self.thumbnailURL = thumbnailURL
+        self.tracks = tracks
+        self.isCompilation = isCompilation
     }
 }

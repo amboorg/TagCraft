@@ -1,8 +1,12 @@
 mod audio;
+mod credentials;
 mod lookup;
 mod models;
+mod providers;
 mod tag_writer;
+mod updater;
 
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -10,9 +14,9 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Semaphore;
 
 use models::{
-    ArtworkPayload, AudioMetadata, AutoTagOptions, CoverArtOption, LoadedTrack, LookupTrackInput,
-    RenameTrackInput, RenameTrackOutcome, SaveTrackInput, SaveTrackOutcome, SearchCandidate,
-    TrackLookupResult,
+    ArtworkPayload, AudioMetadata, AutoTagOptions, CoverArtOption, FpcalcStatus, LoadedTrack,
+    LookupTrackInput, RenameTrackInput, RenameTrackOutcome, SaveTrackInput, SaveTrackOutcome,
+    SearchCandidate, StoredCredentials, TrackLookupResult, UpdateCheckResult,
 };
 
 struct AppState {
@@ -54,12 +58,57 @@ async fn save_tracks(inputs: Vec<SaveTrackInput>) -> Result<Vec<SaveTrackOutcome
     Ok(outcomes)
 }
 
+fn inject_credentials(app: &AppHandle, mut options: AutoTagOptions) -> AutoTagOptions {
+    let creds = credentials::load_credentials(app);
+    if options.discogs_token.trim().is_empty() {
+        options.discogs_token = creds.discogs_token;
+    }
+    if options.acoustid_api_key.trim().is_empty() {
+        options.acoustid_api_key = creds.acoustid_api_key;
+    }
+    options
+}
+
+fn dominant_non_empty_tag(values: &[String]) -> String {
+    let mut counts: HashMap<String, (String, usize)> = HashMap::new();
+    for raw in values {
+        let cleaned = lookup::clean_string(raw);
+        if cleaned.is_empty() {
+            continue;
+        }
+        let norm = lookup::normalize_for_match(&cleaned);
+        if norm.is_empty() {
+            continue;
+        }
+        let entry = counts.entry(norm).or_insert_with(|| (cleaned, 0));
+        entry.1 += 1;
+    }
+    counts
+        .into_values()
+        .max_by_key(|(_, c)| *c)
+        .filter(|(_, c)| c * 2 >= values.len())
+        .map(|(raw, _)| raw)
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 async fn lookup_single_track(
+    app: AppHandle,
     input: LookupTrackInput,
     options: AutoTagOptions,
 ) -> Result<TrackLookupResult, String> {
-    Ok(lookup::lookup_single(input, Arc::new(options)).await)
+    let opts = Arc::new(inject_credentials(&app, options));
+    Ok(lookup::lookup_single(input, opts).await)
+}
+
+#[tauri::command]
+async fn lookup_fingerprint_track(
+    app: AppHandle,
+    input: LookupTrackInput,
+    options: AutoTagOptions,
+) -> Result<TrackLookupResult, String> {
+    let opts = Arc::new(inject_credentials(&app, options));
+    Ok(lookup::lookup_fingerprint(input, opts).await)
 }
 
 #[tauri::command]
@@ -71,59 +120,187 @@ async fn lookup_batch_tracks(
 ) -> Result<(), String> {
     state.cancel_lookup.store(false, Ordering::SeqCst);
     let cancel_flag = state.cancel_lookup.clone();
-    let concurrency = options.max_concurrency.clamp(1, 16);
-    let sem = Arc::new(Semaphore::new(concurrency));
-    let opts = Arc::new(options);
+    let opts = Arc::new(inject_credentials(&app, options));
+    let mut remaining_inputs: Vec<LookupTrackInput> = Vec::new();
+    let mut release_matched_ids: HashSet<String> = HashSet::new();
 
-    let inputs_for_consensus = inputs.clone();
-    let mut tasks = Vec::with_capacity(inputs.len());
-    for inp in inputs {
-        let sem = sem.clone();
-        let opts = opts.clone();
-        let app = app.clone();
-        let cancel_flag = cancel_flag.clone();
-
-        tasks.push(tokio::spawn(async move {
-            let Ok(_permit) = sem.acquire().await else {
-                return None;
-            };
-            if cancel_flag.load(Ordering::SeqCst) {
-                return None;
+    // Phase 1: Release-First Album Lookup for non-generic album folders (>= 2 tracks)
+    if opts.search_mode == "albumFirst" {
+        let mut groups: HashMap<String, Vec<LookupTrackInput>> = HashMap::new();
+        let mut dir_order: Vec<String> = Vec::new();
+        for inp in inputs {
+            let dir_key = lookup::parent_directory_key(&inp.path);
+            if !groups.contains_key(&dir_key) {
+                dir_order.push(dir_key.clone());
             }
-            let _ = app.emit("lookup-start", &inp.id);
-            let result = lookup::lookup_single(inp, opts).await;
-            if cancel_flag.load(Ordering::SeqCst) {
-                return None;
-            }
-            let _ = app.emit("lookup-complete", &result);
-            Some(result)
-        }));
-    }
-
-    let mut collected_results = Vec::with_capacity(tasks.len());
-    for t in tasks {
-        if let Ok(Some(res)) = t.await {
-            collected_results.push(res);
+            groups.entry(dir_key).or_default().push(inp);
         }
+
+        for dir_key in dir_order {
+            if cancel_flag.load(Ordering::SeqCst) {
+                break;
+            }
+            let Some(group) = groups.remove(&dir_key) else {
+                continue;
+            };
+            if group.len() < 2 {
+                remaining_inputs.extend(group);
+                continue;
+            }
+
+            let (folder_artist, folder_album) = lookup::parse_parent_folder(&group[0].path);
+            let album_tags: Vec<String> = group.iter().map(|i| i.current.album.clone()).collect();
+            let artist_tags: Vec<String> = group.iter().map(|i| i.current.artist.clone()).collect();
+            let shared_album = dominant_non_empty_tag(&album_tags);
+            let shared_artist = dominant_non_empty_tag(&artist_tags);
+            let album_hint = if !shared_album.is_empty() {
+                shared_album
+            } else {
+                folder_album
+            };
+            let artist_hint = if !shared_artist.is_empty() {
+                shared_artist
+            } else {
+                folder_artist
+            };
+
+            if album_hint.is_empty() {
+                remaining_inputs.extend(group);
+                continue;
+            }
+
+            for inp in &group {
+                let _ = app.emit("lookup-start", &inp.id);
+            }
+
+            let releases = providers::fetch_releases_for_folder(
+                &artist_hint,
+                &album_hint,
+                group.len(),
+                &opts,
+            )
+            .await;
+
+            if cancel_flag.load(Ordering::SeqCst) {
+                break;
+            }
+
+            let empty_art = HashMap::new();
+            if let Some(folder_match) =
+                providers::match_folder_to_releases(&group, &releases, &album_hint, &empty_art)
+            {
+                let shared_art = if opts.fetch_artwork {
+                    if let Some(url) = &folder_match.release.artwork_url {
+                        lookup::fetch_artwork(url).await
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
+                for mut res in folder_match.matched_results {
+                    if let Some(ref art) = shared_art {
+                        if let Some(ref mut meta) = res.enriched_metadata {
+                            meta.artwork = Some(art.clone());
+                        }
+                    }
+                    release_matched_ids.insert(res.track_id.clone());
+                    let _ = app.emit("lookup-complete", &res);
+                }
+
+                for inp in group {
+                    if !release_matched_ids.contains(&inp.id) {
+                        remaining_inputs.push(inp);
+                    }
+                }
+            } else {
+                remaining_inputs.extend(group);
+            }
+        }
+    } else {
+        remaining_inputs = inputs;
     }
 
-    if !cancel_flag.load(Ordering::SeqCst) && collected_results.len() >= 2 {
-        let changed = lookup::apply_album_consensus(
-            &inputs_for_consensus,
-            &mut collected_results,
-            &opts,
-            true,
-        )
-        .await;
-        if !cancel_flag.load(Ordering::SeqCst) {
-            for idx in changed {
-                let _ = app.emit("lookup-consensus-update", &collected_results[idx]);
+    if !cancel_flag.load(Ordering::SeqCst) && !remaining_inputs.is_empty() {
+        let concurrency = opts.max_concurrency.clamp(1, 16);
+        let sem = Arc::new(Semaphore::new(concurrency));
+        let inputs_for_consensus = remaining_inputs.clone();
+        let mut tasks = Vec::with_capacity(remaining_inputs.len());
+        for inp in remaining_inputs {
+            let sem = sem.clone();
+            let opts = opts.clone();
+            let app = app.clone();
+            let cancel_flag = cancel_flag.clone();
+
+            tasks.push(tokio::spawn(async move {
+                let Ok(_permit) = sem.acquire().await else {
+                    return None;
+                };
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return None;
+                }
+                let _ = app.emit("lookup-start", &inp.id);
+                let result = lookup::lookup_single(inp, opts).await;
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return None;
+                }
+                let _ = app.emit("lookup-complete", &result);
+                Some(result)
+            }));
+        }
+
+        let mut collected_results = Vec::with_capacity(tasks.len());
+        for t in tasks {
+            if let Ok(Some(res)) = t.await {
+                collected_results.push(res);
+            }
+        }
+
+        if !cancel_flag.load(Ordering::SeqCst) && collected_results.len() >= 2 {
+            let changed = lookup::apply_album_consensus(
+                &inputs_for_consensus,
+                &mut collected_results,
+                &opts,
+                true,
+            )
+            .await;
+            if !cancel_flag.load(Ordering::SeqCst) {
+                for idx in changed {
+                    let _ = app.emit("lookup-consensus-update", &collected_results[idx]);
+                }
             }
         }
     }
 
     let _ = app.emit("lookup-finished", cancel_flag.load(Ordering::SeqCst));
     Ok(())
+}
+
+#[tauri::command]
+fn get_credentials(app: AppHandle) -> StoredCredentials {
+    credentials::load_credentials(&app)
+}
+
+#[tauri::command]
+fn save_credentials(app: AppHandle, creds: StoredCredentials) -> Result<(), String> {
+    credentials::save_credentials(&app, &creds)
+}
+
+#[tauri::command]
+async fn test_discogs_token(token: String) -> Result<String, String> {
+    providers::test_discogs_token(&token).await
+}
+
+#[tauri::command]
+fn check_fpcalc_status() -> FpcalcStatus {
+    providers::detect_fpcalc()
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle) -> UpdateCheckResult {
+    let current = app.package_info().version.to_string();
+    updater::check_for_updates(&current).await
 }
 
 #[tauri::command]
@@ -181,6 +358,7 @@ pub fn run() {
             import_paths,
             save_tracks,
             lookup_single_track,
+            lookup_fingerprint_track,
             lookup_batch_tracks,
             cancel_batch_lookup,
             enrich_candidate,
@@ -188,6 +366,11 @@ pub fn run() {
             fetch_artwork_url,
             load_artwork_file,
             rename_tracks,
+            get_credentials,
+            save_credentials,
+            test_discogs_token,
+            check_fpcalc_status,
+            check_for_updates,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TagCraft");

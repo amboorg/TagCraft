@@ -11,29 +11,21 @@ public struct EmptyDropZoneView: View {
             Spacer()
 
             VStack(spacing: 24) {
-                // Minimalist icon emblem
+                // TagCraft logo emblem
                 ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    TC.accent.opacity(isTargeted ? 0.25 : 0.14),
-                                    TC.accent.opacity(isTargeted ? 0.10 : 0.04)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 78, height: 78)
+                    Image("TagCraftLogo")
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 82, height: 82)
+                        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+                        .shadow(color: .black.opacity(0.22), radius: 12, y: 5)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .stroke(TC.accent.opacity(isTargeted ? 0.6 : 0.22), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                .stroke(isTargeted ? TC.accent : Color.white.opacity(0.14), lineWidth: isTargeted ? 2 : 0.8)
                         )
-
-                    Image(systemName: isTargeted ? "arrow.down.circle.fill" : "waveform.badge.magnifyingglass")
-                        .font(.system(size: 32, weight: .medium))
-                        .foregroundStyle(TC.accent)
-                        .symbolEffect(.bounce, value: isTargeted)
+                        .scaleEffect(isTargeted ? 1.06 : 1.0)
+                        .animation(.spring(response: 0.25, dampingFraction: 0.78), value: isTargeted)
                 }
 
                 VStack(spacing: 8) {

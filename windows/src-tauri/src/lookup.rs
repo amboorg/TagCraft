@@ -17,7 +17,7 @@ use crate::models::{
 static HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent("TagCraft/1.0 (https://github.com/amboorg/TagCraft)")
+        .user_agent("TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)")
         .build()
         .expect("Failed to create HTTP client")
 });
@@ -80,17 +80,43 @@ fn is_generic_name(name: &str) -> bool {
     lower.is_empty() || GENERIC_FOLDERS.contains(&lower.as_str())
 }
 
+static FOLDER_RELEASE_JUNK_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:web|web-dl|vinyl|vinyl\s*rip|cd-rip|lossless|flac|mp3|alac|wav|24\s*bit|16\s*bit)\b").unwrap()
+});
+
+static FALLBACK_NOISE_REGEXES: Lazy<Vec<Regex>> = Lazy::new(|| {
+    let patterns = [
+        r"(?i)\(\s*(?:original\s*mix|extended\s*mix|club\s*mix|radio\s*edit|album\s*version|single\s*version|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|deluxe(?:\s*edition)?|bonus\s*track|explicit|clean|dirty|main\s*mix|dub\s*mix)\s*\)",
+        r"(?i)\[\s*(?:original\s*mix|extended\s*mix|club\s*mix|radio\s*edit|remaster(?:ed)?(?:\s*\d{4})?|\d{4}\s*remaster(?:ed)?|flac|mp3|web|vinyl|lossless|320\s*kbps?)[^\]]*\]",
+        r"(?i)\(\s*(?:feat|ft|featuring|prod|with)\.?\s+[^\)]*\)",
+        r"(?i)\[\s*(?:feat|ft|featuring|prod|with)\.?\s+[^\]]*\]",
+        r"(?i)\b(?:feat|ft|featuring|prod)\.?\s+.*$",
+        r"(?i)\b(?:64|96|128|160|192|224|256|320)\s*kbps\b",
+    ];
+    patterns.iter().filter_map(|p| Regex::new(p).ok()).collect()
+});
+
 #[derive(Debug, Clone)]
 pub struct ParsedTrackQuery {
     pub artist: String,
     pub title: String,
     pub album_hint: String,
     pub folder_album_hint: String,
+    pub track_number_hint: String,
 }
 
 impl ParsedTrackQuery {
     pub fn search_query(&self) -> String {
         [self.artist.trim(), self.title.trim()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub fn search_query_with_album(&self) -> String {
+        [self.artist.trim(), self.title.trim(), self.album_hint.trim()]
             .iter()
             .filter(|s| !s.is_empty())
             .copied()
@@ -118,6 +144,90 @@ pub fn clean_string(input: &str) -> String {
         .to_string()
 }
 
+pub fn clean_folder_component(input: &str) -> String {
+    let mut text = clean_string(input);
+    text = FOLDER_RELEASE_JUNK_RE.replace_all(&text, " ").to_string();
+    text = MULTISPACE_RE.replace_all(&text, " ").to_string();
+    text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '_' | '.'))
+        .to_string()
+}
+
+pub fn clean_for_fallback_search(input: &str) -> String {
+    let mut text = clean_string(input);
+    if let Some(caps) = LEADING_TRACK_RE.captures(&text.clone()) {
+        if let (Some(num_m), Some(rem_m)) = (caps.get(1), caps.get(2)) {
+            if let Ok(n) = num_m.as_str().parse::<u32>() {
+                let rem = rem_m.as_str().trim();
+                if (1..=199).contains(&n) && !rem.is_empty() {
+                    text = rem.to_string();
+                }
+            }
+        }
+    }
+    for re in FALLBACK_NOISE_REGEXES.iter() {
+        text = re.replace_all(&text, " ").to_string();
+    }
+    text = MULTISPACE_RE.replace_all(&text, " ").to_string();
+    text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '_' | '.'))
+        .to_string()
+}
+
+pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
+    let mut stages = Vec::new();
+    let mut seen = HashSet::new();
+
+    let mut push_unique = |q: ParsedTrackQuery, term: String| {
+        let key = term.trim().to_lowercase();
+        if !key.is_empty() && seen.insert(key) {
+            stages.push(q);
+        }
+    };
+
+    // Stage 1: Full query (artist + title + album when available)
+    let term1 = if !query.album_hint.is_empty() {
+        query.search_query_with_album()
+    } else {
+        query.search_query()
+    };
+    push_unique(query.clone(), term1);
+
+    // Stage 2: Cleaned query (stripped track numbers, feat./ft., (Original Mix), (Remastered), junk)
+    let cleaned_artist = clean_for_fallback_search(&query.artist);
+    let cleaned_title_raw = clean_for_fallback_search(&query.title);
+    let cleaned_title = if cleaned_title_raw.is_empty() {
+        query.title.clone()
+    } else {
+        cleaned_title_raw
+    };
+    let cleaned_album = clean_for_fallback_search(&query.album_hint);
+    let stage2 = ParsedTrackQuery {
+        artist: cleaned_artist.clone(),
+        title: cleaned_title.clone(),
+        album_hint: cleaned_album.clone(),
+        folder_album_hint: query.folder_album_hint.clone(),
+        track_number_hint: query.track_number_hint.clone(),
+    };
+    let term2 = if !stage2.album_hint.is_empty() {
+        stage2.search_query_with_album()
+    } else {
+        stage2.search_query()
+    };
+    push_unique(stage2, term2);
+
+    // Stage 3: Artist + cleaned title only (no album) with duration verification
+    let stage3 = ParsedTrackQuery {
+        artist: cleaned_artist,
+        title: cleaned_title,
+        album_hint: String::new(),
+        folder_album_hint: query.folder_album_hint.clone(),
+        track_number_hint: query.track_number_hint.clone(),
+    };
+    let term3 = stage3.search_query();
+    push_unique(stage3, term3);
+
+    stages
+}
+
 pub fn split_artist_title(text: &str) -> Option<(String, String)> {
     for sep in [" - ", " – ", " — ", " _ "] {
         if let Some(idx) = text.find(sep) {
@@ -131,23 +241,31 @@ pub fn split_artist_title(text: &str) -> Option<(String, String)> {
     None
 }
 
-pub fn parse_filename(raw_name: &str) -> (String, String) {
+pub fn parse_filename_with_track(raw_name: &str) -> (String, String, String) {
     let mut name = clean_string(raw_name);
+    let mut track_num = String::new();
     if let Some(caps) = LEADING_TRACK_RE.captures(&name.clone()) {
         if let (Some(num_m), Some(rem_m)) = (caps.get(1), caps.get(2)) {
             if let Ok(n) = num_m.as_str().parse::<u32>() {
                 let rem = rem_m.as_str().trim();
                 if (1..=199).contains(&n) && !rem.is_empty() {
+                    track_num = n.to_string();
                     name = rem.to_string();
                 }
             }
         }
     }
     if let Some((a, t)) = split_artist_title(&name) {
-        (a, t)
+        (track_num, a, t)
     } else {
-        (String::new(), name)
+        (track_num, String::new(), name)
     }
+}
+
+#[allow(dead_code)]
+pub fn parse_filename(raw_name: &str) -> (String, String) {
+    let (_, a, t) = parse_filename_with_track(raw_name);
+    (a, t)
 }
 
 pub fn parent_directory_key(path_str: &str) -> String {
@@ -184,7 +302,7 @@ pub fn parse_parent_folder(path_str: &str) -> (String, String) {
     let Some(raw_parent) = dirs.last() else {
         return (String::new(), String::new());
     };
-    let parent = clean_string(raw_parent);
+    let parent = clean_folder_component(raw_parent);
     if is_generic_name(&parent) {
         return (String::new(), String::new());
     }
@@ -216,7 +334,7 @@ pub fn parse_parent_folder(path_str: &str) -> (String, String) {
     }
 
     let grand = if dirs.len() >= 2 {
-        clean_string(&dirs[dirs.len() - 2])
+        clean_folder_component(&dirs[dirs.len() - 2])
     } else {
         String::new()
     };
@@ -243,6 +361,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
                     title: t,
                     album_hint: String::new(),
                     folder_album_hint: String::new(),
+                    track_number_hint: String::new(),
                 };
             }
             return ParsedTrackQuery {
@@ -250,6 +369,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
                 title: trimmed.to_string(),
                 album_hint: String::new(),
                 folder_album_hint: String::new(),
+                track_number_hint: String::new(),
             };
         }
     }
@@ -262,7 +382,7 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
     } else {
         raw_tag_album
     };
-    let (file_artist, file_title) = parse_filename(&input.file_base_name);
+    let (file_track_num, file_artist, file_title) = parse_filename_with_track(&input.file_base_name);
     let (folder_artist, folder_album) = parse_parent_folder(&input.path);
 
     let mut artist = if !tag_artist.is_empty() {
@@ -294,11 +414,18 @@ pub fn extract_query(input: &LookupTrackInput) -> ParsedTrackQuery {
         title = clean_string(&input.file_base_name);
     }
 
+    let track_number_hint = if !input.current.track_number.trim().is_empty() {
+        input.current.track_number.trim().to_string()
+    } else {
+        file_track_num
+    };
+
     ParsedTrackQuery {
         artist,
         title,
         album_hint,
         folder_album_hint: folder_album,
+        track_number_hint,
     }
 }
 
@@ -385,8 +512,8 @@ pub fn score_candidate(
                 let diff = (track_duration - cd).abs();
                 if diff <= 2.5 {
                     score += 0.10;
-                } else if diff <= 6.0 {
-                    score += 0.07;
+                } else if diff <= 5.0 {
+                    score += 0.08;
                 } else if diff <= 14.0 {
                     score += 0.03;
                 } else if diff > 35.0 {
@@ -528,8 +655,16 @@ pub async fn fetch_artwork(url: &str) -> Option<ArtworkPayload> {
     Some(payload)
 }
 
-async fn search_itunes(query: &ParsedTrackQuery, track_duration: f64) -> Vec<SearchCandidate> {
-    let term = query.search_query();
+async fn search_itunes(
+    query: &ParsedTrackQuery,
+    track_duration: f64,
+    include_album_in_term: bool,
+) -> Vec<SearchCandidate> {
+    let term = if include_album_in_term {
+        query.search_query_with_album()
+    } else {
+        query.search_query()
+    };
     if term.is_empty() {
         return Vec::new();
     }
@@ -625,9 +760,24 @@ async fn fetch_itunes_tracks(
         .collect()
 }
 
-async fn search_deezer(query: &ParsedTrackQuery, track_duration: f64) -> Vec<SearchCandidate> {
-    let q = if !query.artist.is_empty() && !query.title.is_empty() {
+async fn search_deezer(
+    query: &ParsedTrackQuery,
+    track_duration: f64,
+    include_album_in_term: bool,
+) -> Vec<SearchCandidate> {
+    let q = if include_album_in_term
+        && !query.artist.is_empty()
+        && !query.title.is_empty()
+        && !query.album_hint.is_empty()
+    {
+        format!(
+            "artist:\"{}\" track:\"{}\" album:\"{}\"",
+            query.artist, query.title, query.album_hint
+        )
+    } else if !query.artist.is_empty() && !query.title.is_empty() {
         format!("artist:\"{}\" track:\"{}\"", query.artist, query.title)
+    } else if include_album_in_term {
+        query.search_query_with_album()
     } else {
         query.search_query()
     };
@@ -636,7 +786,12 @@ async fn search_deezer(query: &ParsedTrackQuery, track_duration: f64) -> Vec<Sea
     }
     let mut results = fetch_deezer_tracks(&q, query, track_duration).await;
     if results.is_empty() && !query.artist.is_empty() {
-        results = fetch_deezer_tracks(&query.search_query(), query, track_duration).await;
+        let broad = if include_album_in_term {
+            query.search_query_with_album()
+        } else {
+            query.search_query()
+        };
+        results = fetch_deezer_tracks(&broad, query, track_duration).await;
     }
     results
 }
@@ -914,6 +1069,12 @@ pub async fn build_enriched_metadata(
         if meta.album_artist.is_empty() && !alt.metadata.album_artist.is_empty() {
             meta.album_artist = alt.metadata.album_artist.clone();
         }
+        if meta.label.is_empty() && !alt.metadata.label.is_empty() {
+            meta.label = alt.metadata.label.clone();
+        }
+        if meta.catalog_number.is_empty() && !alt.metadata.catalog_number.is_empty() {
+            meta.catalog_number = alt.metadata.catalog_number.clone();
+        }
     }
 
     if best.source == "Deezer"
@@ -950,7 +1111,87 @@ pub async fn lookup_single(
     options: Arc<AutoTagOptions>,
 ) -> TrackLookupResult {
     let query = extract_query(&input);
-    if query.search_query().is_empty() {
+    let has_empty_text_tags =
+        input.current.title.trim().is_empty() && input.current.artist.trim().is_empty();
+
+    let stages = fallback_queries(&query);
+    let mut all: Vec<SearchCandidate> = Vec::new();
+
+    for (stage_idx, stage_q) in stages.iter().enumerate() {
+        let include_album = stage_idx == 0 && !stage_q.album_hint.is_empty();
+        let (itunes_res, deezer_res) = tokio::join!(
+            async {
+                if options.use_itunes {
+                    search_itunes(stage_q, input.duration, include_album).await
+                } else {
+                    Vec::new()
+                }
+            },
+            async {
+                if options.use_deezer {
+                    search_deezer(stage_q, input.duration, include_album).await
+                } else {
+                    Vec::new()
+                }
+            }
+        );
+
+        for mut c in itunes_res.into_iter().chain(deezer_res.into_iter()) {
+            let orig_score = score_candidate(&c, &query, input.duration);
+            if orig_score > c.score {
+                c.score = orig_score;
+            }
+            all.push(c);
+        }
+        all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+
+        if all.first().map(|c| c.score).unwrap_or(0.0) >= 0.68 {
+            break;
+        }
+    }
+
+    let top_after_primary = all.first().map(|c| c.score).unwrap_or(0.0);
+    if options.use_discogs && !options.discogs_token.trim().is_empty() && top_after_primary < 0.82 {
+        let clean_q = stages.last().unwrap_or(&query);
+        let dg = crate::providers::search_discogs_track(
+            clean_q,
+            input.duration,
+            &options.discogs_token,
+        )
+        .await;
+        all.extend(dg);
+        all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    let top_score = all.first().map(|c| c.score).unwrap_or(0.0);
+    if options.use_musicbrainz_fallback && top_score < 0.72 {
+        let mb_q = stages.last().unwrap_or(&query);
+        let mb = search_musicbrainz(mb_q, input.duration).await;
+        all.extend(mb);
+        all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    }
+
+    let score_before_fp = all.first().map(|c| c.score).unwrap_or(0.0);
+    if options.use_acoustid
+        && !options.acoustid_api_key.trim().is_empty()
+        && (has_empty_text_tags || score_before_fp < options.minimum_confidence)
+    {
+        if let crate::providers::AcoustIdOutcome::Matched(fp_hits) =
+            crate::providers::lookup_acoustid_track(
+                &input.path,
+                input.duration,
+                &query,
+                &options.acoustid_api_key,
+                None,
+            )
+            .await
+        {
+            all.extend(fp_hits);
+            all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        }
+    }
+
+    if all.is_empty() && query.search_query().is_empty() {
         return TrackLookupResult {
             track_id: input.id,
             best_candidate: None,
@@ -958,35 +1199,6 @@ pub async fn lookup_single(
             enriched_metadata: None,
             error_message: Some("Not enough data to search".into()),
         };
-    }
-
-    let (itunes_res, deezer_res) = tokio::join!(
-        async {
-            if options.use_itunes {
-                search_itunes(&query, input.duration).await
-            } else {
-                Vec::new()
-            }
-        },
-        async {
-            if options.use_deezer {
-                search_deezer(&query, input.duration).await
-            } else {
-                Vec::new()
-            }
-        }
-    );
-
-    let mut all = Vec::with_capacity(itunes_res.len() + deezer_res.len());
-    all.extend(itunes_res);
-    all.extend(deezer_res);
-    all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-
-    let top_score = all.first().map(|c| c.score).unwrap_or(0.0);
-    if options.use_musicbrainz_fallback && top_score < 0.72 {
-        let mb = search_musicbrainz(&query, input.duration).await;
-        all.extend(mb);
-        all.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     }
 
     let mut seen = HashSet::new();
@@ -1034,6 +1246,92 @@ pub async fn lookup_single(
         all_candidates: deduped,
         enriched_metadata: Some(enriched),
         error_message: None,
+    }
+}
+
+pub async fn lookup_fingerprint(
+    input: LookupTrackInput,
+    options: Arc<AutoTagOptions>,
+) -> TrackLookupResult {
+    let query = extract_query(&input);
+    let outcome = crate::providers::lookup_acoustid_track(
+        &input.path,
+        input.duration,
+        &query,
+        &options.acoustid_api_key,
+        None,
+    )
+    .await;
+
+    match outcome {
+        crate::providers::AcoustIdOutcome::MissingApiKey => TrackLookupResult {
+            track_id: input.id,
+            best_candidate: None,
+            all_candidates: Vec::new(),
+            enriched_metadata: None,
+            error_message: Some("AcoustID API Key is not configured in Settings".into()),
+        },
+        crate::providers::AcoustIdOutcome::FpcalcNotFound => TrackLookupResult {
+            track_id: input.id,
+            best_candidate: None,
+            all_candidates: Vec::new(),
+            enriched_metadata: None,
+            error_message: Some(
+                "fpcalc not found. Download Chromaprint from acoustid.org/chromaprint and add fpcalc to PATH".into(),
+            ),
+        },
+        crate::providers::AcoustIdOutcome::Failed(msg) => TrackLookupResult {
+            track_id: input.id,
+            best_candidate: None,
+            all_candidates: Vec::new(),
+            enriched_metadata: None,
+            error_message: Some(msg),
+        },
+        crate::providers::AcoustIdOutcome::Matched(candidates) => {
+            let mut seen = HashSet::new();
+            let mut deduped = Vec::new();
+            for c in candidates {
+                let key = format!(
+                    "{}|{}|{}|{}",
+                    normalize_for_match(&c.metadata.artist),
+                    normalize_for_match(&c.metadata.title),
+                    normalize_for_match(&c.metadata.album),
+                    c.source
+                );
+                if seen.insert(key) {
+                    deduped.push(c);
+                    if deduped.len() >= 8 {
+                        break;
+                    }
+                }
+            }
+            let Some(best) = deduped.first().cloned() else {
+                return TrackLookupResult {
+                    track_id: input.id,
+                    best_candidate: None,
+                    all_candidates: deduped,
+                    enriched_metadata: None,
+                    error_message: None,
+                };
+            };
+            if best.score < options.minimum_confidence {
+                return TrackLookupResult {
+                    track_id: input.id,
+                    best_candidate: None,
+                    all_candidates: deduped,
+                    enriched_metadata: None,
+                    error_message: None,
+                };
+            }
+            let enriched = build_enriched_metadata(&best, &deduped, options.fetch_artwork).await;
+            TrackLookupResult {
+                track_id: input.id,
+                best_candidate: Some(best),
+                all_candidates: deduped,
+                enriched_metadata: Some(enriched),
+                error_message: None,
+            }
+        }
     }
 }
 
@@ -1440,6 +1738,12 @@ pub async fn apply_album_consensus(
                 }
                 if meta.album_artist.is_empty() && !alt.metadata.album_artist.is_empty() {
                     meta.album_artist = alt.metadata.album_artist.clone();
+                }
+                if meta.label.is_empty() && !alt.metadata.label.is_empty() {
+                    meta.label = alt.metadata.label.clone();
+                }
+                if meta.catalog_number.is_empty() && !alt.metadata.catalog_number.is_empty() {
+                    meta.catalog_number = alt.metadata.catalog_number.clone();
                 }
             }
 

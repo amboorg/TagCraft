@@ -113,9 +113,10 @@ public enum OnlineProviders {
     public static func searchITunes(
         query: ParsedTrackQuery,
         trackDuration: TimeInterval,
-        limit: Int = 10
+        limit: Int = 10,
+        includeAlbumInTerm: Bool = false
     ) async -> [SearchCandidate] {
-        let term = query.searchQuery
+        let term = includeAlbumInTerm ? query.searchQueryWithAlbum : query.searchQuery
         guard !term.isEmpty else { return [] }
 
         let country = query.containsCyrillic ? "RU" : "US"
@@ -207,20 +208,24 @@ public enum OnlineProviders {
     public static func searchDeezer(
         query: ParsedTrackQuery,
         trackDuration: TimeInterval,
-        limit: Int = 10
+        limit: Int = 10,
+        includeAlbumInTerm: Bool = false
     ) async -> [SearchCandidate] {
         var qString: String
-        if !query.artist.isEmpty && !query.title.isEmpty {
+        if includeAlbumInTerm && !query.artist.isEmpty && !query.title.isEmpty && !query.albumHint.isEmpty {
+            qString = "artist:\"\(query.artist)\" track:\"\(query.title)\" album:\"\(query.albumHint)\""
+        } else if !query.artist.isEmpty && !query.title.isEmpty {
             qString = "artist:\"\(query.artist)\" track:\"\(query.title)\""
         } else {
-            qString = query.searchQuery
+            qString = includeAlbumInTerm ? query.searchQueryWithAlbum : query.searchQuery
         }
         guard !qString.isEmpty else { return [] }
 
         var results = await fetchDeezerTracks(q: qString, limit: limit, query: query, duration: trackDuration)
         if results.isEmpty && !query.artist.isEmpty {
             // Broad free-text fallback
-            results = await fetchDeezerTracks(q: query.searchQuery, limit: limit, query: query, duration: trackDuration)
+            let broad = includeAlbumInTerm ? query.searchQueryWithAlbum : query.searchQuery
+            results = await fetchDeezerTracks(q: broad, limit: limit, query: query, duration: trackDuration)
         }
         return results
     }
@@ -351,7 +356,7 @@ public enum OnlineProviders {
         guard let url = comps?.url else { return [] }
 
         var req = URLRequest(url: url)
-        req.setValue("TagCraft/1.0 (https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+        req.setValue("TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
 
         do {
             guard let (data, _) = try await fetchDataWithRetry(for: req) else { return [] }

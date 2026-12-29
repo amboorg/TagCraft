@@ -4,7 +4,6 @@ import SwiftUI
 @main
 struct TagCraftApp: App {
     @State private var store = AppStore()
-    @State private var updater = UpdateChecker()
 
     var body: some Scene {
         WindowGroup("TagCraft") {
@@ -15,27 +14,45 @@ struct TagCraftApp: App {
                     }
                 }
                 .task {
-                    await updater.checkForUpdates(userInitiated: false)
+                    await store.updater.checkForUpdates(userInitiated: false)
                 }
                 .alert(
                     String(localized: "Update Available", comment: "Alert title when a newer version of TagCraft is available"),
-                    isPresented: $updater.showUpdateAlert,
-                    presenting: updater.availableUpdate
+                    isPresented: Binding(
+                        get: { store.updater.showUpdateAlert },
+                        set: { store.updater.showUpdateAlert = $0 }
+                    ),
+                    presenting: store.updater.availableUpdate
                 ) { _ in
-                    Button(String(localized: "Download Update", comment: "Button to download the latest TagCraft release")) {
-                        updater.openDownload()
+                    Button(String(localized: "Open Release Page", comment: "Button to open the GitHub Releases page")) {
+                        store.updater.openReleasePage()
                     }
-                    Button(String(localized: "View on GitHub", comment: "Button to open the GitHub Releases page")) {
-                        updater.openReleasePage()
+                    Button(String(localized: "Copy Homebrew Upgrade Command", comment: "Button to copy brew upgrade command on macOS")) {
+                        store.updater.copyBrewUpgradeCommand()
+                        store.showToast(String(localized: "Copied: brew upgrade --cask tagcraft", comment: "Toast after copying Homebrew upgrade command"))
+                    }
+                    Button(String(localized: "Download Update", comment: "Button to download the latest TagCraft release")) {
+                        store.updater.openDownload()
                     }
                     Button(String(localized: "Later", comment: "Button to dismiss update alert"), role: .cancel) {}
                 } message: { info in
-                    Text(String(localized: "TagCraft \(info.version) is available. You are currently running \(updater.currentVersion).", comment: "Alert message comparing available and installed versions"))
+                    let base = String(localized: "TagCraft \(info.version) is available. You are currently running \(store.updater.currentVersion).", comment: "Alert message comparing available and installed versions")
+                    if info.notes.isEmpty {
+                        Text(base)
+                    } else {
+                        Text("\(base)\n\n\(info.notes)")
+                    }
                 }
-                .alert(updater.statusAlertTitle, isPresented: $updater.showStatusAlert) {
+                .alert(
+                    store.updater.statusAlertTitle,
+                    isPresented: Binding(
+                        get: { store.updater.showStatusAlert },
+                        set: { store.updater.showStatusAlert = $0 }
+                    )
+                ) {
                     Button(String(localized: "OK", comment: "Button to dismiss status alert"), role: .cancel) {}
                 } message: {
-                    Text(updater.statusAlertMessage)
+                    Text(store.updater.statusAlertMessage)
                 }
         }
         .windowStyle(.titleBar)
@@ -45,10 +62,10 @@ struct TagCraftApp: App {
             CommandGroup(after: .appInfo) {
                 Button(String(localized: "Check for Updates…", comment: "App menu item to check GitHub Releases for a newer version")) {
                     Task {
-                        await updater.checkForUpdates(userInitiated: true)
+                        await store.updater.checkForUpdates(userInitiated: true)
                     }
                 }
-                .disabled(updater.isChecking)
+                .disabled(store.updater.isChecking)
             }
             CommandGroup(replacing: .newItem) {
                 Button(String(localized: "Add Files…", comment: "Menu item to add audio files")) {
@@ -121,6 +138,10 @@ struct TagCraftApp: App {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(store.modifiedCount == 0)
             }
+        }
+
+        Settings {
+            AutoTagSettingsView(store: store)
         }
     }
 }

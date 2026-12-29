@@ -105,6 +105,14 @@ public struct InspectorView: View {
                         .padding(12)
                     }
 
+                    Button {
+                        store.lookupFingerprintTrack(id: track.id)
+                    } label: {
+                        Image(systemName: "waveform")
+                    }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .help(String(localized: "Fingerprint Lookup (AcoustID)", comment: "Tooltip for AcoustID fingerprint lookup button"))
+
                     if track.hasChanges {
                         Button {
                             store.revertTracks(ids: [track.id])
@@ -198,6 +206,22 @@ public struct InspectorView: View {
                             original: track.original.bpm,
                             isModified: diff.contains(.bpm)
                         )
+                    }
+
+                    HStack(spacing: 8) {
+                        tagTextField(
+                            label: String(localized: "Label", comment: "Tag field label for record label / publisher"),
+                            value: binding(for: track.id, field: .label),
+                            original: track.original.label,
+                            isModified: diff.contains(.label)
+                        )
+                        tagTextField(
+                            label: String(localized: "Catalog #", comment: "Tag field label for catalog number"),
+                            value: binding(for: track.id, field: .catalogNumber),
+                            original: track.original.catalogNumber,
+                            isModified: diff.contains(.catalogNumber)
+                        )
+                        .frame(width: 112)
                     }
 
                     tagTextField(

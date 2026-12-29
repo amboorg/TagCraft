@@ -18,6 +18,8 @@ public enum TagField: String, CaseIterable, Hashable, Sendable {
     case comment
     case composer
     case isrc
+    case label
+    case catalogNumber
     case artwork
 
     public var label: String {
@@ -36,6 +38,8 @@ public enum TagField: String, CaseIterable, Hashable, Sendable {
         case .comment: return "Comment"
         case .composer: return "Composer"
         case .isrc: return "ISRC"
+        case .label: return "Label"
+        case .catalogNumber: return "Catalog #"
         case .artwork: return "Artwork"
         }
     }
@@ -171,6 +175,8 @@ public struct AudioMetadata: Equatable, Sendable {
     public var comment: String = ""
     public var composer: String = ""
     public var isrc: String = ""
+    public var label: String = ""
+    public var catalogNumber: String = ""
     public var artwork: ArtworkData? = nil
 
     public init() {}
@@ -202,6 +208,8 @@ public struct AudioMetadata: Equatable, Sendable {
         if comment != baseline.comment { diff.insert(.comment) }
         if composer != baseline.composer { diff.insert(.composer) }
         if isrc != baseline.isrc { diff.insert(.isrc) }
+        if label != baseline.label { diff.insert(.label) }
+        if catalogNumber != baseline.catalogNumber { diff.insert(.catalogNumber) }
         if artwork != baseline.artwork { diff.insert(.artwork) }
         return diff
     }
@@ -222,6 +230,8 @@ public struct AudioMetadata: Equatable, Sendable {
         case .comment: return comment
         case .composer: return composer
         case .isrc: return isrc
+        case .label: return label
+        case .catalogNumber: return catalogNumber
         case .artwork: return artwork?.resolutionText ?? ""
         }
     }
@@ -242,6 +252,8 @@ public struct AudioMetadata: Equatable, Sendable {
         case .comment: comment = value
         case .composer: composer = value
         case .isrc: isrc = value
+        case .label: label = value
+        case .catalogNumber: catalogNumber = value
         case .artwork: break
         }
     }
@@ -271,6 +283,8 @@ public struct AudioMetadata: Equatable, Sendable {
         result.bpm = apply(result.bpm, incoming.bpm)
         result.composer = apply(result.composer, incoming.composer)
         result.isrc = apply(result.isrc, incoming.isrc)
+        result.label = apply(result.label, incoming.label)
+        result.catalogNumber = apply(result.catalogNumber, incoming.catalogNumber)
 
         if includeArtwork, let newArt = incoming.artwork {
             if overwriteExisting || result.artwork == nil {

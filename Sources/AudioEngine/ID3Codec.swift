@@ -81,6 +81,14 @@ public enum ID3Codec {
             case "TBPM": meta.bpm = decodeTextFrame(body)
             case "TCOM": meta.composer = decodeTextFrame(body)
             case "TSRC": meta.isrc = decodeTextFrame(body)
+            case "TPUB": meta.label = decodeTextFrame(body)
+            case "TXXX":
+                if let (desc, val) = decodeTXXXFrame(body) {
+                    let upper = desc.uppercased()
+                    if upper == "CATALOGNUMBER" || upper == "CATALOG NUMBER" {
+                        meta.catalogNumber = val
+                    }
+                }
             default: break
             }
         }
@@ -298,6 +306,34 @@ public enum ID3Codec {
         if fields.contains(.bpm) { setText("TBPM", metadata.bpm) }
         if fields.contains(.composer) { setText("TCOM", metadata.composer) }
         if fields.contains(.isrc) { setText("TSRC", metadata.isrc) }
+        if fields.contains(.label) { setText("TPUB", metadata.label) }
+        if fields.contains(.catalogNumber) {
+            let trimmed = metadata.catalogNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            let tagMajor = tag.major
+            var insertPos: Int?
+            for (i, frame) in tag.frames.enumerated() where frame.id == "TXXX" {
+                if let body = decodedBody(of: frame, major: tagMajor),
+                   let (desc, _) = decodeTXXXFrame(body) {
+                    let upper = desc.uppercased()
+                    if upper == "CATALOGNUMBER" || upper == "CATALOG NUMBER" {
+                        insertPos = i
+                        break
+                    }
+                }
+            }
+            tag.frames.removeAll { frame in
+                guard frame.id == "TXXX",
+                      let body = decodedBody(of: frame, major: tagMajor),
+                      let (desc, _) = decodeTXXXFrame(body) else { return false }
+                let upper = desc.uppercased()
+                return upper == "CATALOGNUMBER" || upper == "CATALOG NUMBER"
+            }
+            if !trimmed.isEmpty {
+                let body = encodeTXXXPayload(description: "CATALOGNUMBER", value: trimmed, isV24: isV24)
+                let frame = RawFrame(id: "TXXX", idBytes: Array("TXXX".utf8), flags: (0, 0), body: body)
+                tag.frames.insert(frame, at: insertPos ?? tag.frames.count)
+            }
+        }
         if fields.contains(.year) {
             setText(isV24 ? "TDRC" : "TYER", extractYear(metadata.year), replacing: ["TDRC", "TYER", "TDAT", "TIME"])
         }
@@ -516,6 +552,30 @@ public enum ID3Codec {
 
     private static func decodeTextFrame(_ body: Data) -> String {
         joinMultiValue(textValues(body))
+    }
+
+    private static func decodeTXXXFrame(_ body: Data) -> (description: String, value: String)? {
+        guard body.count >= 2 else { return nil }
+        let encoding = body[0]
+        let isUTF16 = encoding == 1 || encoding == 2
+        let rest = body.subdata(in: 1..<body.count)
+        guard let splitIdx = findNullTerminator(in: rest, isUTF16: isUTF16) else { return nil }
+        let termLen = isUTF16 ? 2 : 1
+        let desc = decodeString(rest.subdata(in: 0..<splitIdx), encodingByte: encoding)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines))
+        let valStart = min(rest.count, splitIdx + termLen)
+        let val = decodeString(rest.subdata(in: valStart..<rest.count), encodingByte: encoding)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines))
+        return (desc, val)
+    }
+
+    private static func encodeTXXXPayload(description: String, value: String, isV24: Bool) -> Data {
+        let encoding = textEncoding(for: description + value, isV24: isV24)
+        var payload = Data([encoding])
+        payload.append(encodeText(description, encoding: encoding))
+        payload.append(contentsOf: (encoding == 0x01 || encoding == 0x02) ? [0x00, 0x00] : [0x00])
+        payload.append(encodeText(value, encoding: encoding))
+        return payload
     }
 
     private static func decodeCommentFrame(_ body: Data) -> String {

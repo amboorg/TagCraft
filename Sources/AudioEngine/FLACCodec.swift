@@ -252,6 +252,8 @@ public enum FLACCodec {
             setText(.bpm, metadata.bpm, ["BPM"])
             setText(.composer, metadata.composer, ["COMPOSER"])
             setText(.isrc, metadata.isrc, ["ISRC"])
+            setText(.label, metadata.label, ["PUBLISHER", "ORGANIZATION", "LABEL"])
+            setText(.catalogNumber, metadata.catalogNumber, ["CATALOGNUMBER", "CATALOG NUMBER"])
             if changedFields.contains(.year) {
                 set("DATE", [ID3Codec.extractYear(metadata.year)], replacing: ["DATE", "YEAR"])
             }
@@ -311,6 +313,8 @@ public enum FLACCodec {
         meta.comment = first("COMMENT", "DESCRIPTION")
         meta.composer = text("COMPOSER")
         meta.isrc = text("ISRC")
+        meta.label = text("PUBLISHER", "ORGANIZATION", "LABEL")
+        meta.catalogNumber = text("CATALOGNUMBER", "CATALOG NUMBER")
         (meta.trackNumber, meta.trackTotal) = ID3Codec.splitSlashPair(first("TRACKNUMBER"))
         (meta.discNumber, meta.discTotal) = ID3Codec.splitSlashPair(first("DISCNUMBER"))
         let trackTotal = first("TRACKTOTAL", "TOTALTRACKS")

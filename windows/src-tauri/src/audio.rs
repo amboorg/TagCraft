@@ -210,6 +210,15 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
             .get_string(&ItemKey::Isrc)
             .unwrap_or_default()
             .to_string();
+        meta.label = tag
+            .get_string(&ItemKey::Publisher)
+            .or_else(|| tag.get_string(&ItemKey::Label))
+            .unwrap_or_default()
+            .to_string();
+        meta.catalog_number = tag
+            .get_string(&ItemKey::CatalogNumber)
+            .unwrap_or_default()
+            .to_string();
 
         // Pick FrontCover first, otherwise first picture
         let pic = tag

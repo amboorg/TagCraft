@@ -13,26 +13,32 @@
 		100A155738C62ED0EADD5D00 /* FilenameParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D3A20D4BE34FDBDEE9E6085 /* FilenameParser.swift */; };
 		18E1B317B2224C62EAECF7E9 /* TopToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAFF4D543F35AEB0821E4E27 /* TopToolbarView.swift */; };
 		2C0467103AD2211517979697 /* TagCraftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3072329D806D77C48DADCE4F /* TagCraftApp.swift */; };
+		3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */; };
 		395FF20E13D875726C6C450F /* SearchCandidate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71FFDD20545BF58FAD3DDBB /* SearchCandidate.swift */; };
 		51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */; };
 		5B8243443EF8690B3BBB7772 /* ID3Codec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D3F7677E6C05945B7227513 /* ID3Codec.swift */; };
 		6115C0711EC5E6EB8E92EE72 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */; };
 		67982720992A09B31261C1EC /* BatchToolsSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7C704EB798A9F4A286A039 /* BatchToolsSheets.swift */; };
 		6FF29FEF1DFD907BACD2EFD6 /* RIFFCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7161BC43D4C12D30BFCB00 /* RIFFCodec.swift */; };
+		745FA82B3B15C684EE553DA2 /* AcoustIDService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A27244C73B3857844B0EB1F /* AcoustIDService.swift */; };
 		7D07D48EBBCAA89001658C9C /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FBC42609870BE02B299A7E /* UpdateChecker.swift */; };
 		9C3739CEDF333F11F1983D19 /* MP4Codec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552F344DD89FCE71A0B116AF /* MP4Codec.swift */; };
 		A190AEADE17CEA13E4C5B3E4 /* AudioPlayerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */; };
+		A2301757CD2A621B1968A436 /* ReleaseFirstMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */; };
 		A4370E987C266647C3469EBC /* TrackListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF85D35A0F07F18816DE669A /* TrackListView.swift */; };
 		A83378DA062DAF3E174AB8EC /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 999C44E8B9FF150AE2635F2E /* DesignSystem.swift */; };
 		A89DBC67F3AC80639205B857 /* AudioTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F2C98A029BC86D8141DDC5 /* AudioTrack.swift */; };
 		A8E3E91634AFEA4940C06F68 /* FLACCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B27F7E1D695DE85C6FADD2C /* FLACCodec.swift */; };
+		A9C2FD347CF072171ED2601A /* AutoTagSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 316000A0E55CA04E8D73529C /* AutoTagSettingsView.swift */; };
 		AAF75FE86CAB95B8BCB919F4 /* MetadataMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */; };
 		AE4819FA1CCC1C32FA5D737A /* CoverGallerySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9C661D3B04A59E87FE2D0BC /* CoverGallerySheet.swift */; };
+		AEA9076DAD1C30A9BCEFE416 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */; };
 		BF1E34E0798F961AD59D4FAF /* AlbumConsensusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */; };
 		BF8FE0DE32B97F89BBAD2A88 /* MiniPlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */; };
 		C39C0C39AE6F8CB24653D047 /* OnlineProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */; };
 		C93B5005F61F97EE3D29FE34 /* EmptyDropZoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B699661F11C944E898A6AA1 /* EmptyDropZoneView.swift */; };
 		DA74C4B78C831CF471314E75 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FB5C1945CDD899E7689DB846 /* Localizable.xcstrings */; };
+		DED593C7394587A07F2D336F /* DiscogsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */; };
 		E64DB81F72746C3C7E2ED8AB /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AA20B44AC9EBF33725DDF5 /* InspectorView.swift */; };
 		EE7DCD8E071E030A56BBE2BC /* OggCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7B131283D73C5F9B5A2CAB /* OggCodec.swift */; };
 		F4C5A58DD7B1377532C685C6 /* BatchAutoTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */; };
@@ -52,12 +58,15 @@
 /* Begin PBXFileReference section */
 		0B699661F11C944E898A6AA1 /* EmptyDropZoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyDropZoneView.swift; sourceTree = "<group>"; };
 		0FF49EE15E19CDE9463A9C24 /* AudioTagEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTagEngine.swift; sourceTree = "<group>"; };
+		13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscogsProvider.swift; sourceTree = "<group>"; };
 		1A7161BC43D4C12D30BFCB00 /* RIFFCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RIFFCodec.swift; sourceTree = "<group>"; };
 		1C7C704EB798A9F4A286A039 /* BatchToolsSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchToolsSheets.swift; sourceTree = "<group>"; };
 		24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineProviders.swift; sourceTree = "<group>"; };
+		2A27244C73B3857844B0EB1F /* AcoustIDService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcoustIDService.swift; sourceTree = "<group>"; };
 		2D3A20D4BE34FDBDEE9E6085 /* FilenameParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilenameParser.swift; sourceTree = "<group>"; };
 		3072329D806D77C48DADCE4F /* TagCraftApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagCraftApp.swift; sourceTree = "<group>"; };
 		314180250F16C1D360F4D89C /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		316000A0E55CA04E8D73529C /* AutoTagSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoTagSettingsView.swift; sourceTree = "<group>"; };
 		37FBC42609870BE02B299A7E /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataMatcher.swift; sourceTree = "<group>"; };
 		42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPlayerBar.swift; sourceTree = "<group>"; };
@@ -66,10 +75,13 @@
 		52810581799F5529E2D9FE04 /* AudioMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMetadata.swift; sourceTree = "<group>"; };
 		54B2D6D9F40AC3DAF3AFEA9A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		552F344DD89FCE71A0B116AF /* MP4Codec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MP4Codec.swift; sourceTree = "<group>"; };
+		5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseFirstMatcher.swift; sourceTree = "<group>"; };
 		5B27F7E1D695DE85C6FADD2C /* FLACCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FLACCodec.swift; sourceTree = "<group>"; };
+		7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseLookupAndProvidersTests.swift; sourceTree = "<group>"; };
 		888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumConsensusTests.swift; sourceTree = "<group>"; };
 		8BEDCDEEE3DBFC5B4F463554 /* TagCraftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TagCraftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F7B131283D73C5F9B5A2CAB /* OggCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OggCodec.swift; sourceTree = "<group>"; };
+		92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
 		999C44E8B9FF150AE2635F2E /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		9D3F7677E6C05945B7227513 /* ID3Codec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID3Codec.swift; sourceTree = "<group>"; };
 		A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchAutoTagger.swift; sourceTree = "<group>"; };
@@ -100,6 +112,7 @@
 			children = (
 				4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */,
 				EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */,
+				92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */,
 				37FBC42609870BE02B299A7E /* UpdateChecker.swift */,
 			);
 			path = Services;
@@ -108,10 +121,13 @@
 		4480E33BF5D541E037F39FC0 /* LookupEngine */ = {
 			isa = PBXGroup;
 			children = (
+				2A27244C73B3857844B0EB1F /* AcoustIDService.swift */,
 				A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */,
+				13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */,
 				2D3A20D4BE34FDBDEE9E6085 /* FilenameParser.swift */,
 				3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */,
 				24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */,
+				5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */,
 			);
 			path = LookupEngine;
 			sourceTree = "<group>";
@@ -183,6 +199,7 @@
 			children = (
 				888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */,
 				D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */,
+				7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -190,6 +207,7 @@
 		FA0B191B70979ED2A557632A /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				316000A0E55CA04E8D73529C /* AutoTagSettingsView.swift */,
 				1C7C704EB798A9F4A286A039 /* BatchToolsSheets.swift */,
 				F9C661D3B04A59E87FE2D0BC /* CoverGallerySheet.swift */,
 				999C44E8B9FF150AE2635F2E /* DesignSystem.swift */,
@@ -298,6 +316,7 @@
 			files = (
 				BF1E34E0798F961AD59D4FAF /* AlbumConsensusTests.swift in Sources */,
 				51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */,
+				3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -305,15 +324,19 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				745FA82B3B15C684EE553DA2 /* AcoustIDService.swift in Sources */,
 				6115C0711EC5E6EB8E92EE72 /* AppStore.swift in Sources */,
 				0D0D203E140A9A1032695928 /* AudioMetadata.swift in Sources */,
 				A190AEADE17CEA13E4C5B3E4 /* AudioPlayerService.swift in Sources */,
 				091D7499BB79BFF301EB83D6 /* AudioTagEngine.swift in Sources */,
 				A89DBC67F3AC80639205B857 /* AudioTrack.swift in Sources */,
+				A9C2FD347CF072171ED2601A /* AutoTagSettingsView.swift in Sources */,
 				F4C5A58DD7B1377532C685C6 /* BatchAutoTagger.swift in Sources */,
 				67982720992A09B31261C1EC /* BatchToolsSheets.swift in Sources */,
 				AE4819FA1CCC1C32FA5D737A /* CoverGallerySheet.swift in Sources */,
+				AEA9076DAD1C30A9BCEFE416 /* CredentialStore.swift in Sources */,
 				A83378DA062DAF3E174AB8EC /* DesignSystem.swift in Sources */,
+				DED593C7394587A07F2D336F /* DiscogsProvider.swift in Sources */,
 				C93B5005F61F97EE3D29FE34 /* EmptyDropZoneView.swift in Sources */,
 				A8E3E91634AFEA4940C06F68 /* FLACCodec.swift in Sources */,
 				100A155738C62ED0EADD5D00 /* FilenameParser.swift in Sources */,
@@ -326,6 +349,7 @@
 				EE7DCD8E071E030A56BBE2BC /* OggCodec.swift in Sources */,
 				C39C0C39AE6F8CB24653D047 /* OnlineProviders.swift in Sources */,
 				6FF29FEF1DFD907BACD2EFD6 /* RIFFCodec.swift in Sources */,
+				A2301757CD2A621B1968A436 /* ReleaseFirstMatcher.swift in Sources */,
 				395FF20E13D875726C6C450F /* SearchCandidate.swift in Sources */,
 				2C0467103AD2211517979697 /* TagCraftApp.swift in Sources */,
 				18E1B317B2224C62EAECF7E9 /* TopToolbarView.swift in Sources */,
@@ -433,7 +457,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -453,7 +477,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -501,7 +525,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -515,7 +539,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = TagCraft;

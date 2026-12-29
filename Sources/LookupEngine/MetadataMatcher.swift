@@ -70,13 +70,13 @@ public enum MetadataMatcher {
             score = titleSim * 0.64 + artistSim * 0.12
         }
 
-        // Duration match bonus / penalty (up to +0.10 / -0.18)
+        // Duration match bonus / penalty (up to +0.10 / -0.18, rewarding ±5s match)
         if trackDuration > 10, let candDur = candidate.duration, candDur > 10 {
             let diff = abs(trackDuration - candDur)
             if diff <= 2.5 {
                 score += 0.10
-            } else if diff <= 6.0 {
-                score += 0.07
+            } else if diff <= 5.0 {
+                score += 0.08
             } else if diff <= 14.0 {
                 score += 0.03
             } else if diff > 35.0 {

@@ -4,9 +4,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
+  AudioWaveform,
   Check,
   CheckCircle2,
   ChevronDown,
+  ExternalLink,
   FolderOpen,
   ImagePlus,
   ListOrdered,
@@ -17,6 +19,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -29,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import {
+  AppUpdateInfo,
   ArtworkPayload,
   AudioMetadata,
   AutoTagOptions,
@@ -38,6 +42,7 @@ import {
   EditableField,
   formatBytes,
   formatDuration,
+  FpcalcStatus,
   getModifiedFields,
   LoadedTrack,
   mergeMetadata,
@@ -45,19 +50,28 @@ import {
   RenameTrackOutcome,
   SaveTrackOutcome,
   SearchCandidate,
+  SearchMode,
+  StoredCredentials,
   TrackFilter,
   TrackLookupResult,
   TrackState,
+  UpdateCheckResult,
 } from "./types";
+import appIconUrl from "./assets/app-icon.png";
 
 const FORMATS = ["MP3", "FLAC", "M4A", "ALAC", "WAV", "AIFF", "OGG", "OPUS"];
+const AUTO_UPDATE_KEY = "tagcraft_auto_check_updates";
+const LAST_UPDATE_CHECK_KEY = "tagcraft_last_update_check";
 
 const DEFAULT_OPTIONS: AutoTagOptions = {
+  searchMode: "albumFirst",
   overwriteExistingTags: true,
   fetchArtwork: true,
   useItunes: true,
   useDeezer: true,
   useMusicbrainzFallback: true,
+  useDiscogs: false,
+  useAcoustid: false,
   minimumConfidence: 0.48,
   maxConcurrency: 10,
 };
@@ -80,6 +94,20 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showAllCandidates, setShowAllCandidates] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  // Credentials, fpcalc status & lightweight update checker
+  const [discogsToken, setDiscogsToken] = useState("");
+  const [acoustidApiKey, setAcoustidApiKey] = useState("");
+  const [fpcalcStatus, setFpcalcStatus] = useState<FpcalcStatus>({ available: false, path: null });
+  const [testingDiscogs, setTestingDiscogs] = useState(false);
+  const [discogsTestMsg, setDiscogsTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState<boolean>(() => {
+    const saved = localStorage.getItem(AUTO_UPDATE_KEY);
+    return saved === null ? true : saved === "true";
+  });
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [currentVersion, setCurrentVersion] = useState("1.1.0");
 
   // Modals
   const [showCoverModal, setShowCoverModal] = useState(false);
@@ -116,6 +144,93 @@ export default function App() {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     setToast({ text, isError });
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
+  }, []);
+
+  const refreshFpcalcStatus = useCallback(async () => {
+    try {
+      const st = await invoke<FpcalcStatus>("check_fpcalc_status");
+      setFpcalcStatus(st);
+      return st;
+    } catch {
+      return { available: false, path: null };
+    }
+  }, []);
+
+  const persistCredentials = useCallback(async (nextDiscogs: string, nextAcoustid: string) => {
+    try {
+      await invoke("save_credentials", {
+        creds: { discogsToken: nextDiscogs, acoustidApiKey: nextAcoustid },
+      });
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const testDiscogs = useCallback(async () => {
+    if (!discogsToken.trim() || testingDiscogs) return;
+    setTestingDiscogs(true);
+    setDiscogsTestMsg(null);
+    try {
+      const username = await invoke<string>("test_discogs_token", { token: discogsToken });
+      setDiscogsTestMsg({ ok: true, text: `Connected as ${username}` });
+    } catch (e) {
+      setDiscogsTestMsg({ ok: false, text: String(e) });
+    } finally {
+      setTestingDiscogs(false);
+    }
+  }, [discogsToken, testingDiscogs]);
+
+  const checkForUpdates = useCallback(
+    async (userInitiated: boolean) => {
+      if (checkingUpdates) return;
+      if (!userInitiated) {
+        if (!autoCheckUpdates) return;
+        const last = Number(localStorage.getItem(LAST_UPDATE_CHECK_KEY) || "0");
+        if (last > 0 && Date.now() - last < 24 * 60 * 60 * 1000) return;
+      }
+      setCheckingUpdates(true);
+      try {
+        const res = await invoke<UpdateCheckResult>("check_for_updates");
+        if (res.currentVersion) setCurrentVersion(res.currentVersion);
+        if (res.status === "available" && res.update) {
+          localStorage.setItem(LAST_UPDATE_CHECK_KEY, String(Date.now()));
+          setAvailableUpdate(res.update);
+        } else if (res.status === "upToDate") {
+          localStorage.setItem(LAST_UPDATE_CHECK_KEY, String(Date.now()));
+          if (userInitiated) {
+            notify(res.message || `TagCraft ${res.currentVersion} is up to date`);
+          }
+        } else if (userInitiated) {
+          notify(res.message || "Could not check for updates", true);
+        }
+      } catch {
+        if (userInitiated) notify("Could not reach GitHub Releases", true);
+      } finally {
+        setCheckingUpdates(false);
+      }
+    },
+    [autoCheckUpdates, checkingUpdates, notify]
+  );
+
+  // Initial load of saved credentials, fpcalc status & silent update check
+  useEffect(() => {
+    (async () => {
+      try {
+        const creds = await invoke<StoredCredentials>("get_credentials");
+        setDiscogsToken(creds.discogsToken || "");
+        setAcoustidApiKey(creds.acoustidApiKey || "");
+        const fp = await refreshFpcalcStatus();
+        setOptions((prev) => ({
+          ...prev,
+          useDiscogs: Boolean(creds.discogsToken),
+          useAcoustid: Boolean(creds.acoustidApiKey) && fp.available,
+        }));
+      } catch {
+        // Ignore on startup
+      }
+      checkForUpdates(false);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Derived counters
@@ -431,6 +546,55 @@ export default function App() {
     [tracks, options, notify]
   );
 
+  const lookupFingerprint = useCallback(
+    async (trackId: string) => {
+      const target = tracks.find((t) => t.id === trackId);
+      if (!target) return;
+      setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, status: { kind: "searching" } } : t)));
+      try {
+        const res = await invoke<TrackLookupResult>("lookup_fingerprint_track", {
+          input: {
+            id: target.id,
+            path: target.path,
+            fileBaseName: target.fileBaseName,
+            duration: target.properties.duration,
+            current: target.draft,
+            customQuery: null,
+          },
+          options,
+        });
+        setTracks((prev) =>
+          prev.map((t) => {
+            if (t.id !== trackId) return t;
+            if (res.bestCandidate && res.enrichedMetadata) {
+              notify("Fingerprint match applied");
+              return {
+                ...t,
+                candidates: res.allCandidates,
+                selectedCandidateId: res.bestCandidate.id,
+                status: {
+                  kind: "matched",
+                  confidence: res.bestCandidate.score,
+                  source: res.bestCandidate.source,
+                },
+                draft: mergeMetadata(t.draft, res.enrichedMetadata, options.overwriteExistingTags, options.fetchArtwork),
+              };
+            }
+            if (res.errorMessage) {
+              notify(res.errorMessage, true);
+              return { ...t, candidates: res.allCandidates, status: { kind: "error", message: res.errorMessage } };
+            }
+            notify("No AcoustID fingerprint match found", true);
+            return { ...t, candidates: res.allCandidates, status: { kind: "notFound" } };
+          })
+        );
+      } catch (e) {
+        notify(String(e), true);
+      }
+    },
+    [tracks, options, notify]
+  );
+
   const pickCandidate = useCallback(async (track: TrackState, cand: SearchCandidate) => {
     setTracks((prev) =>
       prev.map((t) =>
@@ -724,9 +888,13 @@ export default function App() {
       <header className="toolbar">
         <div className="toolbar-row">
           <div className="brand-mark">
-            <div className="brand-dot">
-              <Tag size={13} />
-            </div>
+            <img
+              src={appIconUrl}
+              alt="TagCraft"
+              width={22}
+              height={22}
+              style={{ borderRadius: 5, display: "block", boxShadow: "0 1px 4px rgba(0,0,0,0.35)" }}
+            />
             <span>TagCraft</span>
           </div>
 
@@ -818,8 +986,22 @@ export default function App() {
                       <SlidersHorizontal size={13} />
                     </button>
                     {showSettings && (
-                      <div className="popover-menu" style={{ width: 295, padding: 10 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12.5, padding: "4px 8px 8px" }}>Auto-Tag Settings</div>
+                      <div className="popover-menu" style={{ width: 340, maxHeight: 520, overflowY: "auto", padding: 12 }}>
+                        <div style={{ fontWeight: 600, fontSize: 12.5, padding: "2px 4px 8px" }}>Auto-Tag Settings</div>
+
+                        <div className="settings-row" style={{ gap: 8 }}>
+                          <span>Search mode</span>
+                          <select
+                            className="field-input"
+                            style={{ width: 168, padding: "3px 6px", fontSize: 11.5 }}
+                            value={options.searchMode}
+                            onChange={(e) => setOptions({ ...options, searchMode: e.target.value as SearchMode })}
+                          >
+                            <option value="albumFirst">Auto (Album-First)</option>
+                            <option value="trackByTrack">Track-by-Track</option>
+                          </select>
+                        </div>
+
                         <label className="settings-row">
                           <span>Overwrite existing tags</span>
                           <input
@@ -837,8 +1019,9 @@ export default function App() {
                           />
                         </label>
                         <div className="menu-sep" />
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>Metadata Sources</div>
                         <label className="settings-row">
-                          <span>iTunes / Apple Music (global + Cyrillic)</span>
+                          <span>iTunes / Apple Music</span>
                           <input
                             type="checkbox"
                             checked={options.useItunes}
@@ -861,6 +1044,99 @@ export default function App() {
                             onChange={(e) => setOptions({ ...options, useMusicbrainzFallback: e.target.checked })}
                           />
                         </label>
+                        <label className="settings-row">
+                          <span>Discogs (vinyl, electronic, labels)</span>
+                          <input
+                            type="checkbox"
+                            checked={options.useDiscogs}
+                            onChange={(e) => setOptions({ ...options, useDiscogs: e.target.checked })}
+                          />
+                        </label>
+                        <label className="settings-row">
+                          <span>AcoustID / Chromaprint</span>
+                          <input
+                            type="checkbox"
+                            checked={options.useAcoustid}
+                            onChange={(e) => setOptions({ ...options, useAcoustid: e.target.checked })}
+                          />
+                        </label>
+                        <div className="menu-sep" />
+
+                        <div style={{ padding: "4px 4px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-sec)" }}>
+                            <span>Discogs Personal Access Token</span>
+                            <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>
+                              Get Token
+                            </a>
+                          </div>
+                          <div style={{ display: "flex", gap: 5 }}>
+                            <input
+                              type="password"
+                              className="field-input"
+                              placeholder="Optional token"
+                              style={{ flex: 1, fontSize: 11.5, padding: "4px 7px" }}
+                              value={discogsToken}
+                              onChange={(e) => {
+                                const v = e.target.value;
+                                setDiscogsToken(v);
+                                setDiscogsTestMsg(null);
+                                persistCredentials(v, acoustidApiKey);
+                              }}
+                            />
+                            <button
+                              className="btn"
+                              style={{ padding: "3px 9px", fontSize: 11 }}
+                              disabled={!discogsToken.trim() || testingDiscogs}
+                              onClick={testDiscogs}
+                            >
+                              {testingDiscogs ? <Loader2 size={11} className="spin" /> : "Test"}
+                            </button>
+                          </div>
+                          {discogsTestMsg && (
+                            <div style={{ fontSize: 10.5, color: discogsTestMsg.ok ? "var(--success)" : "var(--danger)" }}>
+                              {discogsTestMsg.text}
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ padding: "4px 4px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-sec)" }}>
+                            <span>AcoustID API Key</span>
+                            <a href="https://acoustid.org/new-application" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>
+                              acoustid.org
+                            </a>
+                          </div>
+                          <input
+                            type="password"
+                            className="field-input"
+                            placeholder="Optional API key"
+                            style={{ fontSize: 11.5, padding: "4px 7px" }}
+                            value={acoustidApiKey}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setAcoustidApiKey(v);
+                              persistCredentials(discogsToken, v);
+                            }}
+                          />
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-sec)", gap: 6 }}>
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {fpcalcStatus.available ? (
+                                <>fpcalc: {fpcalcStatus.path}</>
+                              ) : (
+                                <>
+                                  fpcalc not found ·{" "}
+                                  <a href="https://acoustid.org/chromaprint" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>
+                                    Chromaprint
+                                  </a>
+                                </>
+                              )}
+                            </span>
+                            <button className="btn btn-icon" style={{ padding: 3 }} onClick={refreshFpcalcStatus} title="Re-check fpcalc">
+                              <RefreshCw size={10} />
+                            </button>
+                          </div>
+                        </div>
+
                         <div className="menu-sep" />
                         <div className="settings-row">
                           <span>Concurrent threads</span>
@@ -874,6 +1150,33 @@ export default function App() {
                             className="field-input"
                             style={{ width: 58, textAlign: "center", padding: "3px 5px" }}
                           />
+                        </div>
+
+                        <div className="menu-sep" />
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>Updates</div>
+                        <label className="settings-row">
+                          <span>Check automatically on launch</span>
+                          <input
+                            type="checkbox"
+                            checked={autoCheckUpdates}
+                            onChange={(e) => {
+                              const next = e.target.checked;
+                              setAutoCheckUpdates(next);
+                              localStorage.setItem(AUTO_UPDATE_KEY, String(next));
+                            }}
+                          />
+                        </label>
+                        <div className="settings-row" style={{ paddingTop: 4 }}>
+                          <button
+                            className="btn"
+                            style={{ padding: "4px 9px", fontSize: 11 }}
+                            disabled={checkingUpdates}
+                            onClick={() => checkForUpdates(true)}
+                          >
+                            {checkingUpdates ? <Loader2 size={11} className="spin" /> : null}
+                            Check for Updates
+                          </button>
+                          <span style={{ fontSize: 10.5, color: "var(--text-ter)" }}>v{currentVersion}</span>
                         </div>
                       </div>
                     )}
@@ -901,6 +1204,44 @@ export default function App() {
             </>
           )}
         </div>
+
+        {availableUpdate && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              padding: "7px 14px",
+              background: "rgba(99, 102, 241, 0.14)",
+              borderBottom: "1px solid var(--hairline)",
+              fontSize: 12,
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <strong>TagCraft {availableUpdate.version}</strong> is available (current: v{currentVersion})
+              {availableUpdate.notes && (
+                <span style={{ color: "var(--text-sec)", marginLeft: 8 }}>
+                  — {availableUpdate.notes.split("\n")[0].replace(/^[-*]\s*/, "")}
+                </span>
+              )}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+              <a
+                href={availableUpdate.releaseUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary"
+                style={{ padding: "3px 10px", fontSize: 11.5, textDecoration: "none" }}
+              >
+                <ExternalLink size={11} /> Open Release Page
+              </a>
+              <button className="btn btn-icon" style={{ padding: 3 }} onClick={() => setAvailableUpdate(null)} title="Dismiss">
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+        )}
 
         {tracks.length > 0 && (
           <div className="toolbar-filters">
@@ -930,9 +1271,20 @@ export default function App() {
       {tracks.length === 0 ? (
         <main className="empty-zone">
           <div className={`drop-card ${isDragOver ? "drag-over" : ""}`}>
-            <div className="drop-emblem">
-              <Sparkles size={32} />
-            </div>
+            <img
+              src={appIconUrl}
+              alt="TagCraft"
+              width={80}
+              height={80}
+              style={{
+                borderRadius: 18,
+                display: "block",
+                boxShadow: "0 10px 26px rgba(0,0,0,0.35)",
+                border: isDragOver ? "2px solid var(--accent)" : "1px solid rgba(255,255,255,0.12)",
+                transition: "transform 0.2s ease",
+                transform: isDragOver ? "scale(1.06)" : "scale(1)",
+              }}
+            />
             <div>
               <h1 style={{ fontSize: 21, fontWeight: 650, letterSpacing: "-0.02em", marginBottom: 8 }}>
                 {isDragOver ? "Drop to load tracks" : "Drop tracks or folders here"}
@@ -1142,6 +1494,13 @@ export default function App() {
                           >
                             <Search size={13} />
                           </button>
+                          <button
+                            className="btn btn-icon"
+                            title="Fingerprint Lookup (AcoustID)"
+                            onClick={() => lookupFingerprint(singleSelected.id)}
+                          >
+                            <AudioWaveform size={13} />
+                          </button>
                           {diff.size > 0 && (
                             <button className="btn btn-icon" title="Revert changes" onClick={() => revertTracks(new Set([singleSelected.id]))}>
                               <RotateCcw size={13} />
@@ -1205,6 +1564,11 @@ export default function App() {
                           <FieldInput label="Of" value={singleSelected.draft.trackTotal} modified={diff.has("trackTotal")} onChange={(v) => updateSingleField(singleSelected.id, "trackTotal", v)} />
                           <FieldInput label="Disc" value={singleSelected.draft.discNumber} modified={diff.has("discNumber")} onChange={(v) => updateSingleField(singleSelected.id, "discNumber", v)} />
                           <FieldInput label="BPM" value={singleSelected.draft.bpm} modified={diff.has("bpm")} onChange={(v) => updateSingleField(singleSelected.id, "bpm", v)} />
+                        </div>
+
+                        <div className="grid-2">
+                          <FieldInput label="Label" value={singleSelected.draft.label || ""} modified={diff.has("label")} onChange={(v) => updateSingleField(singleSelected.id, "label", v)} />
+                          <FieldInput label="Catalog #" value={singleSelected.draft.catalogNumber || ""} modified={diff.has("catalogNumber")} onChange={(v) => updateSingleField(singleSelected.id, "catalogNumber", v)} />
                         </div>
 
                         <FieldInput label="Composer" value={singleSelected.draft.composer} modified={diff.has("composer")} onChange={(v) => updateSingleField(singleSelected.id, "composer", v)} />

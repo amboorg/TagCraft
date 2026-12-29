@@ -38,6 +38,12 @@ public enum MP4Codec {
             let children = parseAtoms(in: data, range: item.payloadStart..<item.end)
             if item.typeString == "----" {
                 if isFreeform(children, named: "ISRC", in: data) { meta.isrc = joinedText(children, in: data) }
+                else if isFreeform(children, named: "LABEL", in: data) || isFreeform(children, named: "PUBLISHER", in: data) {
+                    if meta.label.isEmpty { meta.label = joinedText(children, in: data) }
+                }
+                else if isFreeform(children, named: "CATALOGNUMBER", in: data) {
+                    meta.catalogNumber = joinedText(children, in: data)
+                }
                 continue
             }
             guard let dataAtom = children.first(where: { $0.typeString == "data" }),
@@ -267,21 +273,31 @@ public enum MP4Codec {
             replace([Array("tmpo".utf8)], with: bpm > 0 ? raw : nil)
         }
 
-        if changedFields.contains(.isrc) {
+        func setFreeform(_ name: String, value: String) {
             let index = items.firstIndex {
                 $0.type == Array("----".utf8)
-                    && isFreeform(parseAtoms(in: $0.raw, range: 8..<$0.raw.count), named: "ISRC", in: $0.raw)
+                    && isFreeform(parseAtoms(in: $0.raw, range: 8..<$0.raw.count), named: name, in: $0.raw)
             }
-            let atoms = textAtoms(metadata.isrc, replacing: index.map { items[$0].raw })
+            let atoms = textAtoms(value, replacing: index.map { items[$0].raw })
             if let index { items.remove(at: index) }
             if let atoms {
                 let flags = Data([0, 0, 0, 0])
                 var payload = wrapAtom(type: Array("mean".utf8), payload: flags + Data("com.apple.iTunes".utf8))
-                payload.append(wrapAtom(type: Array("name".utf8), payload: flags + Data("ISRC".utf8)))
+                payload.append(wrapAtom(type: Array("name".utf8), payload: flags + Data(name.utf8)))
                 payload.append(atoms)
                 let raw = wrapAtom(type: Array("----".utf8), payload: payload)
                 items.insert((Array("----".utf8), raw), at: index ?? items.count)
             }
+        }
+
+        if changedFields.contains(.isrc) {
+            setFreeform("ISRC", value: metadata.isrc)
+        }
+        if changedFields.contains(.label) {
+            setFreeform("LABEL", value: metadata.label)
+        }
+        if changedFields.contains(.catalogNumber) {
+            setFreeform("CATALOGNUMBER", value: metadata.catalogNumber)
         }
 
         if changedFields.contains(.artwork) {

@@ -52,45 +52,56 @@ public struct TrackListView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 1) {
-                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
-                            TrackRowView(
-                                index: index + 1,
-                                track: track,
-                                isSelected: store.selectedIDs.contains(track.id),
-                                isPlaying: store.player.currentTrackID == track.id && store.player.isPlaying,
-                                onSelect: {
-                                    let flags = NSEvent.modifierFlags
-                                    store.handleRowClick(
-                                        trackID: track.id,
-                                        isCommandPressed: flags.contains(.command),
-                                        isShiftPressed: flags.contains(.shift)
-                                    )
-                                },
-                                onTogglePlay: {
-                                    store.player.togglePlay(track: track)
-                                },
-                                onLookupSingle: {
-                                    store.lookupSingleTrack(id: track.id)
-                                },
-                                onRevert: {
-                                    store.revertTracks(ids: [track.id])
-                                },
-                                onRemove: {
-                                    if !store.selectedIDs.contains(track.id) {
-                                        store.selectedIDs = [track.id]
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 1) {
+                            ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
+                                TrackRowView(
+                                    index: index + 1,
+                                    track: track,
+                                    isSelected: store.selectedIDs.contains(track.id),
+                                    isPlaying: store.player.currentTrackID == track.id && store.player.isPlaying,
+                                    isHighlighted: store.highlightedTrackID == track.id,
+                                    onSelect: {
+                                        let flags = NSEvent.modifierFlags
+                                        store.handleRowClick(
+                                            trackID: track.id,
+                                            isCommandPressed: flags.contains(.command),
+                                            isShiftPressed: flags.contains(.shift)
+                                        )
+                                    },
+                                    onTogglePlay: {
+                                        store.player.togglePlay(track: track)
+                                    },
+                                    onLookupSingle: {
+                                        store.lookupSingleTrack(id: track.id)
+                                    },
+                                    onRevert: {
+                                        store.revertTracks(ids: [track.id])
+                                    },
+                                    onRemove: {
+                                        if !store.selectedIDs.contains(track.id) {
+                                            store.selectedIDs = [track.id]
+                                        }
+                                        store.removeSelectedFromList()
+                                    },
+                                    onRevealInFinder: {
+                                        NSWorkspace.shared.activateFileViewerSelecting([track.url])
                                     }
-                                    store.removeSelectedFromList()
-                                },
-                                onRevealInFinder: {
-                                    NSWorkspace.shared.activateFileViewerSelecting([track.url])
-                                }
-                            )
+                                )
+                                .id(track.id)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 8)
+                    }
+                    .onChange(of: store.scrollToTrackNonce) { _, _ in
+                        if let targetID = store.scrollToTrackID {
+                            withAnimation(.easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(targetID, anchor: .center)
+                            }
                         }
                     }
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 8)
                 }
             }
         }
@@ -102,6 +113,7 @@ private struct TrackRowView: View {
     let track: AudioTrack
     let isSelected: Bool
     let isPlaying: Bool
+    let isHighlighted: Bool
     let onSelect: () -> Void
     let onTogglePlay: () -> Void
     let onLookupSingle: () -> Void
@@ -109,27 +121,41 @@ private struct TrackRowView: View {
     let onRemove: () -> Void
     let onRevealInFinder: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isHovered = false
 
     var body: some View {
         let diff = track.modifiedFields
+        let isSolidSelected = isSelected && colorScheme == .dark
+        let primaryColor: Color = isSolidSelected ? .white : .primary
+        let secondaryColor: Color = isSolidSelected ? Color.white.opacity(0.82) : .secondary
+        let tertiaryColor: Color = isSolidSelected ? Color.white.opacity(0.66) : Color.secondary.opacity(0.65)
+        let modifiedColor: Color = isSolidSelected ? .white : TC.accent
 
         HStack(spacing: 10) {
-            // Index or Play button on hover
+            // Index, Speaker (when playing), or Play/Pause on hover
             ZStack {
-                if isHovered || isPlaying {
+                if isHovered {
                     Button(action: onTogglePlay) {
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 11))
-                            .foregroundStyle(isPlaying ? TC.accent : .primary)
+                            .foregroundStyle(isSolidSelected ? .white : (isPlaying ? TC.accent : .primary))
                             .frame(width: 24, height: 24)
-                            .background(Circle().fill(isPlaying ? TC.accentSoft : TC.surfaceHover))
+                            .background(Circle().fill(isSolidSelected ? Color.white.opacity(0.18) : (isPlaying ? TC.accentSoft : TC.surfaceHover)))
+                    }
+                    .buttonStyle(.plain)
+                } else if isPlaying {
+                    Button(action: onTogglePlay) {
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(isSolidSelected ? .white : TC.accent)
+                            .frame(width: 24, height: 24)
                     }
                     .buttonStyle(.plain)
                 } else {
                     Text("\(index)")
                         .font(.system(size: 11.5, design: .rounded))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(tertiaryColor)
                         .monospacedDigit()
                 }
             }
@@ -137,13 +163,18 @@ private struct TrackRowView: View {
 
             // Artwork thumbnail + modified sparkle dot
             ZStack(alignment: .topTrailing) {
-                ArtworkImageView(artwork: track.draft.artwork, size: 38, cornerRadius: 7)
+                ArtworkImageView(
+                    artwork: track.draft.artwork,
+                    size: 36,
+                    cornerRadius: 6,
+                    onDarkSelection: isSolidSelected
+                )
 
                 if diff.contains(.artwork) {
                     Circle()
                         .fill(TC.success)
                         .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+                        .overlay(Circle().stroke(isSolidSelected ? TC.accent : Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                         .offset(x: 2, y: -2)
                 }
             }
@@ -152,19 +183,19 @@ private struct TrackRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(track.displayTitle)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(diff.contains(.title) ? TC.accent : .primary)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(diff.contains(.title) ? modifiedColor : primaryColor)
                         .lineLimit(1)
                     if !track.draft.trackNumber.isEmpty {
                         Text("#\(track.draft.trackNumber)")
-                            .font(.system(size: 10, weight: .medium, design: .rounded))
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(tertiaryColor)
                             .monospacedDigit()
                     }
                 }
                 Text(track.draft.artist.isEmpty ? track.fileName : track.draft.artist)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(diff.contains(.artist) ? TC.accent.opacity(0.85) : .secondary)
+                    .foregroundStyle(diff.contains(.artist) ? modifiedColor.opacity(0.9) : secondaryColor)
                     .lineLimit(1)
             }
             .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
@@ -172,7 +203,7 @@ private struct TrackRowView: View {
             // Album
             Text(track.draft.album.isEmpty ? "—" : track.draft.album)
                 .font(.system(size: 12))
-                .foregroundStyle(diff.contains(.album) ? TC.accent : (track.draft.album.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
+                .foregroundStyle(diff.contains(.album) ? modifiedColor : (track.draft.album.isEmpty ? tertiaryColor : secondaryColor))
                 .lineLimit(1)
                 .frame(width: 130, alignment: .leading)
 
@@ -180,43 +211,55 @@ private struct TrackRowView: View {
             Text(track.draft.year.isEmpty ? "—" : track.draft.year)
                 .font(.system(size: 12))
                 .monospacedDigit()
-                .foregroundStyle(diff.contains(.year) ? TC.accent : (track.draft.year.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
+                .foregroundStyle(diff.contains(.year) ? modifiedColor : (track.draft.year.isEmpty ? tertiaryColor : secondaryColor))
                 .lineLimit(1)
                 .frame(width: 46, alignment: .leading)
 
             // Genre
             Text(track.draft.genre.isEmpty ? "—" : track.draft.genre)
                 .font(.system(size: 11.5))
-                .foregroundStyle(diff.contains(.genre) ? TC.accent : (track.draft.genre.isEmpty ? Color.secondary.opacity(0.45) : .secondary))
+                .foregroundStyle(diff.contains(.genre) ? modifiedColor : (track.draft.genre.isEmpty ? tertiaryColor : secondaryColor))
                 .lineLimit(1)
                 .frame(width: 86, alignment: .leading)
 
             // Format & Duration
             VStack(alignment: .trailing, spacing: 2) {
                 Text(track.properties.formattedDuration)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.5, weight: .medium))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(secondaryColor)
                 Text(track.format.rawValue)
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(tertiaryColor)
             }
             .frame(width: 62, alignment: .trailing)
 
-            // Lookup / Change Status Pill
-            statusBadge
+            // Lookup / Change Status
+            statusBadge(isSolidSelected: isSolidSelected)
                 .frame(width: 118, alignment: .trailing)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? TC.surfaceSelected : (isHovered ? TC.surfaceHover : Color.clear))
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                    isSolidSelected
+                        ? TC.accent
+                        : (isHighlighted
+                            ? TC.accent.opacity(0.24)
+                            : (isSelected ? TC.surfaceSelected : (isHovered ? TC.surfaceHover : Color.clear)))
+                )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .stroke(isSelected ? TC.accent.opacity(0.32) : Color.clear, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(
+                    isHighlighted && !isSolidSelected
+                        ? TC.accent.opacity(0.75)
+                        : Color.clear,
+                    lineWidth: 1.5
+                )
         )
+        .animation(.easeInOut(duration: 0.2), value: isHighlighted)
         .contentShape(Rectangle())
         .onHover { hovering in
             isHovered = hovering
@@ -253,7 +296,7 @@ private struct TrackRowView: View {
     }
 
     @ViewBuilder
-    private var statusBadge: some View {
+    private func statusBadge(isSolidSelected: Bool) -> some View {
         switch track.status {
         case .searching:
             HStack(spacing: 5) {
@@ -262,19 +305,19 @@ private struct TrackRowView: View {
                     .scaleEffect(0.65)
                 Text("Searching…", comment: "Row status while searching online metadata")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(TC.accent)
+                    .foregroundStyle(isSolidSelected ? .white : TC.accent)
                     .lineLimit(1)
             }
         case .matched(let confidence, let source):
             let pct = Int((confidence * 100).rounded())
-            let color: Color = pct >= 80 ? TC.success : (pct >= 62 ? TC.warning : .secondary)
+            let color: Color = isSolidSelected ? .white : (pct >= 80 ? TC.success : (pct >= 62 ? TC.warning : .secondary))
             HStack(spacing: 4) {
                 if track.hasChanges {
                     Circle().fill(color).frame(width: 6, height: 6)
                 } else {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(TC.success)
+                        .foregroundStyle(isSolidSelected ? .white : TC.success)
                 }
                 Text("\(source.rawValue) \(pct)%")
                     .font(.system(size: 10.5, weight: .semibold))
@@ -283,43 +326,40 @@ private struct TrackRowView: View {
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(Capsule().fill(color.opacity(0.12)))
+            .background(Capsule().fill(isSolidSelected ? Color.white.opacity(0.18) : color.opacity(0.12)))
         case .notFound:
             Text("Not Found", comment: "Row status when online lookup found no match")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(TC.danger)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isSolidSelected ? Color.white.opacity(0.92) : .secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(TC.danger.opacity(0.11)))
         case .error:
             Text("Error", comment: "Row status when an error occurred")
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(TC.danger)
+                .foregroundStyle(isSolidSelected ? .white : TC.danger)
                 .lineLimit(1)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(TC.danger.opacity(0.11)))
+                .background(Capsule().fill(isSolidSelected ? Color.white.opacity(0.18) : TC.danger.opacity(0.11)))
         case .idle:
             if track.saveError != nil {
                 Text("Save Error", comment: "Row status when saving tags to disk failed")
                     .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(TC.danger)
+                    .foregroundStyle(isSolidSelected ? .white : TC.danger)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
             } else if track.hasChanges {
                 HStack(spacing: 4) {
-                    Circle().fill(TC.accent).frame(width: 6, height: 6)
+                    Circle().fill(isSolidSelected ? .white : TC.accent).frame(width: 6, height: 6)
                     Text("Modified", comment: "Row status when track has unsaved changes")
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(TC.accent)
+                        .foregroundStyle(isSolidSelected ? .white : TC.accent)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(TC.accentSoft))
+                .background(Capsule().fill(isSolidSelected ? Color.white.opacity(0.18) : TC.accentSoft))
             } else if track.lastSavedDate != nil {
                 HStack(spacing: 3) {
                     Image(systemName: "checkmark.circle.fill")
@@ -328,11 +368,11 @@ private struct TrackRowView: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .lineLimit(1)
                 }
-                .foregroundStyle(TC.success)
+                .foregroundStyle(isSolidSelected ? .white : TC.success)
             } else {
                 Text("Ready", comment: "Row status when track is loaded with no pending changes")
                     .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(isSolidSelected ? Color.white.opacity(0.75) : .secondary.opacity(0.75))
                     .lineLimit(1)
             }
         }

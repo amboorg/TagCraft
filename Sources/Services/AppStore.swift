@@ -65,6 +65,12 @@ public final class AppStore {
     public let player = AudioPlayerService()
     public let updater = UpdateChecker()
 
+    // Track list scroll & highlight bridge (e.g. clicking track info in Audition Bar)
+    public var scrollToTrackID: UUID? = nil
+    public var scrollToTrackNonce: Int = 0
+    public var highlightedTrackID: UUID? = nil
+    private var highlightClearTask: Task<Void, Never>? = nil
+
     // Provider credentials (stored in Keychain) & fpcalc detection
     public var discogsToken: String = ""
     public var acoustIDAPIKey: String = ""
@@ -182,6 +188,84 @@ public final class AppStore {
     public var playingTrack: AudioTrack? {
         guard let id = player.currentTrackID else { return nil }
         return tracks.first { $0.id == id }
+    }
+
+    public var activeAuditionTrack: AudioTrack? {
+        playingTrack ?? singleSelectedTrack ?? tracks.first
+    }
+
+    private var navigationTrackList: [AudioTrack] {
+        let visible = filteredTracks
+        if let active = activeAuditionTrack, visible.contains(where: { $0.id == active.id }) {
+            return visible
+        }
+        return tracks
+    }
+
+    public var canPlayPrevious: Bool {
+        let list = navigationTrackList
+        guard !list.isEmpty else { return false }
+        guard let active = activeAuditionTrack,
+              let idx = list.firstIndex(where: { $0.id == active.id }) else {
+            return false
+        }
+        return idx > 0 || (player.currentTrackID == active.id && player.currentTime > 1.5)
+    }
+
+    public var canPlayNext: Bool {
+        let list = navigationTrackList
+        guard !list.isEmpty else { return false }
+        guard let active = activeAuditionTrack,
+              let idx = list.firstIndex(where: { $0.id == active.id }) else {
+            return false
+        }
+        return idx + 1 < list.count
+    }
+
+    public func playAdjacentTrack(delta: Int) {
+        let list = navigationTrackList
+        guard !list.isEmpty else { return }
+        let currentID = activeAuditionTrack?.id
+        let currentIdx = currentID.flatMap { id in list.firstIndex(where: { $0.id == id }) } ?? 0
+
+        if delta < 0 && currentIdx == 0 {
+            if player.currentTrackID == list[0].id {
+                player.seek(to: 0)
+            } else {
+                player.play(track: list[0])
+            }
+            return
+        }
+
+        let targetIdx = currentIdx + delta
+        guard list.indices.contains(targetIdx) else { return }
+        let target = list[targetIdx]
+        selectedIDs = [target.id]
+        lastClickedID = target.id
+        scrollToTrackID = target.id
+        scrollToTrackNonce += 1
+        player.play(track: target)
+    }
+
+    public func revealTrackInList(_ trackID: UUID) {
+        guard tracks.contains(where: { $0.id == trackID }) else { return }
+        if !filteredTracks.contains(where: { $0.id == trackID }) {
+            activeFilter = .all
+            searchQuery = ""
+        }
+        selectedIDs = [trackID]
+        lastClickedID = trackID
+        scrollToTrackID = trackID
+        scrollToTrackNonce += 1
+        highlightedTrackID = trackID
+
+        highlightClearTask?.cancel()
+        highlightClearTask = Task {
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if !Task.isCancelled && highlightedTrackID == trackID {
+                highlightedTrackID = nil
+            }
+        }
     }
 
     // MARK: - Toast Notification

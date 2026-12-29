@@ -96,9 +96,14 @@ public struct MainWindowView: View {
             return .ignored
         }
         .onKeyPress(.space) {
-            if !isEditingTextField(), let track = store.singleSelectedTrack ?? store.playingTrack {
-                store.player.togglePlay(track: track)
-                return .handled
+            if !isEditingTextField() {
+                if store.player.isPlaying, let playing = store.playingTrack {
+                    store.player.togglePlay(track: playing)
+                    return .handled
+                } else if let track = store.singleSelectedTrack ?? store.playingTrack ?? store.tracks.first {
+                    store.player.togglePlay(track: track)
+                    return .handled
+                }
             }
             return .ignored
         }

@@ -360,13 +360,13 @@ public struct InspectorView: View {
     private func artworkCard(artwork: ArtworkData?, isModified: Bool, targetIDs: Set<UUID>) -> some View {
         VStack(spacing: 10) {
             ZStack {
-                ArtworkImageView(artwork: artwork, size: 224, cornerRadius: 14)
-                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+                ArtworkImageView(artwork: artwork, size: 212, cornerRadius: 12)
+                    .shadow(color: artwork != nil ? .black.opacity(0.16) : .clear, radius: 12, y: 5)
 
                 if isArtworkDropTargeted {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .fill(TC.accent.opacity(0.28))
-                        .frame(width: 224, height: 224)
+                        .frame(width: 212, height: 212)
                         .overlay(
                             VStack(spacing: 6) {
                                 Image(systemName: "photo.badge.plus")
@@ -460,8 +460,8 @@ public struct InspectorView: View {
                 }
             }
 
-            VStack(spacing: 4) {
-                ForEach(shown) { cand in
+            VStack(spacing: 0) {
+                ForEach(Array(shown.enumerated()), id: \.element.id) { idx, cand in
                     let isCurrent = track.selectedCandidateID == cand.id
                     Button {
                         store.selectCandidate(cand, for: track.id)
@@ -474,12 +474,12 @@ public struct InspectorView: View {
                                     Color.primary.opacity(0.06)
                                 }
                             }
-                            .frame(width: 30, height: 30)
+                            .frame(width: 32, height: 32)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(cand.metadata.title)
-                                    .font(.system(size: 11.5, weight: .medium))
+                                    .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Text([cand.metadata.artist, cand.metadata.album, cand.metadata.year].filter { !$0.isEmpty }.joined(separator: " · "))
@@ -490,28 +490,35 @@ public struct InspectorView: View {
                             Spacer()
                             VStack(alignment: .trailing, spacing: 1) {
                                 Text("\(cand.confidencePercent)%")
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundStyle(isCurrent ? TC.accent : .secondary)
                                 Text(cand.source.rawValue)
-                                    .font(.system(size: 9))
+                                    .font(.system(size: 9.5))
                                     .foregroundStyle(.tertiary)
                             }
                         }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isCurrent ? TC.accentSoft : TC.surfaceSubtle)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(isCurrent ? TC.accent.opacity(0.45) : TC.hairline, lineWidth: 0.8)
-                        )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(isCurrent ? TC.accentSoft : Color.clear)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+
+                    if idx + 1 < shown.count {
+                        Divider().opacity(0.5)
+                    }
                 }
             }
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(TC.surfaceSubtle)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(TC.hairline, lineWidth: 0.8)
+            )
         }
     }
 

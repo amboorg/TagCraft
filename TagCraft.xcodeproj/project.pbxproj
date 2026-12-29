@@ -30,6 +30,7 @@
 		A89DBC67F3AC80639205B857 /* AudioTrack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F2C98A029BC86D8141DDC5 /* AudioTrack.swift */; };
 		A8E3E91634AFEA4940C06F68 /* FLACCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B27F7E1D695DE85C6FADD2C /* FLACCodec.swift */; };
 		A9C2FD347CF072171ED2601A /* AutoTagSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 316000A0E55CA04E8D73529C /* AutoTagSettingsView.swift */; };
+		AA1768459AD9DA71112D4CCE /* WaveformService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90271E77C0BF98AD8BD86F5D /* WaveformService.swift */; };
 		AAF75FE86CAB95B8BCB919F4 /* MetadataMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */; };
 		AE4819FA1CCC1C32FA5D737A /* CoverGallerySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9C661D3B04A59E87FE2D0BC /* CoverGallerySheet.swift */; };
 		AEA9076DAD1C30A9BCEFE416 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */; };
@@ -81,6 +82,7 @@
 		888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumConsensusTests.swift; sourceTree = "<group>"; };
 		8BEDCDEEE3DBFC5B4F463554 /* TagCraftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TagCraftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F7B131283D73C5F9B5A2CAB /* OggCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OggCodec.swift; sourceTree = "<group>"; };
+		90271E77C0BF98AD8BD86F5D /* WaveformService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformService.swift; sourceTree = "<group>"; };
 		92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
 		999C44E8B9FF150AE2635F2E /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		9D3F7677E6C05945B7227513 /* ID3Codec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID3Codec.swift; sourceTree = "<group>"; };
@@ -114,6 +116,7 @@
 				EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */,
 				92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */,
 				37FBC42609870BE02B299A7E /* UpdateChecker.swift */,
+				90271E77C0BF98AD8BD86F5D /* WaveformService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -355,6 +358,7 @@
 				18E1B317B2224C62EAECF7E9 /* TopToolbarView.swift in Sources */,
 				A4370E987C266647C3469EBC /* TrackListView.swift in Sources */,
 				7D07D48EBBCAA89001658C9C /* UpdateChecker.swift in Sources */,
+				AA1768459AD9DA71112D4CCE /* WaveformService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

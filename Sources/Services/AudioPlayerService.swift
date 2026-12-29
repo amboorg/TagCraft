@@ -5,13 +5,31 @@ import Observation
 @MainActor
 @Observable
 public final class AudioPlayerService {
+    private static let volumeKey = "tagcraft.player.volume"
+    private static let mutedKey = "tagcraft.player.muted"
+
     public var currentTrackID: UUID? = nil
     public var isPlaying: Bool = false
     public var currentTime: TimeInterval = 0
     public var duration: TimeInterval = 0
-    public var volume: Float = 0.85 {
+    public var isMuted: Bool {
         didSet {
-            player?.volume = volume
+            UserDefaults.standard.set(isMuted, forKey: Self.mutedKey)
+            applyVolume()
+        }
+    }
+    public var volume: Float {
+        didSet {
+            let clamped = max(0, min(1, volume))
+            if clamped != volume {
+                volume = clamped
+                return
+            }
+            if clamped > 0 && isMuted {
+                isMuted = false
+            }
+            UserDefaults.standard.set(clamped, forKey: Self.volumeKey)
+            applyVolume()
         }
     }
 
@@ -19,7 +37,30 @@ public final class AudioPlayerService {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
 
-    public init() {}
+    public init() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: Self.volumeKey) != nil {
+            self.volume = max(0, min(1, defaults.float(forKey: Self.volumeKey)))
+        } else {
+            self.volume = 0.85
+        }
+        self.isMuted = defaults.bool(forKey: Self.mutedKey)
+    }
+
+    public func toggleMute() {
+        if isMuted {
+            isMuted = false
+            if volume <= 0.001 {
+                volume = 0.5
+            }
+        } else {
+            isMuted = true
+        }
+    }
+
+    private func applyVolume() {
+        player?.volume = isMuted ? 0 : volume
+    }
 
     public func togglePlay(track: AudioTrack) {
         if currentTrackID == track.id {
@@ -33,17 +74,17 @@ public final class AudioPlayerService {
         }
     }
 
-    public func play(track: AudioTrack) {
+    public func play(track: AudioTrack, startAt: TimeInterval? = nil) {
         stop()
         let item = AVPlayerItem(url: track.url)
         let newPlayer = AVPlayer(playerItem: item)
-        newPlayer.volume = volume
+        newPlayer.volume = isMuted ? 0 : volume
         self.player = newPlayer
         self.currentTrackID = track.id
         self.duration = track.properties.duration
-        self.currentTime = 0
+        self.currentTime = startAt.map { max(0, min($0, track.properties.duration)) } ?? 0
 
-        let interval = CMTime(seconds: 0.2, preferredTimescale: 600)
+        let interval = CMTime(seconds: 0.05, preferredTimescale: 600)
         timeObserver = newPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -66,6 +107,11 @@ public final class AudioPlayerService {
                 self?.currentTime = 0
                 self?.player?.seek(to: .zero)
             }
+        }
+
+        if let startAt, startAt > 0 {
+            let cm = CMTime(seconds: currentTime, preferredTimescale: 600)
+            newPlayer.seek(to: cm, toleranceBefore: .zero, toleranceAfter: .zero)
         }
 
         newPlayer.play()

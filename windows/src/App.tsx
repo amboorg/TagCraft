@@ -27,6 +27,7 @@ import {
   Square,
   Tag,
   Trash2,
+  Volume2,
   Wand2,
   Wrench,
   X,
@@ -58,6 +59,7 @@ import {
   UpdateCheckResult,
 } from "./types";
 import appIconUrl from "./assets/app-icon.png";
+import { WaveformPlayerBar } from "./components/WaveformPlayerBar";
 
 const FORMATS = ["MP3", "FLAC", "M4A", "ALAC", "WAV", "AIFF", "OGG", "OPUS"];
 const AUTO_UPDATE_KEY = "tagcraft_auto_check_updates";
@@ -130,10 +132,33 @@ export default function App() {
 
   // Audio preview player
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem("tagcraft.player.volume");
+      if (saved !== null) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed)) return Math.min(1, Math.max(0, parsed));
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 0.85;
+  });
+  const [isMuted, setIsMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("tagcraft.player.muted") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [highlightedTrackId, setHighlightedTrackId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const listScrollRef = useRef<HTMLDivElement | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const optionsRef = useRef(options);
@@ -680,16 +705,81 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !editing) {
         e.preventDefault();
         setSelectedIds(new Set(filteredTracks.map((t) => t.id)));
-      } else if (e.key === " " && !editing && playingTrack) {
-        e.preventDefault();
-        togglePlay(playingTrack);
+      } else if (e.key === " " && !editing) {
+        const target = isPlaying
+          ? tracks.find((t) => t.id === playingId) ?? playingTrack
+          : singleSelected ?? playingTrack ?? tracks[0] ?? null;
+        if (target) {
+          e.preventDefault();
+          togglePlay(target);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  // Sync audio element volume & persist preference
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.volume = isMuted ? 0 : volume;
+    }
+    try {
+      localStorage.setItem("tagcraft.player.volume", String(volume));
+      localStorage.setItem("tagcraft.player.muted", String(isMuted));
+    } catch {
+      // ignore storage errors
+    }
+  }, [volume, isMuted]);
+
+  // Smooth 60fps playhead updates while playing
+  useEffect(() => {
+    if (!isPlaying) return;
+    let rafId = 0;
+    const tick = () => {
+      const el = audioRef.current;
+      if (el && !el.paused) {
+        setCurrentTime(el.currentTime);
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying]);
+
+  const handleVolumeChange = (nextVol: number) => {
+    const clamped = Math.min(1, Math.max(0, nextVol));
+    setVolume(clamped);
+    if (clamped > 0 && isMuted) {
+      setIsMuted(false);
+    }
+  };
+
+  const handleToggleMute = () => {
+    if (isMuted) {
+      setIsMuted(false);
+      if (volume <= 0.001) {
+        setVolume(0.5);
+      }
+    } else {
+      setIsMuted(true);
+    }
+  };
+
   // Playback
+  const playTrack = (track: TrackState, startAt?: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    pendingSeekRef.current = startAt !== undefined && startAt > 0 ? startAt : null;
+    setPlayingId(track.id);
+    setDuration(track.properties.duration);
+    setCurrentTime(startAt ?? 0);
+    el.src = convertFileSrc(track.path);
+    el.volume = isMuted ? 0 : volume;
+    el.play().catch(() => {});
+    setIsPlaying(true);
+  };
+
   const togglePlay = (track: TrackState) => {
     const el = audioRef.current;
     if (!el) return;
@@ -702,11 +792,82 @@ export default function App() {
         setIsPlaying(true);
       }
     } else {
-      setPlayingId(track.id);
-      el.src = convertFileSrc(track.path);
-      el.play().catch(() => {});
-      setIsPlaying(true);
+      playTrack(track);
     }
+  };
+
+  const seekActiveTrack = (seconds: number) => {
+    if (!playingTrack) return;
+    const el = audioRef.current;
+    if (!el) return;
+    const maxDur = Math.max(0, playingId === playingTrack.id && duration > 0 ? duration : playingTrack.properties.duration);
+    const clamped = Math.min(maxDur, Math.max(0, seconds));
+    if (playingId === playingTrack.id) {
+      el.currentTime = clamped;
+      setCurrentTime(clamped);
+    } else {
+      playTrack(playingTrack, clamped);
+    }
+  };
+
+  const navigationList = useMemo(() => {
+    if (playingTrack && filteredTracks.some((t) => t.id === playingTrack.id)) {
+      return filteredTracks;
+    }
+    return tracks;
+  }, [filteredTracks, tracks, playingTrack]);
+
+  const activeNavIndex = useMemo(() => {
+    if (!playingTrack) return -1;
+    return navigationList.findIndex((t) => t.id === playingTrack.id);
+  }, [navigationList, playingTrack]);
+
+  const canPlayPrevious =
+    activeNavIndex > 0 ||
+    (playingTrack !== null && playingId === playingTrack.id && currentTime > 1.5);
+  const canPlayNext = activeNavIndex >= 0 && activeNavIndex + 1 < navigationList.length;
+
+  const scrollTrackRowIntoView = useCallback((trackId: string) => {
+    window.requestAnimationFrame(() => {
+      const container = listScrollRef.current;
+      if (!container) return;
+      const row = container.querySelector<HTMLElement>(`[data-track-id="${CSS.escape(trackId)}"]`);
+      row?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  }, []);
+
+  const revealTrackInList = useCallback(
+    (trackId: string) => {
+      if (!tracks.some((t) => t.id === trackId)) return;
+      if (!filteredTracks.some((t) => t.id === trackId)) {
+        setActiveFilter("all");
+        setSearchQuery("");
+      }
+      setSelectedIds(new Set([trackId]));
+      setLastClickedId(trackId);
+      setHighlightedTrackId(trackId);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedTrackId((cur) => (cur === trackId ? null : cur));
+      }, 900);
+      scrollTrackRowIntoView(trackId);
+    },
+    [tracks, filteredTracks, scrollTrackRowIntoView]
+  );
+
+  const playAdjacentTrack = (delta: number) => {
+    if (navigationList.length === 0 || activeNavIndex < 0) return;
+    if (delta < 0 && activeNavIndex === 0) {
+      seekActiveTrack(0);
+      return;
+    }
+    const targetIdx = activeNavIndex + delta;
+    if (targetIdx < 0 || targetIdx >= navigationList.length) return;
+    const target = navigationList[targetIdx];
+    setSelectedIds(new Set([target.id]));
+    setLastClickedId(target.id);
+    playTrack(target);
+    scrollTrackRowIntoView(target.id);
   };
 
   // Row selection
@@ -877,7 +1038,17 @@ export default function App() {
       <audio
         ref={audioRef}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          const dur = el.duration || 0;
+          setDuration(dur);
+          if (pendingSeekRef.current !== null) {
+            const target = Math.min(dur > 0 ? dur : pendingSeekRef.current, Math.max(0, pendingSeekRef.current));
+            el.currentTime = target;
+            setCurrentTime(target);
+            pendingSeekRef.current = null;
+          }
+        }}
         onEnded={() => {
           setIsPlaying(false);
           setCurrentTime(0);
@@ -1325,15 +1496,17 @@ export default function App() {
               <span style={{ textAlign: "right" }}>Status</span>
             </div>
 
-            <div className="list-scroll">
+            <div className="list-scroll" ref={listScrollRef}>
               {filteredTracks.map((track, idx) => {
                 const diff = getModifiedFields(track.draft, track.original);
                 const selected = selectedIds.has(track.id);
                 const rowPlaying = playingId === track.id && isPlaying;
+                const rowHighlighted = highlightedTrackId === track.id;
                 return (
                   <div
                     key={track.id}
-                    className={`track-row ${selected ? "selected" : ""}`}
+                    data-track-id={track.id}
+                    className={`track-row ${selected ? "selected" : ""} ${rowHighlighted ? "highlighted" : ""}`}
                     onClick={(e) => handleRowClick(e, track.id)}
                   >
                     <button
@@ -1343,7 +1516,7 @@ export default function App() {
                         togglePlay(track);
                       }}
                     >
-                      {rowPlaying ? <Pause size={12} fill="currentColor" /> : idx + 1}
+                      {rowPlaying ? <Volume2 size={13} /> : idx + 1}
                     </button>
 
                     <div className="art-thumb">
@@ -1631,59 +1804,42 @@ export default function App() {
         </main>
       )}
 
-      {/* Mini Player Bar */}
-      <footer className="player-bar">
-        {playingTrack ? (
-          <>
-            <button className="play-circle" onClick={() => togglePlay(playingTrack)}>
-              {playingId === playingTrack.id && isPlaying ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
-            </button>
-            <div className="art-thumb" style={{ width: 28, height: 28, borderRadius: 5 }}>
-              {playingTrack.draft.artwork ? <img src={playingTrack.draft.artwork.dataUrl} alt="" /> : <Music2 size={12} />}
-            </div>
-            <div style={{ maxWidth: 200, minWidth: 80 }}>
-              <div className="cell-ellipsis" style={{ fontSize: 12, fontWeight: 500 }}>
-                {playingTrack.draft.title || playingTrack.fileBaseName}
-              </div>
-              <div className="cell-ellipsis" style={{ fontSize: 10.5, color: "var(--text-sec)" }}>
-                {playingTrack.draft.artist || "Unknown Artist"}
-              </div>
-            </div>
-            <span style={{ fontSize: 10.5, color: "var(--text-sec)", fontVariantNumeric: "tabular-nums" }}>
-              {formatDuration(playingId === playingTrack.id ? currentTime : 0)}
-            </span>
-            <input
-              type="range"
-              className="scrub"
-              min={0}
-              max={Math.max(1, playingId === playingTrack.id ? duration : playingTrack.properties.duration)}
-              step={0.1}
-              value={playingId === playingTrack.id ? currentTime : 0}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (audioRef.current && playingId === playingTrack.id) {
-                  audioRef.current.currentTime = v;
-                  setCurrentTime(v);
-                }
-              }}
-            />
-            <span style={{ fontSize: 10.5, color: "var(--text-sec)", fontVariantNumeric: "tabular-nums" }}>
-              {formatDuration(playingId === playingTrack.id ? duration : playingTrack.properties.duration)}
-            </span>
-          </>
-        ) : (
-          <span style={{ color: "var(--text-sec)", fontSize: 11.5 }}>Ready — drop tracks into the window</span>
-        )}
-        <div className="spacer" />
-        {toast ? (
-          <span className={`toast ${toast.isError ? "error" : ""}`}>{toast.text}</span>
-        ) : tracks.length > 0 ? (
-          <span style={{ color: "var(--text-sec)", fontSize: 11.5 }}>
-            Tracks: {tracks.length}
-            {modifiedCount > 0 ? ` · Modified: ${modifiedCount}` : ""}
-          </span>
-        ) : null}
-      </footer>
+      {/* Audition Bar with Interactive Waveform */}
+      <WaveformPlayerBar
+        track={
+          playingTrack
+            ? {
+                id: playingTrack.id,
+                path: playingTrack.path,
+                title: playingTrack.draft.title || playingTrack.fileBaseName,
+                artist: playingTrack.draft.artist || "Unknown Artist",
+                duration: playingTrack.properties.duration,
+                fileSizeBytes: playingTrack.properties.fileSizeBytes,
+                artworkDataUrl: playingTrack.draft.artwork?.dataUrl ?? null,
+              }
+            : null
+        }
+        isCurrentLoaded={playingTrack !== null && playingId === playingTrack.id}
+        isPlaying={isPlaying}
+        currentTime={currentTime}
+        duration={duration}
+        volume={volume}
+        isMuted={isMuted}
+        canPrevious={canPlayPrevious}
+        canNext={canPlayNext}
+        trackCount={tracks.length}
+        modifiedCount={modifiedCount}
+        toast={toast}
+        onTogglePlay={() => {
+          if (playingTrack) togglePlay(playingTrack);
+        }}
+        onPrevious={() => playAdjacentTrack(-1)}
+        onNext={() => playAdjacentTrack(1)}
+        onSeek={seekActiveTrack}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={handleToggleMute}
+        onRevealTrack={revealTrackInList}
+      />
 
       {/* Drag Overlay */}
       {isDragOver && tracks.length > 0 && (

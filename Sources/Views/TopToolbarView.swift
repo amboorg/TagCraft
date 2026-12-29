@@ -99,9 +99,9 @@ public struct TopToolbarView: View {
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5.5)
-                    .frame(maxWidth: 260)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(TC.surfaceSubtle))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(TC.hairline, lineWidth: 1))
+                    .frame(minWidth: 200, maxWidth: 300)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(TC.surfaceSubtle))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(TC.hairline, lineWidth: 0.8))
                 }
 
                 Spacer(minLength: 8)
@@ -290,11 +290,12 @@ public struct TopToolbarView: View {
                 Text("\(count)")
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .padding(.horizontal, 5)
+                    .foregroundStyle(active ? .white : .secondary)
+                    .padding(.horizontal, 5.5)
                     .padding(.vertical, 1)
                     .background(
                         Capsule()
-                            .fill(active ? tint.opacity(0.22) : Color.primary.opacity(0.07))
+                            .fill(active ? tint : Color.primary.opacity(0.08))
                     )
             }
             .foregroundStyle(active ? tint : .secondary)
@@ -302,11 +303,11 @@ public struct TopToolbarView: View {
             .padding(.vertical, 4)
             .background(
                 Capsule()
-                    .fill(active ? tint.opacity(0.11) : Color.clear)
+                    .fill(active ? tint.opacity(0.14) : TC.surfaceSubtle)
             )
             .overlay(
                 Capsule()
-                    .stroke(active ? tint.opacity(0.35) : TC.hairline, lineWidth: 0.8)
+                    .stroke(active ? tint.opacity(0.42) : TC.hairline, lineWidth: 0.8)
             )
         }
         .buttonStyle(.plain)

@@ -496,31 +496,32 @@ public enum BatchAutoTagger {
                 let res = updatedResults[idx]
 
                 if let best = res.bestCandidate {
-                    let norm = MetadataMatcher.normalize(best.metadata.album)
-                    if !norm.isEmpty {
-                        var st = statsByNorm[norm] ?? AlbumStats()
+                    let key = MetadataMatcher.albumConsensusKey(best.metadata.album)
+                    if !key.isEmpty {
+                        var st = statsByNorm[key] ?? AlbumStats()
                         st.winCount += 1
                         if !best.isCompilation { st.nonCompilationWins += 1 }
                         st.scoreSum += best.score
                         let prev = st.displayCounts[best.metadata.album] ?? (0, 0)
                         st.displayCounts[best.metadata.album] = (prev.count + 1, max(prev.maxScore, best.score))
-                        statsByNorm[norm] = st
+                        statsByNorm[key] = st
                     }
                 }
 
                 // Track how many files in the folder have a valid candidate matching the folder album hint
                 if !folderAlbumHint.isEmpty {
-                    var matchedNormsForTrack = Set<String>()
+                    var matchedKeysForTrack = Set<String>()
                     for cand in res.allCandidates where cand.score >= minAcceptableScore {
-                        let norm = MetadataMatcher.normalize(cand.metadata.album)
-                        guard !norm.isEmpty else { continue }
+                        let key = MetadataMatcher.albumConsensusKey(cand.metadata.album)
+                        guard !key.isEmpty else { continue }
+                        guard MetadataMatcher.areAlbumEditionsCompatible(cand.metadata.album, folderAlbumHint) else { continue }
                         if MetadataMatcher.stringSimilarity(cand.metadata.album, folderAlbumHint) >= 0.78 {
-                            if matchedNormsForTrack.insert(norm).inserted {
-                                var st = statsByNorm[norm] ?? AlbumStats()
+                            if matchedKeysForTrack.insert(key).inserted {
+                                var st = statsByNorm[key] ?? AlbumStats()
                                 st.folderCandidateTrackCount += 1
                                 let prev = st.displayCounts[cand.metadata.album] ?? (0, 0)
                                 st.displayCounts[cand.metadata.album] = (prev.count + 1, max(prev.maxScore, cand.score))
-                                statsByNorm[norm] = st
+                                statsByNorm[key] = st
                             }
                         }
                     }
@@ -586,9 +587,11 @@ public enum BatchAutoTagger {
             var albumArtistVotes: [String: Int] = [:]
 
             func isAlbumMatch(_ album: String) -> Bool {
-                let norm = MetadataMatcher.normalize(album)
-                if !norm.isEmpty && norm == chosenNorm { return true }
-                if !album.isEmpty && !consensusDisplayAlbum.isEmpty && MetadataMatcher.stringSimilarity(album, consensusDisplayAlbum) >= 0.85 {
+                let key = MetadataMatcher.albumConsensusKey(album)
+                if !key.isEmpty && key == chosenNorm { return true }
+                if !album.isEmpty && !consensusDisplayAlbum.isEmpty
+                    && MetadataMatcher.areAlbumEditionsCompatible(album, consensusDisplayAlbum)
+                    && MetadataMatcher.stringSimilarity(album, consensusDisplayAlbum) >= 0.85 {
                     return true
                 }
                 return false
@@ -647,6 +650,9 @@ public enum BatchAutoTagger {
 
             func matchesConsensus(_ cand: SearchCandidate) -> Bool {
                 if isAlbumMatch(cand.metadata.album) { return true }
+                if !consensusDisplayAlbum.isEmpty && !MetadataMatcher.areAlbumEditionsCompatible(cand.metadata.album, consensusDisplayAlbum) {
+                    return false
+                }
                 if let cURL = consensusArtworkURL, let candURL = cand.artworkURL, cURL == candURL { return true }
                 return false
             }
@@ -664,7 +670,7 @@ public enum BatchAutoTagger {
                         meta.artwork = sharedArt
                         didModify = true
                     }
-                    if !consensusDisplayAlbum.isEmpty && MetadataMatcher.normalize(meta.album) == chosenNorm && meta.album != consensusDisplayAlbum {
+                    if !consensusDisplayAlbum.isEmpty && MetadataMatcher.albumConsensusKey(meta.album) == chosenNorm && meta.album != consensusDisplayAlbum {
                         meta.album = consensusDisplayAlbum
                         didModify = true
                     }
@@ -724,7 +730,7 @@ public enum BatchAutoTagger {
                     if meta.trackNumber.isEmpty, let p = detail.trackPos { meta.trackNumber = p }
                 }
 
-                if !consensusDisplayAlbum.isEmpty && (meta.album.isEmpty || MetadataMatcher.normalize(meta.album) == chosenNorm) {
+                if !consensusDisplayAlbum.isEmpty && (meta.album.isEmpty || MetadataMatcher.albumConsensusKey(meta.album) == chosenNorm) {
                     meta.album = consensusDisplayAlbum
                 }
                 if meta.year.isEmpty && !consensusYear.isEmpty {
@@ -765,7 +771,7 @@ public enum BatchAutoTagger {
         var seen = Set<String>()
         var result: [SearchCandidate] = []
         for cand in sorted {
-            let key = "\(MetadataMatcher.normalize(cand.metadata.artist))|\(MetadataMatcher.normalize(cand.metadata.title))|\(MetadataMatcher.normalize(cand.metadata.album))|\(cand.source.rawValue)"
+            let key = "\(MetadataMatcher.normalize(cand.metadata.artist))|\(MetadataMatcher.normalize(cand.metadata.title))|\(MetadataMatcher.albumConsensusKey(cand.metadata.album))|\(cand.source.rawValue)"
             if seen.insert(key).inserted {
                 result.append(cand)
             }

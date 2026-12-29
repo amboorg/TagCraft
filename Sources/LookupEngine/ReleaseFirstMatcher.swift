@@ -117,8 +117,14 @@ public enum ReleaseFirstMatcher {
             }()
             let countDiff = abs(release.tracks.count - tracks.count)
             let countScore = max(0.0, 1.0 - Double(countDiff) / Double(max(tracks.count, 1)))
+            let versionAdj = MetadataMatcher.albumVersionAdjustment(
+                queryAlbum: folderAlbumHint,
+                candidateAlbum: release.title
+            )
 
-            var overall = coverage * 0.45 + avgPairScore * 0.35 + albumSim * 0.12 + countScore * 0.08
+            var overall = coverage * 0.42 + avgPairScore * 0.31 + albumSim * 0.12 + countScore * 0.15
+            if release.tracks.count == tracks.count { overall += 0.05 }
+            overall += versionAdj
             if release.artworkURL != nil { overall += 0.02 }
             if !release.label.isEmpty { overall += 0.01 }
             if release.isCompilation { overall -= 0.06 }

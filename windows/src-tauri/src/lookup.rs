@@ -57,6 +57,22 @@ static FEAT_RE: Lazy<Regex> =
 static NON_ALNUM_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"[^\p{L}\p{N}\s]").unwrap());
 static MULTISPACE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s{2,}").unwrap());
+static VOL_TOKEN_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\bvol(?:ume)?\.?\s*0*(\d{1,4})\b").unwrap());
+static DISC_TOKEN_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\b(?:disc|disk|cd)\s*0*(\d{1,3})\b").unwrap());
+static EDITION_REGEXES: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
+    vec![
+        ("digital_deluxe", Regex::new(r"(?i)\bdigital\s+deluxe\b").unwrap()),
+        ("super_deluxe", Regex::new(r"(?i)\bsuper\s+deluxe\b").unwrap()),
+        ("deluxe", Regex::new(r"(?i)\bdeluxe\b").unwrap()),
+        ("anniversary", Regex::new(r"(?i)\banniversary\b").unwrap()),
+        ("remastered", Regex::new(r"(?i)\bremaster(?:ed)?\b").unwrap()),
+        ("expanded", Regex::new(r"(?i)\bexpanded\b").unwrap()),
+        ("special_edition", Regex::new(r"(?i)\bspecial\s+edition\b").unwrap()),
+        ("collectors", Regex::new(r"(?i)\bcollector'?s?\s+edition\b").unwrap()),
+    ]
+});
 static FOLDER_YEAR_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?:\(|\[|^)\s*((?:19|20)\d{2})\s*(?:\)|\]|\s*[\-\.]\s*)|\s*[\-\.]\s*((?:19|20)\d{2})\s*$").unwrap()
 });
@@ -549,6 +565,106 @@ pub fn normalize_for_match(input: &str) -> String {
     s.trim().to_string()
 }
 
+pub fn extract_volume_disc_tokens(input: &str) -> Vec<String> {
+    let mut tokens = HashSet::new();
+    for cap in VOL_TOKEN_RE.captures_iter(input) {
+        if let Some(m) = cap.get(1) {
+            if let Ok(n) = m.as_str().parse::<u32>() {
+                tokens.insert(format!("vol:{n}"));
+            }
+        }
+    }
+    for cap in DISC_TOKEN_RE.captures_iter(input) {
+        if let Some(m) = cap.get(1) {
+            if let Ok(n) = m.as_str().parse::<u32>() {
+                tokens.insert(format!("disc:{n}"));
+            }
+        }
+    }
+    let mut out: Vec<String> = tokens.into_iter().collect();
+    out.sort();
+    out
+}
+
+pub fn extract_edition_markers(input: &str) -> Vec<String> {
+    let mut markers = HashSet::new();
+    for (tag, re) in EDITION_REGEXES.iter() {
+        if re.is_match(input) {
+            markers.insert((*tag).to_string());
+        }
+    }
+    let mut out: Vec<String> = markers.into_iter().collect();
+    out.sort();
+    out
+}
+
+pub fn album_consensus_key(album: &str) -> String {
+    let base = normalize_for_match(album);
+    if base.is_empty() {
+        return String::new();
+    }
+    let vols = extract_volume_disc_tokens(album);
+    let eds = extract_edition_markers(album);
+    let mut key = base;
+    if !vols.is_empty() {
+        key.push_str("|v:");
+        key.push_str(&vols.join(","));
+    }
+    if !eds.is_empty() {
+        key.push_str("|e:");
+        key.push_str(&eds.join(","));
+    }
+    key
+}
+
+pub fn are_album_editions_compatible(a: &str, b: &str) -> bool {
+    let va = extract_volume_disc_tokens(a);
+    let vb = extract_volume_disc_tokens(b);
+    if (!va.is_empty() || !vb.is_empty()) && va != vb {
+        return false;
+    }
+    let ea = extract_edition_markers(a);
+    let eb = extract_edition_markers(b);
+    if (!ea.is_empty() || !eb.is_empty()) && ea != eb {
+        return false;
+    }
+    true
+}
+
+pub fn album_version_adjustment(query_album: &str, candidate_album: &str) -> f64 {
+    if query_album.is_empty() || candidate_album.is_empty() {
+        return 0.0;
+    }
+    let mut adj = 0.0;
+
+    let q_vols = extract_volume_disc_tokens(query_album);
+    let c_vols = extract_volume_disc_tokens(candidate_album);
+    if !q_vols.is_empty() && !c_vols.is_empty() {
+        adj += if q_vols == c_vols { 0.10 } else { -0.30 };
+    } else if !q_vols.is_empty() && c_vols.is_empty() {
+        adj -= 0.22;
+    } else if q_vols.is_empty() && !c_vols.is_empty() {
+        adj -= 0.08;
+    }
+
+    let q_eds = extract_edition_markers(query_album);
+    let c_eds = extract_edition_markers(candidate_album);
+    if !q_eds.is_empty() {
+        let c_set: HashSet<&String> = c_eds.iter().collect();
+        let overlap = q_eds.iter().filter(|e| c_set.contains(e)).count();
+        if overlap > 0 {
+            let ratio = overlap as f64 / q_eds.len().max(c_eds.len()) as f64;
+            adj += 0.08 + 0.08 * ratio;
+        } else {
+            adj -= 0.12;
+        }
+    } else if !c_eds.is_empty() {
+        adj -= 0.03;
+    }
+
+    adj
+}
+
 fn levenshtein_ratio(a: &str, b: &str) -> f64 {
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
@@ -653,21 +769,32 @@ pub fn score_candidate(
         };
         let best_alb_sim = tag_sim.max(folder_sim);
 
-        if best_alb_sim >= 0.80 {
-            score += 0.12;
-        } else if best_alb_sim >= 0.58 {
-            score += 0.07;
-        } else if best_alb_sim >= 0.42 {
-            score += 0.03;
+        let primary_hint = if !query.album_hint.is_empty() {
+            query.album_hint.as_str()
+        } else {
+            query.folder_album_hint.as_str()
+        };
+        let version_adj = album_version_adjustment(primary_hint, &cand.metadata.album);
+
+        if version_adj >= 0.0 {
+            if best_alb_sim >= 0.80 {
+                score += 0.12;
+            } else if best_alb_sim >= 0.58 {
+                score += 0.07;
+            } else if best_alb_sim >= 0.42 {
+                score += 0.03;
+            }
+
+            if !query.album_hint.is_empty()
+                && !query.folder_album_hint.is_empty()
+                && tag_sim >= 0.75
+                && folder_sim >= 0.75
+            {
+                score += 0.02;
+            }
         }
 
-        if !query.album_hint.is_empty()
-            && !query.folder_album_hint.is_empty()
-            && tag_sim >= 0.75
-            && folder_sim >= 0.75
-        {
-            score += 0.02;
-        }
+        score += version_adj;
     }
 
     if cand.artwork_url.is_some() {
@@ -1323,7 +1450,7 @@ pub async fn lookup_single(
             "{}|{}|{}|{}",
             normalize_for_match(&c.metadata.artist),
             normalize_for_match(&c.metadata.title),
-            normalize_for_match(&c.metadata.album),
+            album_consensus_key(&c.metadata.album),
             c.source
         );
         if seen.insert(key) {
@@ -1511,9 +1638,9 @@ pub async fn apply_album_consensus(
         for &idx in &group_indices {
             let res = &results[idx];
             if let Some(best) = &res.best_candidate {
-                let norm = normalize_for_match(&best.metadata.album);
-                if !norm.is_empty() {
-                    let st = stats_by_norm.entry(norm).or_default();
+                let key = album_consensus_key(&best.metadata.album);
+                if !key.is_empty() {
+                    let st = stats_by_norm.entry(key).or_default();
                     st.win_count += 1;
                     if !best.is_compilation {
                         st.non_compilation_wins += 1;
@@ -1529,19 +1656,22 @@ pub async fn apply_album_consensus(
             }
 
             if !folder_album_hint.is_empty() {
-                let mut seen_norms = HashSet::new();
+                let mut seen_keys = HashSet::new();
                 for cand in &res.all_candidates {
                     if cand.score < min_acceptable_score {
                         continue;
                     }
-                    let norm = normalize_for_match(&cand.metadata.album);
-                    if norm.is_empty() {
+                    let key = album_consensus_key(&cand.metadata.album);
+                    if key.is_empty() {
+                        continue;
+                    }
+                    if !are_album_editions_compatible(&cand.metadata.album, &folder_album_hint) {
                         continue;
                     }
                     if string_similarity(&cand.metadata.album, &folder_album_hint) >= 0.78
-                        && seen_norms.insert(norm.clone())
+                        && seen_keys.insert(key.clone())
                     {
-                        let st = stats_by_norm.entry(norm).or_default();
+                        let st = stats_by_norm.entry(key).or_default();
                         st.folder_candidate_track_count += 1;
                         let entry = st
                             .display_counts
@@ -1645,12 +1775,13 @@ pub async fn apply_album_consensus(
             .unwrap_or_default();
 
         let is_album_match = |album: &str| -> bool {
-            let norm = normalize_for_match(album);
-            if !norm.is_empty() && norm == chosen_norm {
+            let key = album_consensus_key(album);
+            if !key.is_empty() && key == chosen_norm {
                 return true;
             }
             !album.is_empty()
                 && !consensus_display_album.is_empty()
+                && are_album_editions_compatible(album, &consensus_display_album)
                 && string_similarity(album, &consensus_display_album) >= 0.85
         };
 
@@ -1761,6 +1892,11 @@ pub async fn apply_album_consensus(
             if is_album_match(&cand.metadata.album) {
                 return true;
             }
+            if !consensus_display_album.is_empty()
+                && !are_album_editions_compatible(&cand.metadata.album, &consensus_display_album)
+            {
+                return false;
+            }
             if let (Some(c_url), Some(cand_url)) = (&consensus_artwork_url, &cand.artwork_url) {
                 if c_url == cand_url {
                     return true;
@@ -1788,7 +1924,7 @@ pub async fn apply_album_consensus(
                         }
                     }
                     if !consensus_display_album.is_empty()
-                        && normalize_for_match(&meta.album) == chosen_norm
+                        && album_consensus_key(&meta.album) == chosen_norm
                         && meta.album != consensus_display_album
                     {
                         meta.album = consensus_display_album.clone();
@@ -1870,7 +2006,7 @@ pub async fn apply_album_consensus(
             }
 
             if !consensus_display_album.is_empty()
-                && (meta.album.is_empty() || normalize_for_match(&meta.album) == chosen_norm)
+                && (meta.album.is_empty() || album_consensus_key(&meta.album) == chosen_norm)
             {
                 meta.album = consensus_display_album.clone();
             }
@@ -2624,6 +2760,80 @@ mod tests {
                 res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()),
                 Some(&disc_art)
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn archival_live_volume_and_anniversary_deluxe_consensus() {
+        // 1. Archival live volume tokens & scoring
+        assert_eq!(extract_volume_disc_tokens("Live Trax, Vol. 75"), vec!["vol:75"]);
+        assert_eq!(
+            extract_volume_disc_tokens("Live Trax, Vol. 75 (Disc 2)"),
+            vec!["disc:2", "vol:75"]
+        );
+        assert!(!are_album_editions_compatible("Live Trax, Vol. 75", "Live Trax, Vol. 74"));
+
+        let q_live = ParsedTrackQuery {
+            artist: "Dave Matthews Band".into(),
+            title: "Seek Up".into(),
+            album_hint: "Live Trax, Vol. 75".into(),
+            folder_album_hint: "Live Trax, Vol. 75".into(),
+            track_number_hint: "1".into(),
+        };
+        let c75 = make_candidate("v75", "iTunes", "Seek Up", "Dave Matthews Band", "Live Trax, Vol. 75", "2025", None, 0.0, false);
+        let c74 = make_candidate("v74", "iTunes", "Seek Up", "Dave Matthews Band", "Live Trax, Vol. 74", "2024", None, 0.0, false);
+        assert!(score_candidate(&c75, &q_live, 480.0) > score_candidate(&c74, &q_live, 480.0) + 0.25);
+
+        // 2. Anniversary Digital Deluxe edition consensus
+        let deluxe_album = "Fever (XXV Anniversary Edition Digital Deluxe)";
+        let standard_album = "Fever";
+        assert_ne!(album_consensus_key(deluxe_album), album_consensus_key(standard_album));
+
+        let deluxe_art = make_artwork("deluxe-cover");
+        let standard_art = make_artwork("standard-cover");
+        let folder = r"C:\Library\Kylie Minogue - Fever (XXV Anniversary Edition Digital Deluxe) (2026) [FLAC]";
+        let titles = ["More More More", "Love at First Sight", "Can't Get You Out of My Head", "Fever", "In Your Eyes"];
+
+        let inputs: Vec<LookupTrackInput> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| make_input(&format!("k-{}", i), &format!(r"{}\0{} - {}.flac", folder, i + 1, t), t, "Kylie Minogue", deluxe_album))
+            .collect();
+
+        let mut results = Vec::new();
+        for i in 0..3 {
+            let d = make_candidate(&format!("del-{}", i), "iTunes", titles[i], "Kylie Minogue", deluxe_album, "2026", Some("https://example.com/del.jpg"), 0.95, false);
+            let s = make_candidate(&format!("std-{}", i), "iTunes", titles[i], "Kylie Minogue", standard_album, "2001", Some("https://example.com/std.jpg"), 0.85, false);
+            let mut enr = d.metadata.clone();
+            enr.artwork = Some(deluxe_art.clone());
+            results.push(TrackLookupResult {
+                track_id: inputs[i].id.clone(),
+                best_candidate: Some(d.clone()),
+                all_candidates: vec![d, s],
+                enriched_metadata: Some(enr),
+                error_message: None,
+            });
+        }
+        for i in 3..5 {
+            let s = make_candidate(&format!("std-{}", i), "iTunes", titles[i], "Kylie Minogue", standard_album, "2001", Some("https://example.com/std.jpg"), 0.92, false);
+            let d = make_candidate(&format!("del-{}", i), "iTunes", titles[i], "Kylie Minogue", deluxe_album, "2026", Some("https://example.com/del.jpg"), 0.88, false);
+            let mut enr = s.metadata.clone();
+            enr.artwork = Some(standard_art.clone());
+            results.push(TrackLookupResult {
+                track_id: inputs[i].id.clone(),
+                best_candidate: Some(s.clone()),
+                all_candidates: vec![s, d],
+                enriched_metadata: Some(enr),
+                error_message: None,
+            });
+        }
+
+        let changed = apply_album_consensus(&inputs, &mut results, &AutoTagOptions::default(), false).await;
+        assert_eq!(changed.len(), 2);
+        for res in &results {
+            assert_eq!(res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()), Some(deluxe_album));
+            assert_eq!(res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()), Some(&deluxe_art));
+            assert!(res.all_candidates.iter().any(|c| c.metadata.album == standard_album));
         }
     }
 }

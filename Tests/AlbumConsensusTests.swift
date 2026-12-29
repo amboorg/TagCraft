@@ -406,4 +406,153 @@ final class AlbumConsensusTests: XCTestCase {
         XCTAssertEqual(reconciled[2].allCandidates.map(\.id), ["disc-2", "hits-2"])
         XCTAssertEqual(reconciled[3].allCandidates.map(\.id), ["disc-3", "hits-3"])
     }
+
+    func testArchivalLiveVolumeSeriesPreservesVolumeNumberAndTrackCount() async {
+        // 1. Token & scoring guard: Vol. 75 must not merge with Vol. 74 or studio release
+        XCTAssertEqual(MetadataMatcher.extractVolumeDiscTokens("Live Trax, Vol. 75"), ["vol:75"])
+        XCTAssertEqual(MetadataMatcher.extractVolumeDiscTokens("Live Trax, Vol. 75 (Disc 2)"), ["disc:2", "vol:75"])
+        XCTAssertEqual(MetadataMatcher.extractVolumeDiscTokens("The Wall CD1"), ["disc:1"])
+        XCTAssertFalse(MetadataMatcher.areAlbumEditionsCompatible("Live Trax, Vol. 75", "Live Trax, Vol. 74"))
+        XCTAssertFalse(MetadataMatcher.areAlbumEditionsCompatible("Live Trax, Vol. 75", "Before These Crowded Streets"))
+
+        let folder = "/library/Dave Matthews Band - Live Trax, Vol. 75 (2025) [FLAC]"
+        let songTitles = ["Seek Up", "Crush", "Two Step", "Ants Marching"]
+        let durations: [TimeInterval] = [482, 415, 510, 390]
+
+        let tracks = songTitles.enumerated().map { idx, title in
+            makeTrack(
+                path: "\(folder)/0\(idx + 1) - \(title).flac",
+                title: title,
+                artist: "Dave Matthews Band",
+                album: "Live Trax, Vol. 75",
+                duration: durations[idx]
+            )
+        }
+
+        // Scoring check on single track
+        let q0 = FilenameParser.extractQuery(for: tracks[0])
+        let vol75Cand = makeCandidate(id: "v75-0", title: "Seek Up", artist: "Dave Matthews Band", album: "Live Trax, Vol. 75", year: "2025", duration: 482, score: 0)
+        let vol74Cand = makeCandidate(id: "v74-0", title: "Seek Up", artist: "Dave Matthews Band", album: "Live Trax, Vol. 74", year: "2024", duration: 482, score: 0)
+        let studioCand = makeCandidate(id: "stu-0", title: "Seek Up", artist: "Dave Matthews Band", album: "Remember Two Things", year: "1993", duration: 482, score: 0)
+
+        let s75 = MetadataMatcher.score(candidate: vol75Cand, query: q0, trackDuration: 482)
+        let s74 = MetadataMatcher.score(candidate: vol74Cand, query: q0, trackDuration: 482)
+        let sStu = MetadataMatcher.score(candidate: studioCand, query: q0, trackDuration: 482)
+        XCTAssertGreaterThan(s75, s74 + 0.25, "Exact volume Vol. 75 must strongly outscore Vol. 74")
+        XCTAssertGreaterThan(s75, sStu + 0.20, "Exact live volume must strongly outscore studio album")
+
+        // Release-First matcher: Vol. 75 (4 tracks matching folder count) beats Vol. 74 (6 tracks) and studio (10 tracks)
+        let rel75 = AlbumRelease(
+            id: "rel-v75",
+            source: .itunes,
+            title: "Live Trax, Vol. 75",
+            artist: "Dave Matthews Band",
+            year: "2025",
+            genre: "Rock",
+            artworkURL: URL(string: "https://example.com/v75.jpg"),
+            tracks: songTitles.enumerated().map { idx, t in
+                AlbumReleaseTrack(trackNumber: idx + 1, title: t, artist: "Dave Matthews Band", duration: durations[idx])
+            }
+        )
+        let rel74 = AlbumRelease(
+            id: "rel-v74",
+            source: .itunes,
+            title: "Live Trax, Vol. 74",
+            artist: "Dave Matthews Band",
+            year: "2024",
+            genre: "Rock",
+            artworkURL: URL(string: "https://example.com/v74.jpg"),
+            tracks: songTitles.enumerated().map { idx, t in
+                AlbumReleaseTrack(trackNumber: idx + 1, title: t, artist: "Dave Matthews Band", duration: durations[idx])
+            } + [
+                AlbumReleaseTrack(trackNumber: 5, title: "Warehouse", artist: "Dave Matthews Band", duration: 460),
+                AlbumReleaseTrack(trackNumber: 6, title: "Grey Street", artist: "Dave Matthews Band", duration: 350)
+            ]
+        )
+
+        let art75 = makeArtwork(0x75)
+        let folderMatch = ReleaseFirstMatcher.matchFolderToReleases(
+            tracks: tracks,
+            releases: [rel74, rel75],
+            folderAlbumHint: "Live Trax, Vol. 75",
+            sharedArtworkByReleaseID: ["rel-v75": art75]
+        )
+        XCTAssertNotNil(folderMatch)
+        XCTAssertEqual(folderMatch?.release.id, "rel-v75")
+        XCTAssertEqual(folderMatch?.matchedResults.count, 4)
+        for res in folderMatch?.matchedResults ?? [] {
+            XCTAssertEqual(res.bestCandidate?.metadata.album, "Live Trax, Vol. 75")
+            XCTAssertEqual(res.enrichedMetadata?.artwork, art75)
+            XCTAssertTrue(res.allCandidates.contains(where: { $0.metadata.album == "Live Trax, Vol. 74" }))
+        }
+    }
+
+    func testAnniversaryDigitalDeluxeEditionConsensusPreventsStandardCoverDriftAndKeepsAlternatives() async {
+        let deluxeAlbum = "Fever (XXV Anniversary Edition Digital Deluxe)"
+        let standardAlbum = "Fever"
+        let deluxeArt = makeArtwork(0xDD)
+        let standardArt = makeArtwork(0x11)
+        let deluxeArtURL = "https://example.com/fever-xxv-deluxe.jpg"
+        let standardArtURL = "https://example.com/fever-standard.jpg"
+
+        XCTAssertNotEqual(
+            MetadataMatcher.albumConsensusKey(deluxeAlbum),
+            MetadataMatcher.albumConsensusKey(standardAlbum),
+            "Anniversary Digital Deluxe must have a distinct consensus key from Standard edition"
+        )
+
+        let folder = "/library/Kylie Minogue - Fever (XXV Anniversary Edition Digital Deluxe) (2026) [FLAC]"
+        let titles = ["More More More", "Love at First Sight", "Can't Get You Out of My Head", "Fever", "In Your Eyes"]
+        let tracks = titles.enumerated().map { idx, title in
+            makeTrack(
+                path: "\(folder)/0\(idx + 1) - \(title).flac",
+                title: title,
+                artist: "Kylie Minogue",
+                album: deluxeAlbum,
+                duration: 230
+            )
+        }
+
+        // Scoring check: Deluxe edition must outscore Standard edition when query has edition markers
+        let q = FilenameParser.extractQuery(for: tracks[2])
+        let delCand = makeCandidate(id: "del-2", title: titles[2], artist: "Kylie Minogue", album: deluxeAlbum, year: "2026", artworkURL: deluxeArtURL, duration: 230, score: 0)
+        let stdCand = makeCandidate(id: "std-2", title: titles[2], artist: "Kylie Minogue", album: standardAlbum, year: "2001", artworkURL: standardArtURL, duration: 230, score: 0)
+        XCTAssertGreaterThan(
+            MetadataMatcher.score(candidate: delCand, query: q, trackDuration: 230),
+            MetadataMatcher.score(candidate: stdCand, query: q, trackDuration: 230) + 0.15
+        )
+
+        // Album consensus: 3 tracks matched XXV Deluxe, 2 outliers drifted to Standard "Fever" with standard cover
+        var initialResults: [TrackLookupResult] = []
+        for i in 0..<3 {
+            let d = makeCandidate(id: "del-\(i)", title: titles[i], artist: "Kylie Minogue", album: deluxeAlbum, year: "2026", artworkURL: deluxeArtURL, score: 0.95)
+            let s = makeCandidate(id: "std-\(i)", title: titles[i], artist: "Kylie Minogue", album: standardAlbum, year: "2001", artworkURL: standardArtURL, score: 0.85)
+            var enr = d.metadata
+            enr.artwork = deluxeArt
+            initialResults.append(TrackLookupResult(trackID: tracks[i].id, bestCandidate: d, allCandidates: [d, s], enrichedMetadata: enr, errorMessage: nil))
+        }
+        for i in 3..<5 {
+            let s = makeCandidate(id: "std-\(i)", title: titles[i], artist: "Kylie Minogue", album: standardAlbum, year: "2001", artworkURL: standardArtURL, score: 0.92)
+            let d = makeCandidate(id: "del-\(i)", title: titles[i], artist: "Kylie Minogue", album: deluxeAlbum, year: "2026", artworkURL: deluxeArtURL, score: 0.88)
+            var enr = s.metadata
+            enr.artwork = standardArt
+            initialResults.append(TrackLookupResult(trackID: tracks[i].id, bestCandidate: s, allCandidates: [s, d], enrichedMetadata: enr, errorMessage: nil))
+        }
+
+        let reconciled = await BatchAutoTagger.applyAlbumConsensus(
+            tracks: tracks,
+            results: initialResults,
+            options: AutoTagOptions(),
+            allowNetworkEnrichment: false
+        )
+
+        for (idx, res) in reconciled.enumerated() {
+            XCTAssertEqual(res.bestCandidate?.metadata.album, deluxeAlbum, "Track \(idx + 1) must align to XXV Deluxe edition")
+            XCTAssertEqual(res.enrichedMetadata?.artwork, deluxeArt, "Track \(idx + 1) must share unified Deluxe cover")
+            XCTAssertTrue(
+                res.allCandidates.contains(where: { $0.metadata.album == standardAlbum }),
+                "Track \(idx + 1) must keep Standard edition as 1-click alternative"
+            )
+        }
+    }
 }

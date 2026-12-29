@@ -986,9 +986,14 @@ pub fn match_folder_to_releases(
         };
         let count_diff = (rel.tracks.len() as isize - inputs.len() as isize).unsigned_abs() as f64;
         let count_score = (1.0 - count_diff / inputs.len().max(1) as f64).max(0.0);
+        let version_adj = crate::lookup::album_version_adjustment(folder_album_hint, &rel.title);
 
         let mut overall =
-            coverage * 0.45 + avg_pair * 0.35 + alb_sim * 0.12 + count_score * 0.08;
+            coverage * 0.42 + avg_pair * 0.31 + alb_sim * 0.12 + count_score * 0.15;
+        if rel.tracks.len() == inputs.len() {
+            overall += 0.05;
+        }
+        overall += version_adj;
         if rel.artwork_url.is_some() {
             overall += 0.02;
         }
@@ -2029,5 +2034,91 @@ mod tests {
         )
         .await;
         assert!(matches!(outcome, AcoustIdOutcome::FpcalcNotFound));
+    }
+
+    #[test]
+    fn release_first_prefers_exact_live_volume_and_track_count() {
+        let titles = ["Seek Up", "Crush", "Two Step", "Ants Marching"];
+        let durs = [482.0, 415.0, 510.0, 390.0];
+        let inputs: Vec<LookupTrackInput> = titles
+            .iter()
+            .enumerate()
+            .map(|(i, t)| LookupTrackInput {
+                id: format!("t-{}", i + 1),
+                path: format!(
+                    r"C:\Music\Dave Matthews Band - Live Trax, Vol. 75 (2025)\0{} - {}.flac",
+                    i + 1,
+                    t
+                ),
+                file_base_name: format!("0{} - {}", i + 1, t),
+                duration: durs[i],
+                current: AudioMetadata {
+                    title: (*t).to_string(),
+                    artist: "Dave Matthews Band".to_string(),
+                    album: "Live Trax, Vol. 75".to_string(),
+                    ..Default::default()
+                },
+                custom_query: None,
+            })
+            .collect();
+
+        let rel75 = AlbumRelease {
+            id: "rel-v75".into(),
+            source: "iTunes".into(),
+            title: "Live Trax, Vol. 75".into(),
+            artist: "Dave Matthews Band".into(),
+            year: "2025".into(),
+            genre: "Rock".into(),
+            label: String::new(),
+            catalog_number: String::new(),
+            artwork_url: Some("https://example.com/v75.jpg".into()),
+            thumbnail_url: Some("https://example.com/v75.jpg".into()),
+            is_compilation: false,
+            tracks: titles
+                .iter()
+                .enumerate()
+                .map(|(i, t)| AlbumReleaseTrack {
+                    track_number: (i + 1) as u32,
+                    disc_number: 1,
+                    title: (*t).into(),
+                    artist: "Dave Matthews Band".into(),
+                    duration: Some(durs[i]),
+                })
+                .collect(),
+        };
+
+        let mut v74_tracks = rel75.tracks.clone();
+        v74_tracks.push(AlbumReleaseTrack {
+            track_number: 5,
+            disc_number: 1,
+            title: "Warehouse".into(),
+            artist: "Dave Matthews Band".into(),
+            duration: Some(460.0),
+        });
+        let rel74 = AlbumRelease {
+            id: "rel-v74".into(),
+            title: "Live Trax, Vol. 74".into(),
+            year: "2024".into(),
+            tracks: v74_tracks,
+            ..rel75.clone()
+        };
+
+        let m = match_folder_to_releases(
+            &inputs,
+            &[rel74, rel75],
+            "Live Trax, Vol. 75",
+            &HashMap::new(),
+        )
+        .expect("expected live volume match");
+
+        assert_eq!(m.release.id, "rel-v75");
+        assert_eq!(m.matched_results.len(), 4);
+        for res in &m.matched_results {
+            assert_eq!(
+                res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()),
+                Some("Live Trax, Vol. 75")
+            );
+            assert!(res.all_candidates.iter().any(|c| c.metadata.album == "Live Trax, Vol. 74"));
+        }
     }
 }

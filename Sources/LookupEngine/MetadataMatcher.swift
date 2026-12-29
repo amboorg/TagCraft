@@ -23,6 +23,122 @@ public enum MetadataMatcher {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Extracts canonical volume/disc tokens (e.g. "vol:75", "disc:2") so archival/live series
+    /// and multi-disc releases never collapse into other volumes or studio albums.
+    public static func extractVolumeDiscTokens(_ input: String) -> [String] {
+        let lower = input.lowercased()
+        var tokens = Set<String>()
+
+        if let volRegex = try? NSRegularExpression(pattern: #"\bvol(?:ume)?\.?\s*0*(\d{1,4})\b"#, options: []) {
+            let ns = lower as NSString
+            for m in volRegex.matches(in: lower, range: NSRange(location: 0, length: ns.length)) {
+                if m.numberOfRanges > 1 {
+                    let num = ns.substring(with: m.range(at: 1))
+                    if let n = Int(num) { tokens.insert("vol:\(n)") }
+                }
+            }
+        }
+
+        if let discRegex = try? NSRegularExpression(pattern: #"\b(?:disc|disk|cd)\s*0*(\d{1,3})\b"#, options: []) {
+            let ns = lower as NSString
+            for m in discRegex.matches(in: lower, range: NSRange(location: 0, length: ns.length)) {
+                if m.numberOfRanges > 1 {
+                    let num = ns.substring(with: m.range(at: 1))
+                    if let n = Int(num) { tokens.insert("disc:\(n)") }
+                }
+            }
+        }
+
+        return tokens.sorted()
+    }
+
+    /// Extracts canonical edition markers (Anniversary, Deluxe, Digital Deluxe, Remastered, Expanded, etc.)
+    public static func extractEditionMarkers(_ input: String) -> [String] {
+        let lower = input.lowercased()
+        var markers = Set<String>()
+
+        let patterns: [(String, String)] = [
+            ("digital_deluxe", #"\bdigital\s+deluxe\b"#),
+            ("super_deluxe", #"\bsuper\s+deluxe\b"#),
+            ("deluxe", #"\bdeluxe\b"#),
+            ("anniversary", #"\banniversary\b"#),
+            ("remastered", #"\bremaster(?:ed)?\b"#),
+            ("expanded", #"\bexpanded\b"#),
+            ("special_edition", #"\bspecial\s+edition\b"#),
+            ("collectors", #"\bcollector'?s?\s+edition\b"#)
+        ]
+
+        for (tag, pattern) in patterns {
+            if lower.range(of: pattern, options: .regularExpression) != nil {
+                markers.insert(tag)
+            }
+        }
+        return markers.sorted()
+    }
+
+    /// Edition- and volume-aware canonical album key for consensus grouping and candidate deduplication.
+    public static func albumConsensusKey(_ album: String) -> String {
+        let base = normalize(album)
+        guard !base.isEmpty else { return "" }
+        let vols = extractVolumeDiscTokens(album)
+        let eds = extractEditionMarkers(album)
+        var key = base
+        if !vols.isEmpty {
+            key += "|v:" + vols.joined(separator: ",")
+        }
+        if !eds.isEmpty {
+            key += "|e:" + eds.joined(separator: ",")
+        }
+        return key
+    }
+
+    /// Returns true if two album titles have compatible volume/disc and edition markers.
+    public static func areAlbumEditionsCompatible(_ a: String, _ b: String) -> Bool {
+        let va = extractVolumeDiscTokens(a)
+        let vb = extractVolumeDiscTokens(b)
+        if (!va.isEmpty || !vb.isEmpty) && va != vb {
+            return false
+        }
+        let ea = extractEditionMarkers(a)
+        let eb = extractEditionMarkers(b)
+        if (!ea.isEmpty || !eb.isEmpty) && ea != eb {
+            return false
+        }
+        return true
+    }
+
+    /// Score adjustment rewarding exact volume/disc and edition marker matches and penalizing mismatches.
+    public static func albumVersionAdjustment(queryAlbum: String, candidateAlbum: String) -> Double {
+        guard !queryAlbum.isEmpty, !candidateAlbum.isEmpty else { return 0.0 }
+        var adj = 0.0
+
+        let qVols = extractVolumeDiscTokens(queryAlbum)
+        let cVols = extractVolumeDiscTokens(candidateAlbum)
+        if !qVols.isEmpty && !cVols.isEmpty {
+            adj += (qVols == cVols) ? 0.10 : -0.30
+        } else if !qVols.isEmpty && cVols.isEmpty {
+            adj -= 0.22
+        } else if qVols.isEmpty && !cVols.isEmpty {
+            adj -= 0.08
+        }
+
+        let qEds = extractEditionMarkers(queryAlbum)
+        let cEds = extractEditionMarkers(candidateAlbum)
+        if !qEds.isEmpty {
+            let overlap = Set(qEds).intersection(cEds).count
+            if overlap > 0 {
+                let ratio = Double(overlap) / Double(max(qEds.count, cEds.count))
+                adj += 0.08 + 0.08 * ratio
+            } else {
+                adj -= 0.12
+            }
+        } else if !cEds.isEmpty {
+            adj -= 0.03
+        }
+
+        return adj
+    }
+
     /// Computes 0.0...1.0 similarity combining token Jaccard + Levenshtein ratio
     public static func stringSimilarity(_ a: String, _ b: String) -> Double {
         let na = normalize(a)
@@ -98,18 +214,25 @@ public enum MetadataMatcher {
                 : 0.0
             let bestAlbumSim = max(tagSim, folderSim)
 
-            if bestAlbumSim >= 0.80 {
-                score += 0.12
-            } else if bestAlbumSim >= 0.58 {
-                score += 0.07
-            } else if bestAlbumSim >= 0.42 {
-                score += 0.03
+            let primaryHint = !query.albumHint.isEmpty ? query.albumHint : query.folderAlbumHint
+            let versionAdj = albumVersionAdjustment(queryAlbum: primaryHint, candidateAlbum: candidate.metadata.album)
+
+            if versionAdj >= 0.0 {
+                if bestAlbumSim >= 0.80 {
+                    score += 0.12
+                } else if bestAlbumSim >= 0.58 {
+                    score += 0.07
+                } else if bestAlbumSim >= 0.42 {
+                    score += 0.03
+                }
+
+                // Synergy when both existing album tag and folder name agree with candidate
+                if !query.albumHint.isEmpty && !query.folderAlbumHint.isEmpty && tagSim >= 0.75 && folderSim >= 0.75 {
+                    score += 0.02
+                }
             }
 
-            // Synergy when both existing album tag and folder name agree with candidate
-            if !query.albumHint.isEmpty && !query.folderAlbumHint.isEmpty && tagSim >= 0.75 && folderSim >= 0.75 {
-                score += 0.02
-            }
+            score += versionAdj
         }
 
         // Artwork availability slight tiebreaker

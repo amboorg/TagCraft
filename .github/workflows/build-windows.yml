@@ -42,8 +42,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: windows
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.1' }}
-          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.1' }}"
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.2' }}
+          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.2' }}"
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: false
@@ -79,7 +79,7 @@ jobs:
 
       - name: Package macOS zip
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.1.2' }}
         run: |
           VERSION="${TAG#v}"
           ZIP_NAME="TagCraft-${VERSION}-macOS.zip"

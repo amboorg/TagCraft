@@ -310,9 +310,26 @@ fn write_tags(file: &mut File, file_type: FileType, edits: &Edits) -> Result<(),
             save_id3v2(parsed.id3v2_mut(), edits, file)
         }
         FileType::Flac => {
+            if edits.is_artwork_only() && try_write_flac_artwork_only(file, edits)? {
+                return Ok(());
+            }
             let mut parsed: FlacFile = parse(file)?;
             let edits = edits.or_all_if(parsed.vorbis_comments().is_none());
             if edits.changed(TagField::Artwork) {
+                if let Some(comments) = parsed.vorbis_comments_mut() {
+                    if !comments.pictures().is_empty() {
+                        // Move embedded VORBIS_COMMENT pictures into FLAC PICTURE blocks so replacing/removing artwork does not leak them
+                        let embedded = comments.pictures().to_vec();
+                        comments.remove_pictures();
+                        let existing = parsed.pictures().to_vec();
+                        parsed.remove_pictures();
+                        for (pic, info) in embedded.into_iter().chain(existing) {
+                            parsed
+                                .insert_picture(pic, Some(info))
+                                .map_err(|e| format!("Failed to write tags: {e}"))?;
+                        }
+                    }
+                }
                 edits.apply_picture(&mut parsed)?;
             }
             if parsed.vorbis_comments().is_none() {
@@ -427,6 +444,127 @@ fn normalize_unsync_flags(file: &mut File) -> io::Result<()> {
     file.rewind()
 }
 
+/// Updates only FLAC `PICTURE` blocks while leaving `VORBIS_COMMENT` and all other blocks byte-for-byte untouched.
+/// Returns `Ok(false)` to fall back to lofty when the file has a leading ID3 tag or embedded `VORBIS_COMMENT` pictures.
+fn try_write_flac_artwork_only(file: &mut File, edits: &Edits) -> Result<bool, String> {
+    let io_err = |e: io::Error| format!("Failed to write tags: {e}");
+    file.rewind().map_err(io_err)?;
+    let mut data = Vec::new();
+    file.read_to_end(&mut data).map_err(io_err)?;
+    file.rewind().map_err(io_err)?;
+
+    if data.len() < 4 || &data[..4] != b"fLaC" {
+        return Ok(false);
+    }
+
+    let mut blocks: Vec<(u8, Cow<'_, [u8]>)> = Vec::new();
+    let mut cursor = 4usize;
+    let mut is_last = false;
+    while !is_last {
+        if cursor + 4 > data.len() {
+            return Ok(false);
+        }
+        let header = data[cursor];
+        is_last = (header & 0x80) != 0;
+        let block_type = header & 0x7F;
+        let block_size = ((data[cursor + 1] as usize) << 16)
+            | ((data[cursor + 2] as usize) << 8)
+            | (data[cursor + 3] as usize);
+        cursor += 4;
+        if cursor + block_size > data.len() {
+            return Ok(false);
+        }
+        if block_type != 1 {
+            blocks.push((block_type, Cow::Borrowed(&data[cursor..cursor + block_size])));
+        }
+        cursor += block_size;
+    }
+
+    if !blocks.first().is_some_and(|(t, _)| *t == 0)
+        || cursor + 2 > data.len()
+        || data[cursor] != 0xFF
+        || (data[cursor + 1] & 0xFC) != 0xF8
+    {
+        return Ok(false);
+    }
+
+    // If VORBIS_COMMENT holds embedded pictures (or is malformed), fall back to lofty
+    for (block_type, payload) in &blocks {
+        if *block_type == 4 && vorbis_comment_has_picture(payload) != Some(false) {
+            return Ok(false);
+        }
+    }
+
+    if let Some(picture) = &edits.picture {
+        let info = PictureInformation::from_picture(picture).unwrap_or_default();
+        let pic_bytes = picture.as_flac_bytes(info, false);
+        if pic_bytes.len() >= (1 << 24) {
+            return Err("Cover art exceeds the 16 MB format limit".into());
+        }
+        let target = blocks
+            .iter()
+            .position(|(t, p)| *t == 6 && p.len() >= 4 && u32::from_be_bytes([p[0], p[1], p[2], p[3]]) == 3)
+            .or_else(|| blocks.iter().position(|(t, _)| *t == 6));
+        if let Some(idx) = target {
+            blocks[idx].1 = Cow::Owned(pic_bytes);
+        } else {
+            blocks.push((6, Cow::Owned(pic_bytes)));
+        }
+    } else {
+        blocks.retain(|(t, _)| *t != 6);
+    }
+
+    blocks.push((1, Cow::Owned(vec![0u8; 1024])));
+
+    let mut output = Vec::with_capacity(data.len() + 65536);
+    output.extend_from_slice(b"fLaC");
+    let last_idx = blocks.len() - 1;
+    for (idx, (block_type, payload)) in blocks.into_iter().enumerate() {
+        let size = payload.len();
+        if size >= (1 << 24) {
+            return Err("FLAC metadata block exceeds the 16 MB format limit".into());
+        }
+        output.push((if idx == last_idx { 0x80 } else { 0x00 }) | block_type);
+        output.push(((size >> 16) & 0xFF) as u8);
+        output.push(((size >> 8) & 0xFF) as u8);
+        output.push((size & 0xFF) as u8);
+        output.extend_from_slice(&payload);
+    }
+    output.extend_from_slice(&data[cursor..]);
+
+    file.rewind().map_err(io_err)?;
+    file.set_len(0).map_err(io_err)?;
+    file.write_all(&output).map_err(io_err)?;
+    Ok(true)
+}
+
+fn vorbis_comment_has_picture(block: &[u8]) -> Option<bool> {
+    let read_le32 = |offset: usize| -> Option<usize> {
+        let bytes: [u8; 4] = block.get(offset..offset + 4)?.try_into().ok()?;
+        Some(u32::from_le_bytes(bytes) as usize)
+    };
+    let vendor_len = read_le32(0)?;
+    let mut offset = 4usize.checked_add(vendor_len)?;
+    let count = read_le32(offset)?;
+    offset += 4;
+    for _ in 0..count {
+        let len = read_le32(offset)?;
+        offset += 4;
+        let end = offset.checked_add(len)?;
+        let entry = block.get(offset..end)?;
+        offset = end;
+        if let Some(eq) = entry.iter().position(|&b| b == b'=') {
+            let key = &entry[..eq];
+            if key.eq_ignore_ascii_case(b"METADATA_BLOCK_PICTURE")
+                || key.eq_ignore_ascii_case(b"COVERART")
+            {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
 fn save_ogg(comments: &mut VorbisComments, edits: &Edits) -> Result<(), String> {
     edits.apply_to_vorbis(comments);
     if edits.changed(TagField::Artwork) {
@@ -484,6 +622,10 @@ impl<'a> Edits<'a> {
 
     fn changed(&self, field: TagField) -> bool {
         self.fields.contains(&field)
+    }
+
+    fn is_artwork_only(&self) -> bool {
+        !self.fields.is_empty() && self.fields.iter().all(|f| *f == TagField::Artwork)
     }
 
     fn any_changed(&self, fields: &[TagField]) -> bool {
@@ -672,11 +814,26 @@ impl<'a> Edits<'a> {
             (TagField::Comment, &["COMMENT"]),
         ];
         fn set(tag: &mut VorbisComments, keys: &[&str], values: Vec<String>) {
-            for key in keys {
-                tag.remove(key).for_each(drop);
+            // Rebuild in-place via `take_items` because lofty's `VorbisComments::remove` swaps
+            // matching entries to the front and would scramble the order of untouched multi-value tags.
+            let existing: Vec<(String, String)> = tag.take_items().collect();
+            let mut inserted = false;
+            for (k, v) in existing {
+                if keys.iter().any(|target| k.eq_ignore_ascii_case(target)) {
+                    if !inserted {
+                        for value in &values {
+                            tag.push(keys[0].to_string(), value.clone());
+                        }
+                        inserted = true;
+                    }
+                } else {
+                    tag.push(k, v);
+                }
             }
-            for value in values {
-                tag.push(keys[0].to_string(), value);
+            if !inserted {
+                for value in values {
+                    tag.push(keys[0].to_string(), value);
+                }
             }
         }
 
@@ -1004,5 +1161,227 @@ mod tests {
         fs::remove_dir_all(&folder).unwrap();
         assert!(result.is_err());
         assert_eq!(count, 1);
+    }
+
+    fn png_artwork(r: u8, g: u8, b: u8) -> crate::models::ArtworkPayload {
+        let mut img = image::RgbImage::new(2, 2);
+        for pixel in img.pixels_mut() {
+            *pixel = image::Rgb([r, g, b]);
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+        crate::audio::build_artwork_payload(&buf.into_inner(), Some("image/png")).unwrap()
+    }
+
+    fn vorbis_comment_payload(vendor: &str, entries: &[&str]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend((vendor.len() as u32).to_le_bytes());
+        out.extend(vendor.as_bytes());
+        out.extend((entries.len() as u32).to_le_bytes());
+        for e in entries {
+            out.extend((e.len() as u32).to_le_bytes());
+            out.extend(e.as_bytes());
+        }
+        out
+    }
+
+    fn flac_block(block_type: u8, payload: &[u8], last: bool) -> Vec<u8> {
+        let len = payload.len() as u32;
+        let mut out = vec![(if last { 0x80 } else { 0x00 }) | block_type];
+        out.extend(&len.to_be_bytes()[1..]);
+        out.extend(payload);
+        out
+    }
+
+    fn flac_file(comments: &[&str], extra_blocks: &[Vec<u8>]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        // 44.1 kHz, 2 ch, 16-bit, 44100 samples (1s)
+        let mut stream_info = [0u8; 34];
+        stream_info[0..4].copy_from_slice(&[0x10, 0x00, 0x10, 0x00]);
+        stream_info[10] = 0x0A;
+        stream_info[11] = 0xC4;
+        stream_info[12] = 0x42;
+        stream_info[13] = 0xF0;
+        stream_info[14..18].copy_from_slice(&44100u32.to_be_bytes());
+
+        let vc_block = flac_block(4, &vorbis_comment_payload("reference libFLAC", comments), false);
+        let audio = [vec![0xFF, 0xF8, 0x69, 0x08], vec![0x55; 2048]].concat();
+
+        let mut file = b"fLaC".to_vec();
+        file.extend(flac_block(0, &stream_info, false));
+        file.extend(&vc_block);
+        for blk in extra_blocks {
+            file.extend(blk);
+        }
+        file.extend(flac_block(1, &[0u8; 64], true));
+        file.extend(&audio);
+        (file, vc_block, audio)
+    }
+
+    fn ogg_crc(data: &[u8]) -> u32 {
+        let mut crc = 0u32;
+        for &byte in data {
+            crc ^= u32::from(byte) << 24;
+            for _ in 0..8 {
+                crc = if crc & 0x8000_0000 != 0 { (crc << 1) ^ 0x04C1_1DB7 } else { crc << 1 };
+            }
+        }
+        crc
+    }
+
+    fn ogg_page(packets: &[&[u8]], seq: u32, granule: u64, flags: u8) -> Vec<u8> {
+        let mut segs = Vec::new();
+        let mut payload = Vec::new();
+        for pkt in packets {
+            let mut left = pkt.len();
+            while left >= 255 {
+                segs.push(255u8);
+                left -= 255;
+            }
+            segs.push(left as u8);
+            payload.extend_from_slice(pkt);
+        }
+        let mut page = Vec::with_capacity(27 + segs.len() + payload.len());
+        page.extend_from_slice(b"OggS");
+        page.push(0);
+        page.push(flags);
+        page.extend_from_slice(&granule.to_le_bytes());
+        page.extend_from_slice(&0x1234_5678u32.to_le_bytes());
+        page.extend_from_slice(&seq.to_le_bytes());
+        page.extend_from_slice(&[0, 0, 0, 0]);
+        page.push(segs.len() as u8);
+        page.extend_from_slice(&segs);
+        page.extend_from_slice(&payload);
+        let crc = ogg_crc(&page);
+        page[22..26].copy_from_slice(&crc.to_le_bytes());
+        page
+    }
+
+    fn opus_file(comments: &[&str]) -> Vec<u8> {
+        let mut head = b"OpusHead".to_vec();
+        head.extend_from_slice(&[1, 2, 0x38, 0x01, 0x80, 0xBB, 0x00, 0x00, 0, 0, 0]);
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend(vorbis_comment_payload("libopus", comments));
+        [
+            ogg_page(&[&head], 0, 0, 0x02),
+            ogg_page(&[&tags], 1, 0, 0x00),
+            ogg_page(&[&[0u8; 64]], 2, 48312, 0x04),
+        ]
+        .concat()
+    }
+
+    fn vorbis_file(comments: &[&str]) -> Vec<u8> {
+        let mut ident = b"\x01vorbis".to_vec();
+        ident.extend_from_slice(&0u32.to_le_bytes()); // version
+        ident.push(2); // channels
+        ident.extend_from_slice(&44100u32.to_le_bytes()); // sample rate
+        ident.extend_from_slice(&0u32.to_le_bytes()); // bitrate max
+        ident.extend_from_slice(&128000u32.to_le_bytes()); // bitrate nominal
+        ident.extend_from_slice(&0u32.to_le_bytes()); // bitrate min
+        ident.push(0xB8); // blocksize
+        ident.push(1); // framing
+
+        let mut vc = b"\x03vorbis".to_vec();
+        vc.extend(vorbis_comment_payload("libvorbis", comments));
+        vc.push(1); // framing bit
+
+        let mut setup = b"\x05vorbis".to_vec();
+        setup.extend_from_slice(&[0u8; 64]);
+
+        [
+            ogg_page(&[&ident], 0, 0, 0x02),
+            ogg_page(&[&vc, &setup], 1, 0, 0x00),
+            ogg_page(&[&[0u8; 64]], 2, 44100, 0x04),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn flac_artwork_only_save_preserves_multi_value_artists_and_vorbis_comment_block() {
+        let comments = [
+            "ARTIST=Artist A",
+            "ARTIST=Artist B",
+            "ALBUMARTIST=Artist A",
+            "TITLE=Track One",
+        ];
+        let (bytes, vc_block, audio) = flac_file(&comments, &[]);
+        let file = TestFile::new("flac", &bytes);
+
+        let loaded = crate::audio::load_track(&file.0).unwrap();
+        assert_eq!(loaded.metadata.artist, "Artist A; Artist B");
+        assert_eq!(loaded.metadata.album_artist, "Artist A");
+
+        let mut edited = loaded.metadata.clone();
+        let cover = png_artwork(200, 40, 80);
+        edited.artwork = Some(cover.clone());
+        save(&file.0, &edited, &[TagField::Artwork]).unwrap();
+
+        let saved_bytes = file.bytes();
+        // VORBIS_COMMENT block must remain byte-for-byte untouched when only artwork changed
+        assert!(contains(&saved_bytes, &vc_block));
+        assert!(saved_bytes.ends_with(&audio));
+
+        let mut reader = File::open(&file.0).unwrap();
+        let parsed = FlacFile::read_from(&mut reader, ParseOptions::new()).unwrap();
+        let vc = parsed.vorbis_comments().unwrap();
+        assert_eq!(vc.get_all("ARTIST").collect::<Vec<_>>(), vec!["Artist A", "Artist B"]);
+        assert_eq!(vc.get_all("ALBUMARTIST").collect::<Vec<_>>(), vec!["Artist A"]);
+        assert_eq!(parsed.pictures().len(), 1);
+
+        let reloaded = crate::audio::load_track(&file.0).unwrap();
+        assert_eq!(reloaded.metadata.artist, "Artist A; Artist B");
+        assert_eq!(reloaded.metadata.album_artist, "Artist A");
+        assert_eq!(reloaded.metadata.artwork.unwrap().content_hash, cover.content_hash);
+    }
+
+    #[test]
+    fn flac_ogg_and_opus_preserve_multi_value_artist_order_on_other_field_and_artwork_edits() {
+        let comments = [
+            "ARTIST=Artist A",
+            "ARTIST=Artist B",
+            "ALBUMARTIST=Artist A",
+            "TITLE=Old Title",
+        ];
+
+        // 1. Editing TITLE after multi-value ARTISTs must keep both ARTIST entries in exact order
+        let (flac_bytes, _, _) = flac_file(&comments, &[]);
+        let flac = TestFile::new("flac", &flac_bytes);
+        flac.save_title("New Title").unwrap();
+        let mut r = File::open(&flac.0).unwrap();
+        let parsed_flac = FlacFile::read_from(&mut r, ParseOptions::new()).unwrap();
+        let vc = parsed_flac.vorbis_comments().unwrap();
+        assert_eq!(vc.get_all("ARTIST").collect::<Vec<_>>(), vec!["Artist A", "Artist B"]);
+        assert_eq!(vc.get_all("ALBUMARTIST").collect::<Vec<_>>(), vec!["Artist A"]);
+        assert_eq!(vc.get_all("TITLE").collect::<Vec<_>>(), vec!["New Title"]);
+
+        // 2. OGG Vorbis: artwork-only save AND title edit keep separate ordered ARTIST entries
+        let ogg = TestFile::new("ogg", &vorbis_file(&comments));
+        let mut meta = crate::audio::load_track(&ogg.0).unwrap().metadata;
+        let cover = png_artwork(30, 120, 220);
+        meta.artwork = Some(cover.clone());
+        save(&ogg.0, &meta, &[TagField::Artwork]).unwrap();
+        meta.title = "New Title".into();
+        save(&ogg.0, &meta, &[TagField::Title]).unwrap();
+        let mut r = File::open(&ogg.0).unwrap();
+        let parsed_ogg = VorbisFile::read_from(&mut r, ParseOptions::new()).unwrap();
+        let ogg_vc = parsed_ogg.vorbis_comments();
+        assert_eq!(ogg_vc.get_all("ARTIST").collect::<Vec<_>>(), vec!["Artist A", "Artist B"]);
+        assert_eq!(ogg_vc.get_all("ALBUMARTIST").collect::<Vec<_>>(), vec!["Artist A"]);
+        assert_eq!(ogg_vc.get_all("TITLE").collect::<Vec<_>>(), vec!["New Title"]);
+        assert_eq!(ogg_vc.pictures().len(), 1);
+
+        // 3. Opus: artwork-only save AND title edit keep separate ordered ARTIST entries
+        let opus = TestFile::new("opus", &opus_file(&comments));
+        let mut meta = crate::audio::load_track(&opus.0).unwrap().metadata;
+        meta.artwork = Some(cover);
+        save(&opus.0, &meta, &[TagField::Artwork]).unwrap();
+        meta.title = "New Title".into();
+        save(&opus.0, &meta, &[TagField::Title]).unwrap();
+        let mut r = File::open(&opus.0).unwrap();
+        let parsed_opus = OpusFile::read_from(&mut r, ParseOptions::new()).unwrap();
+        let opus_vc = parsed_opus.vorbis_comments();
+        assert_eq!(opus_vc.get_all("ARTIST").collect::<Vec<_>>(), vec!["Artist A", "Artist B"]);
+        assert_eq!(opus_vc.get_all("ALBUMARTIST").collect::<Vec<_>>(), vec!["Artist A"]);
+        assert_eq!(opus_vc.get_all("TITLE").collect::<Vec<_>>(), vec!["New Title"]);
+        assert_eq!(opus_vc.pictures().len(), 1);
     }
 }

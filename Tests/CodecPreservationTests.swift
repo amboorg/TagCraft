@@ -172,6 +172,95 @@ final class CodecPreservationTests: XCTestCase {
         )
     }
 
+    // MARK: - Multi-value Vorbis Comments (artwork-only & field edits)
+
+    func testFLACArtworkOnlySavePreservesMultiValueArtistsAndVorbisCommentBlock() throws {
+        let audio = Data([0xFF, 0xF8, 0x69, 0x08]) + noise(4000)
+        var streamInfo = Data(count: 34)
+        streamInfo[10] = 0x0A
+        streamInfo[11] = 0xC4
+        streamInfo[12] = 0x42
+
+        let commentsData = rawVorbisCommentBlock(entries: [
+            "ARTIST=Artist A",
+            "ARTIST=Artist B",
+            "ALBUMARTIST=Artist A",
+            "TITLE=Track One"
+        ])
+        let commentBlock = flacBlock(4, commentsData)
+        let oldFront = flacBlock(6, flacPicture(type: 3))
+        let content = Data("fLaC".utf8)
+            + flacBlock(0, streamInfo)
+            + commentBlock
+            + oldFront
+            + flacBlock(1, Data(count: 64), last: true)
+            + audio
+
+        let url = folder.appendingPathComponent("multi-artist.flac")
+        try content.write(to: url)
+
+        var meta = try FLACCodec.read(from: url).0
+        XCTAssertEqual(meta.artist, "Artist A; Artist B")
+        XCTAssertEqual(meta.albumArtist, "Artist A")
+
+        let newCover = ArtworkData(data: picture(0x99), mimeType: "image/jpeg")
+        meta.artwork = newCover
+        try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.artwork], format: .flac, to: url)
+
+        let output = try Data(contentsOf: url)
+        // Entire VORBIS_COMMENT block must stay byte-for-byte untouched when only artwork changed
+        XCTAssertNotNil(output.range(of: commentBlock), "VORBIS_COMMENT block was altered on artwork-only save")
+
+        let rawComments = try XCTUnwrap(extractFLACVorbisComments(from: output))
+        XCTAssertEqual(rawComments.values(["ARTIST"]), ["Artist A", "Artist B"])
+        XCTAssertEqual(rawComments.values(["ALBUMARTIST"]), ["Artist A"])
+
+        let reloaded = try FLACCodec.read(from: url).0
+        XCTAssertEqual(reloaded.artist, "Artist A; Artist B")
+        XCTAssertEqual(reloaded.albumArtist, "Artist A")
+        XCTAssertEqual(reloaded.artwork?.data, newCover.data)
+    }
+
+    func testOggAndOpusArtworkOnlySavePreservesMultiValueArtists() throws {
+        let commentsData = rawVorbisCommentBlock(entries: [
+            "ARTIST=Artist A",
+            "ARTIST=Artist B",
+            "ALBUMARTIST=Artist A",
+            "TITLE=Track One"
+        ])
+        let audio = oggPage([noise(2000)], sequence: 2, granule: 960, flags: 0x04)
+
+        let oggHeader = oggPage([Data([0x01]) + Data("vorbis".utf8) + noise(23)], sequence: 0, flags: 0x02)
+            + oggPage([Data([0x03]) + Data("vorbis".utf8) + commentsData + Data([0x01]), Data([0x05]) + Data("vorbis".utf8) + noise(80)], sequence: 1)
+        let opusHeader = oggPage([Data("OpusHead".utf8) + Data([1, 2]) + noise(9)], sequence: 0, flags: 0x02)
+            + oggPage([Data("OpusTags".utf8) + commentsData], sequence: 1)
+
+        for (file, format, header) in [("multi.ogg", AudioFormat.ogg, oggHeader), ("multi.opus", AudioFormat.opus, opusHeader)] {
+            let url = folder.appendingPathComponent(file)
+            try (header + audio).write(to: url)
+
+            var meta = try OggCodec.read(from: url)
+            XCTAssertEqual(meta.artist, "Artist A; Artist B")
+            XCTAssertEqual(meta.albumArtist, "Artist A")
+
+            let newCover = ArtworkData(data: picture(0x77), mimeType: "image/jpeg")
+            meta.artwork = newCover
+            try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.artwork], format: format, to: url)
+
+            let output = try Data(contentsOf: url)
+            let artistEntryA = le32("ARTIST=Artist A".utf8.count) + Data("ARTIST=Artist A".utf8)
+            let artistEntryB = le32("ARTIST=Artist B".utf8.count) + Data("ARTIST=Artist B".utf8)
+            let albumArtistEntry = le32("ALBUMARTIST=Artist A".utf8.count) + Data("ALBUMARTIST=Artist A".utf8)
+            XCTAssertNotNil(output.range(of: artistEntryA + artistEntryB), "\(file): separate ARTIST entries lost or merged")
+            XCTAssertNotNil(output.range(of: albumArtistEntry), "\(file): ALBUMARTIST entry lost")
+
+            let reloaded = try OggCodec.read(from: url)
+            XCTAssertEqual(reloaded.artist, "Artist A; Artist B")
+            XCTAssertEqual(reloaded.albumArtist, "Artist A")
+            XCTAssertEqual(reloaded.artwork?.data, newCover.data)
+        }
+    }
+
     // MARK: - Damaged files
 
     func testTruncatedWAVIsRefusedAndNotTouched() throws {
@@ -366,6 +455,31 @@ final class CodecPreservationTests: XCTestCase {
         let image = picture(UInt8(type))
         return be32(type) + be32(mime.count) + mime + be32(0) + be32(1) + be32(1) + be32(24) + be32(0)
             + be32(image.count) + image
+    }
+
+    private func rawVorbisCommentBlock(vendor: String = "reference libFLAC", entries: [String]) -> Data {
+        func chunk(_ text: String) -> Data { le32(text.utf8.count) + Data(text.utf8) }
+        var block = chunk(vendor) + le32(entries.count)
+        for item in entries { block += chunk(item) }
+        return block
+    }
+
+    private func extractFLACVorbisComments(from data: Data) -> FLACCodec.VorbisCommentBlock? {
+        var cursor = 4
+        var isLast = false
+        while !isLast && cursor + 4 <= data.count {
+            let header = data[cursor]
+            isLast = (header & 0x80) != 0
+            let type = header & 0x7F
+            let size = (Int(data[cursor + 1]) << 16) | (Int(data[cursor + 2]) << 8) | Int(data[cursor + 3])
+            cursor += 4
+            guard cursor + size <= data.count else { return nil }
+            if type == 4 {
+                return FLACCodec.VorbisCommentBlock(data.subdata(in: cursor..<(cursor + size)))
+            }
+            cursor += size
+        }
+        return nil
     }
 
     private func flacBlock(_ type: UInt8, _ payload: Data, last: Bool = false) -> Data {

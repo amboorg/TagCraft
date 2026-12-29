@@ -104,23 +104,34 @@ public enum FLACCodec {
             throw AudioTagError.corruptedFile("No FLAC audio found after the metadata, file left unchanged")
         }
 
-        // Comments
-        var comments = VorbisCommentBlock()
+        // Comments: keep VORBIS_COMMENT untouched when only artwork changed (unless it holds an embedded picture)
+        let textChanged = !changedFields.subtracting([.artwork]).isEmpty
         let commentIndex = blocks.firstIndex { $0.type == 4 }
-        if let commentIndex {
-            guard let parsed = VorbisCommentBlock(blocks[commentIndex].data) else {
+        if textChanged {
+            var comments = VorbisCommentBlock()
+            if let commentIndex {
+                guard let parsed = VorbisCommentBlock(blocks[commentIndex].data) else {
+                    throw AudioTagError.corruptedFile("Corrupted FLAC comment block, file left unchanged")
+                }
+                comments = parsed
+            }
+            comments.update(metadata: metadata, changedFields: changedFields)
+            if changedFields.contains(.artwork) {
+                comments.removeAll(["METADATA_BLOCK_PICTURE"]) // FLAC keeps pictures in their own blocks
+            }
+            if let commentIndex {
+                blocks[commentIndex].data = comments.encoded()
+            } else {
+                blocks.insert((4, comments.encoded()), at: 1)
+            }
+        } else if changedFields.contains(.artwork), let commentIndex {
+            guard var comments = VorbisCommentBlock(blocks[commentIndex].data) else {
                 throw AudioTagError.corruptedFile("Corrupted FLAC comment block, file left unchanged")
             }
-            comments = parsed
-        }
-        comments.update(metadata: metadata, changedFields: changedFields)
-        if changedFields.contains(.artwork) {
-            comments.removeAll(["METADATA_BLOCK_PICTURE"]) // FLAC keeps pictures in their own blocks
-        }
-        if let commentIndex {
-            blocks[commentIndex].data = comments.encoded()
-        } else {
-            blocks.insert((4, comments.encoded()), at: 1)
+            if comments.containsKey("METADATA_BLOCK_PICTURE") {
+                comments.removeAll(["METADATA_BLOCK_PICTURE"])
+                blocks[commentIndex].data = comments.encoded()
+            }
         }
 
         // Cover art: replace the picture shown in the UI, keep the others
@@ -222,6 +233,10 @@ public enum FLACCodec {
                 if !found.isEmpty { return found }
             }
             return []
+        }
+
+        func containsKey(_ key: String) -> Bool {
+            entries.contains { Self.key(of: $0) == key }
         }
 
         mutating func removeAll(_ keys: [String]) {

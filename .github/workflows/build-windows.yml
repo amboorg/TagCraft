@@ -10,7 +10,29 @@ permissions:
   contents: write
 
 jobs:
+  release-notes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      body: ${{ steps.notes.outputs.body }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Write release notes
+        id: notes
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes="$(scripts/release-notes.sh "$TAG")"
+          delimiter="notes_$(openssl rand -hex 16)"
+          printf 'body<<%s\n%s\n%s\n' "$delimiter" "$notes" "$delimiter" >> "$GITHUB_OUTPUT"
+
   build-windows:
+    needs: release-notes
     runs-on: windows-latest
     defaults:
       run:
@@ -44,6 +66,7 @@ jobs:
           projectPath: windows
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.2.0' }}
           releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.2.0' }}"
+          releaseBody: ${{ needs.release-notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: false

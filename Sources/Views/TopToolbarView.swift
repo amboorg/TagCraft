@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct TopToolbarView: View {
     @Bindable var store: AppStore
+    @State private var showAccentPopover = false
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -197,6 +198,30 @@ public struct TopToolbarView: View {
                     .buttonStyle(.plain)
                     .help(String(localized: "Show / hide inspector", comment: "Tooltip for inspector toggle button"))
                 }
+
+                // Accent Color Picker Button (available in both empty & loaded states)
+                Button {
+                    showAccentPopover.toggle()
+                } label: {
+                    Circle()
+                        .fill(TC.accent)
+                        .frame(width: 13, height: 13)
+                        .overlay(Circle().stroke(Color.primary.opacity(0.22), lineWidth: 0.8))
+                        .frame(width: 28, height: 27)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(TC.surfaceSubtle)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(TC.hairline, lineWidth: 0.8)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "Accent Color", comment: "Tooltip for accent color picker button"))
+                .popover(isPresented: $showAccentPopover, arrowEdge: .bottom) {
+                    accentColorPopover
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -276,8 +301,9 @@ public struct TopToolbarView: View {
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(TC.accent.opacity(0.35), lineWidth: 1))
     }
 
-    private func filterChip(_ filter: TrackFilter, count: Int, tint: Color = TC.accent) -> some View {
+    private func filterChip(_ filter: TrackFilter, count: Int, tint: Color? = nil) -> some View {
         let active = store.activeFilter == filter
+        let resolvedTint = tint ?? TC.accent
         return Button {
             withAnimation(.easeOut(duration: 0.14)) {
                 store.activeFilter = filter
@@ -295,19 +321,19 @@ public struct TopToolbarView: View {
                     .padding(.vertical, 1)
                     .background(
                         Capsule()
-                            .fill(active ? tint : Color.primary.opacity(0.08))
+                            .fill(active ? resolvedTint : Color.primary.opacity(0.08))
                     )
             }
-            .foregroundStyle(active ? tint : .secondary)
+            .foregroundStyle(active ? resolvedTint : .secondary)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(
                 Capsule()
-                    .fill(active ? tint.opacity(0.14) : TC.surfaceSubtle)
+                    .fill(active ? resolvedTint.opacity(0.14) : TC.surfaceSubtle)
             )
             .overlay(
                 Capsule()
-                    .stroke(active ? tint.opacity(0.42) : TC.hairline, lineWidth: 0.8)
+                    .stroke(active ? resolvedTint.opacity(0.42) : TC.hairline, lineWidth: 0.8)
             )
         }
         .buttonStyle(.plain)
@@ -315,5 +341,64 @@ public struct TopToolbarView: View {
 
     private var searchSettingsPopover: some View {
         AutoTagSettingsView(store: store)
+    }
+
+    private var accentColorPopover: some View {
+        let theme = TCTheme.shared
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Accent Color", comment: "Popover title for choosing custom accent color")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                if theme.accentHex.uppercased() != TCTheme.defaultHex {
+                    Button(String(localized: "Reset", comment: "Button to reset accent color to default blue")) {
+                        theme.resetAccent()
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(TC.accent)
+                    .buttonStyle(.plain)
+                }
+            }
+
+            HStack(spacing: 8) {
+                ForEach(TCTheme.presets) { preset in
+                    let isSelected = theme.accentHex.uppercased() == preset.hex.uppercased()
+                    let swatchColor = TCTheme.color(fromHex: preset.hex) ?? TC.accent
+                    Button {
+                        theme.accentHex = preset.hex
+                    } label: {
+                        Circle()
+                            .fill(swatchColor)
+                            .frame(width: 20, height: 20)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white.opacity(0.85), lineWidth: isSelected ? 2 : 0)
+                                    .padding(2)
+                            )
+                            .overlay(
+                                Circle()
+                                    .stroke(isSelected ? swatchColor : Color.primary.opacity(0.16), lineWidth: isSelected ? 1.5 : 0.6)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(preset.name)
+                }
+            }
+
+            Divider().opacity(0.5)
+
+            ColorPicker(
+                selection: Binding(
+                    get: { theme.accentColor },
+                    set: { theme.setAccent(color: $0) }
+                ),
+                supportsOpacity: false
+            ) {
+                Text("Custom Color…", comment: "Label for native color wheel picker")
+                    .font(.system(size: 12, weight: .medium))
+            }
+        }
+        .padding(12)
+        .frame(width: 224)
     }
 }

@@ -78,6 +78,39 @@ const DEFAULT_OPTIONS: AutoTagOptions = {
   maxConcurrency: 10,
 };
 
+const DEFAULT_ACCENT_HEX = "#0A84FF";
+const ACCENT_PRESETS = [
+  { name: "Blue", hex: "#0A84FF" },
+  { name: "Indigo", hex: "#5E5CE6" },
+  { name: "Purple", hex: "#AF52DE" },
+  { name: "Pink", hex: "#FF375F" },
+  { name: "Orange", hex: "#FF9F0A" },
+  { name: "Green", hex: "#30D158" },
+  { name: "Teal", hex: "#32ADE6" },
+];
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim().replace(/^#/, "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function adjustHexBrightness(hex: string, delta: number): string {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return hex;
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n + delta)));
+  return (
+    "#" +
+    [clamp(rgb[0]), clamp(rgb[1]), clamp(rgb[2])]
+      .map((v) => v.toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
 export default function App() {
   const [tracks, setTracks] = useState<TrackState[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -94,6 +127,16 @@ export default function App() {
   const [showInspector, setShowInspector] = useState(true);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showAccentPicker, setShowAccentPicker] = useState(false);
+  const [accentHex, setAccentHex] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem("tagcraft.ui.accentHex");
+      if (saved && parseHexRgb(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_ACCENT_HEX;
+  });
   const [showAllCandidates, setShowAllCandidates] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -719,6 +762,21 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+  // Sync custom accent color to CSS variables & persist
+  useEffect(() => {
+    const rgb = parseHexRgb(accentHex);
+    if (!rgb) return;
+    const root = document.documentElement.style;
+    root.setProperty("--accent", accentHex);
+    root.setProperty("--accent-hover", adjustHexBrightness(accentHex, 20));
+    root.setProperty("--accent-rgb", `${rgb[0]}, ${rgb[1]}, ${rgb[2]}`);
+    try {
+      localStorage.setItem("tagcraft.ui.accentHex", accentHex);
+    } catch {
+      // ignore storage errors
+    }
+  }, [accentHex]);
+
   // Sync audio element volume & persist preference
   useEffect(() => {
     if (audioRef.current) {
@@ -1034,7 +1092,7 @@ export default function App() {
   const pct = progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
 
   return (
-    <div className="app-shell" onClick={() => { if (showToolsMenu) setShowToolsMenu(false); if (showSettings) setShowSettings(false); }}>
+    <div className="app-shell" onClick={() => { if (showToolsMenu) setShowToolsMenu(false); if (showSettings) setShowSettings(false); if (showAccentPicker) setShowAccentPicker(false); }}>
       <audio
         ref={audioRef}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
@@ -1374,6 +1432,55 @@ export default function App() {
               </button>
             </>
           )}
+
+          {tracks.length === 0 && <div className="spacer" />}
+
+          <div className="popover-anchor" onClick={(e) => e.stopPropagation()}>
+            <button
+              className="btn btn-icon"
+              onClick={() => setShowAccentPicker((v) => !v)}
+              title="Accent Color"
+            >
+              <span className="accent-dot" />
+            </button>
+            {showAccentPicker && (
+              <div className="popover-menu" style={{ width: 224, padding: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                  <span style={{ fontWeight: 600, fontSize: 12 }}>Accent Color</span>
+                  {accentHex.toUpperCase() !== DEFAULT_ACCENT_HEX && (
+                    <button
+                      type="button"
+                      style={{ border: "none", background: "transparent", color: "var(--accent)", fontSize: 11, fontWeight: 500 }}
+                      onClick={() => setAccentHex(DEFAULT_ACCENT_HEX)}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <div className="accent-swatches">
+                  {ACCENT_PRESETS.map((p) => (
+                    <button
+                      key={p.hex}
+                      type="button"
+                      className={`accent-swatch ${accentHex.toUpperCase() === p.hex ? "active" : ""}`}
+                      style={{ background: p.hex }}
+                      title={p.name}
+                      onClick={() => setAccentHex(p.hex)}
+                    />
+                  ))}
+                </div>
+                <label className="accent-custom-row">
+                  <span>Custom Color…</span>
+                  <input
+                    type="color"
+                    className="accent-color-input"
+                    value={accentHex}
+                    onChange={(e) => setAccentHex(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+          </div>
         </div>
 
         {availableUpdate && (
@@ -1830,6 +1937,7 @@ export default function App() {
         trackCount={tracks.length}
         modifiedCount={modifiedCount}
         toast={toast}
+        accentColor={accentHex}
         onTogglePlay={() => {
           if (playingTrack) togglePlay(playingTrack);
         }}

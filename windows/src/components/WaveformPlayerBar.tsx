@@ -31,6 +31,7 @@ interface WaveformPlayerBarProps {
   trackCount: number;
   modifiedCount: number;
   toast: { text: string; isError?: boolean } | null;
+  accentColor?: string;
   onTogglePlay: () => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -53,6 +54,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
   trackCount,
   modifiedCount,
   toast,
+  accentColor,
   onTogglePlay,
   onPrevious,
   onNext,
@@ -200,7 +202,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
     ctx.fill();
 
     ctx.restore();
-  }, [track, peaks, progress, hoverRatio, canvasWidth]);
+  }, [track, peaks, progress, hoverRatio, canvasWidth, accentColor]);
 
   const ratioFromClientX = useCallback((clientX: number): { ratio: number; x: number } | null => {
     const box = canvasBoxRef.current;

@@ -117,6 +117,7 @@ public struct MiniPlayerBar: View {
                             peaks: waveformPeaks,
                             progress: progress,
                             duration: totalDuration,
+                            accentColor: TC.accent,
                             onScrubChange: { ratio in
                                 draggingProgress = ratio
                                 let target = ratio * totalDuration
@@ -291,6 +292,7 @@ private struct WaveformScrubberView: View {
     let peaks: [Float]?
     let progress: Double
     let duration: TimeInterval
+    let accentColor: Color
     let onScrubChange: (Double) -> Void
     let onScrubEnd: (Double) -> Void
 
@@ -387,7 +389,7 @@ private struct WaveformScrubberView: View {
         let hoverHighlightColor = colorScheme == .dark
             ? Color.white.opacity(0.36)
             : Color.black.opacity(0.30)
-        let playedColor = TC.accent
+        let playedColor = accentColor
 
         let resampled = resample(peaks: peaks, to: barCount)
         let hoverPosX = hoverRatio.map { CGFloat($0) * width }
@@ -426,7 +428,7 @@ private struct WaveformScrubberView: View {
 
         // Crisp vertical playhead with top & bottom end-caps (matching Audition Bar design)
         let headX = min(max(3, playedX), width - 3)
-        let playheadColor = TC.accent
+        let playheadColor = accentColor
         let lineRect = CGRect(x: headX - 0.75, y: 2.5, width: 1.5, height: height - 5)
         context.fill(Path(lineRect), with: .color(playheadColor))
 

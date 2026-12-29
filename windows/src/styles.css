@@ -7,14 +7,15 @@
   --bg-input: #2c2c2e;
   --surface: rgba(255, 255, 255, 0.05);
   --surface-hover: rgba(255, 255, 255, 0.075);
-  --surface-selected: #0a84ff;
   --hairline: rgba(255, 255, 255, 0.10);
   --text: #f2f2f5;
   --text-sec: #a1a1a8;
   --text-ter: #787880;
+  --accent-rgb: 10, 132, 255;
   --accent: #0a84ff;
   --accent-hover: #2994ff;
-  --accent-soft: rgba(10, 132, 255, 0.18);
+  --accent-soft: rgba(var(--accent-rgb), 0.18);
+  --surface-selected: var(--accent);
   --success: #29c27d;
   --success-soft: rgba(41, 194, 125, 0.14);
   --warning: #f2a62e;
@@ -23,7 +24,7 @@
   --danger-soft: rgba(235, 87, 91, 0.14);
   --wave-unplayed: rgba(255, 255, 255, 0.20);
   --wave-hover: rgba(255, 255, 255, 0.36);
-  --wave-playhead: #0a84ff;
+  --wave-playhead: var(--accent);
   --wave-guide: rgba(255, 255, 255, 0.24);
   --radius: 8px;
 }
@@ -36,17 +37,15 @@
     --bg-input: #ffffff;
     --surface: rgba(0, 0, 0, 0.045);
     --surface-hover: rgba(0, 0, 0, 0.065);
-    --surface-selected: rgba(10, 132, 255, 0.16);
+    --surface-selected: rgba(var(--accent-rgb), 0.16);
     --hairline: rgba(0, 0, 0, 0.10);
     --text: #1d1d1f;
     --text-sec: #6e6e73;
     --text-ter: #8e8e93;
-    --accent: #0a84ff;
-    --accent-hover: #0070e0;
-    --accent-soft: rgba(10, 132, 255, 0.15);
+    --accent-soft: rgba(var(--accent-rgb), 0.15);
     --wave-unplayed: rgba(0, 0, 0, 0.17);
     --wave-hover: rgba(0, 0, 0, 0.30);
-    --wave-playhead: #0a84ff;
+    --wave-playhead: var(--accent);
     --wave-guide: rgba(0, 0, 0, 0.22);
   }
 }
@@ -743,8 +742,8 @@ button {
 
 /* Audition Bar with Interactive Waveform */
 .track-row.highlighted {
-  background: rgba(10, 132, 255, 0.24);
-  border-color: rgba(10, 132, 255, 0.72);
+  background: rgba(var(--accent-rgb), 0.24);
+  border-color: rgba(var(--accent-rgb), 0.72);
   transition: background 0.25s ease, border-color 0.25s ease;
 }
 
@@ -844,8 +843,61 @@ button {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 2px 8px rgba(99, 119, 245, 0.34);
+  box-shadow: 0 2px 8px rgba(var(--accent-rgb), 0.34);
   transition: background 0.14s ease, transform 0.1s ease;
+}
+
+.accent-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 99px;
+  background: var(--accent);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: block;
+}
+
+.accent-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px 8px;
+}
+
+.accent-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 99px;
+  border: 1.5px solid transparent;
+  padding: 0;
+  transition: transform 0.12s ease;
+}
+
+.accent-swatch:hover {
+  transform: scale(1.1);
+}
+
+.accent-swatch.active {
+  box-shadow: 0 0 0 2px var(--bg-elev), 0 0 0 3.5px var(--accent);
+}
+
+.accent-custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+}
+
+.accent-color-input {
+  width: 30px;
+  height: 22px;
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
 }
 
 .play-circle:hover {

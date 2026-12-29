@@ -69,6 +69,7 @@ public struct MainWindowView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 620)
+        .tint(TC.accent)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleFileDrop(providers: providers)
         }

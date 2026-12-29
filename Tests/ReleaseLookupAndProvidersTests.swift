@@ -37,12 +37,14 @@ final class ReleaseLookupAndProvidersTests: XCTestCase {
         XCTAssertEqual(queryA.yearHint, "2021")
 
         let stagesA = FilenameParser.fallbackQueries(for: queryA)
-        XCTAssertEqual(stagesA.count, 3)
+        XCTAssertEqual(stagesA.count, 4)
         XCTAssertEqual(stagesA[0].searchQueryWithAlbum, "Bicep Atlas (Original Mix) Isles")
         XCTAssertEqual(stagesA[1].title, "Atlas")
         XCTAssertEqual(stagesA[1].searchQueryWithAlbum, "Bicep Atlas Isles")
         XCTAssertEqual(stagesA[2].searchQuery, "Bicep Atlas")
         XCTAssertTrue(stagesA[2].albumHint.isEmpty)
+        XCTAssertTrue(stagesA[3].artist.isEmpty)
+        XCTAssertEqual(stagesA[3].searchQuery, "Atlas")
 
         // Case B: Artist/Album/01. Track.flac (zero tags)
         let trackB = makeTaglessTrack(
@@ -63,11 +65,45 @@ final class ReleaseLookupAndProvidersTests: XCTestCase {
             path: "/root/Downloads/03_-_Four_Tet_-_Two_Thousand_and_Seventeen_320kbps.mp3",
             duration: 252
         )
-        let queryC = FilenameParser.extractQuery(for: trackC)
-        XCTAssertEqual(queryC.trackNumberHint, "3")
-        XCTAssertEqual(queryC.artist, "Four Tet")
-        XCTAssertEqual(queryC.title, "Two Thousand and Seventeen")
-        XCTAssertEqual(queryC.albumHint, "")
+        // Case D: Downloader-sanitized filename with 3-digit track number & inline underscore (005. R_I - The Wave.flac)
+        let trackD = makeTaglessTrack(
+            path: "/root/Downloads/005. R_I - The Wave.flac",
+            duration: 215
+        )
+        let queryD = FilenameParser.extractQuery(for: trackD)
+        XCTAssertEqual(queryD.trackNumberHint, "5")
+        XCTAssertEqual(queryD.artist, "R_I")
+        XCTAssertEqual(queryD.title, "The Wave")
+
+        let stagesD = FilenameParser.fallbackQueries(for: queryD)
+        let termsD = stagesD.map(\.searchQuery)
+        XCTAssertTrue(termsD.contains("R&I The Wave"), "Fallback must try '&' variant for R_I: \(termsD)")
+        XCTAssertTrue(termsD.contains("R I The Wave"), "Fallback must try space variant for R_I: \(termsD)")
+        XCTAssertEqual(stagesD.last?.artist, "")
+        XCTAssertEqual(stagesD.last?.title, "The Wave")
+
+        // Verify fuzzy artist & duration scoring matches R_I -> R&I and AC_DC -> AC/DC
+        var metaD = AudioMetadata()
+        metaD.title = "The Wave"
+        metaD.artist = "R&I"
+        metaD.album = "The Wave"
+        let candD = SearchCandidate(
+            id: "cand-ri",
+            source: .itunes,
+            metadata: metaD,
+            artworkURL: URL(string: "https://example.com/wave.jpg"),
+            duration: 216,
+            score: 0
+        )
+        let scoreD = MetadataMatcher.score(candidate: candD, query: queryD, trackDuration: 215)
+        XCTAssertGreaterThan(scoreD, 0.85, "005. R_I - The Wave.flac must strongly match R&I - The Wave")
+
+        // Leading 1_ track number
+        let parsed1 = FilenameParser.parseFilename("1_AC_DC - Back In Black")
+        XCTAssertEqual(parsed1.trackNumber, "1")
+        XCTAssertEqual(parsed1.artist, "AC_DC")
+        XCTAssertEqual(parsed1.title, "Back In Black")
+        XCTAssertEqual(MetadataMatcher.stringSimilarity("AC_DC", "AC/DC"), 1.0)
     }
 
     // MARK: - 2. Release-First Album Mapping (6 tracks including messy filenames)

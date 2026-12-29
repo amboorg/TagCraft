@@ -135,13 +135,64 @@ impl ParsedTrackQuery {
 }
 
 pub fn clean_string(input: &str) -> String {
-    let mut text = input.replace('_', " ");
+    clean_string_with_options(input, false)
+}
+
+pub fn clean_string_with_options(input: &str, preserve_inline_underscores: bool) -> String {
+    let mut text = if preserve_inline_underscores {
+        let s = input.replace(" _ ", " - ").replace("_-_", " - ");
+        let re_multi = Regex::new(r"_{2,}").unwrap();
+        re_multi.replace_all(&s, " ").to_string()
+    } else {
+        input.replace('_', " ")
+    };
     for re in JUNK_REGEXES.iter() {
         text = re.replace_all(&text, " ").to_string();
     }
     text = MULTISPACE_RE.replace_all(&text, " ").to_string();
     text.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '_' | '.'))
         .to_string()
+}
+
+pub fn has_inline_underscore(input: &str) -> bool {
+    let chars: Vec<char> = input.chars().collect();
+    if chars.len() < 3 {
+        return false;
+    }
+    for i in 1..(chars.len() - 1) {
+        if chars[i] == '_'
+            && !chars[i - 1].is_whitespace()
+            && chars[i - 1] != '_'
+            && !chars[i + 1].is_whitespace()
+            && chars[i + 1] != '_'
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn replace_inline_underscores(input: &str, replacement: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    if chars.len() < 3 {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len() + 4);
+    for i in 0..chars.len() {
+        if chars[i] == '_'
+            && i > 0
+            && i < chars.len() - 1
+            && !chars[i - 1].is_whitespace()
+            && chars[i - 1] != '_'
+            && !chars[i + 1].is_whitespace()
+            && chars[i + 1] != '_'
+        {
+            out.push_str(replacement);
+        } else {
+            out.push(chars[i]);
+        }
+    }
+    out
 }
 
 pub fn clean_folder_component(input: &str) -> String {
@@ -153,12 +204,19 @@ pub fn clean_folder_component(input: &str) -> String {
 }
 
 pub fn clean_for_fallback_search(input: &str) -> String {
-    let mut text = clean_string(input);
+    clean_for_fallback_search_with_options(input, false)
+}
+
+pub fn clean_for_fallback_search_with_options(
+    input: &str,
+    preserve_inline_underscores: bool,
+) -> String {
+    let mut text = clean_string_with_options(input, preserve_inline_underscores);
     if let Some(caps) = LEADING_TRACK_RE.captures(&text.clone()) {
         if let (Some(num_m), Some(rem_m)) = (caps.get(1), caps.get(2)) {
             if let Ok(n) = num_m.as_str().parse::<u32>() {
                 let rem = rem_m.as_str().trim();
-                if (1..=199).contains(&n) && !rem.is_empty() {
+                if (1..=999).contains(&n) && !rem.is_empty() {
                     text = rem.to_string();
                 }
             }
@@ -183,6 +241,10 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
         }
     };
 
+    let artist_has_inline = has_inline_underscore(&query.artist);
+    let title_has_inline = has_inline_underscore(&query.title);
+    let has_inline = artist_has_inline || title_has_inline;
+
     // Stage 1: Full query (artist + title + album when available)
     let term1 = if !query.album_hint.is_empty() {
         query.search_query_with_album()
@@ -192,8 +254,8 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
     push_unique(query.clone(), term1);
 
     // Stage 2: Cleaned query (stripped track numbers, feat./ft., (Original Mix), (Remastered), junk)
-    let cleaned_artist = clean_for_fallback_search(&query.artist);
-    let cleaned_title_raw = clean_for_fallback_search(&query.title);
+    let cleaned_artist = clean_for_fallback_search_with_options(&query.artist, artist_has_inline);
+    let cleaned_title_raw = clean_for_fallback_search_with_options(&query.title, title_has_inline);
     let cleaned_title = if cleaned_title_raw.is_empty() {
         query.title.clone()
     } else {
@@ -214,16 +276,65 @@ pub fn fallback_queries(query: &ParsedTrackQuery) -> Vec<ParsedTrackQuery> {
     };
     push_unique(stage2, term2);
 
+    // Inline underscore variants (downloader sanitizing of & or /): try '&' then ' '
+    if has_inline {
+        let amp_q = ParsedTrackQuery {
+            artist: replace_inline_underscores(&cleaned_artist, "&"),
+            title: replace_inline_underscores(&cleaned_title, "&"),
+            album_hint: String::new(),
+            folder_album_hint: query.folder_album_hint.clone(),
+            track_number_hint: query.track_number_hint.clone(),
+        };
+        let amp_term = amp_q.search_query();
+        push_unique(amp_q, amp_term);
+
+        let space_artist = MULTISPACE_RE
+            .replace_all(&replace_inline_underscores(&cleaned_artist, " "), " ")
+            .to_string();
+        let space_title = MULTISPACE_RE
+            .replace_all(&replace_inline_underscores(&cleaned_title, " "), " ")
+            .to_string();
+        let space_q = ParsedTrackQuery {
+            artist: space_artist,
+            title: space_title,
+            album_hint: String::new(),
+            folder_album_hint: query.folder_album_hint.clone(),
+            track_number_hint: query.track_number_hint.clone(),
+        };
+        let space_term = space_q.search_query();
+        push_unique(space_q, space_term);
+    }
+
     // Stage 3: Artist + cleaned title only (no album) with duration verification
     let stage3 = ParsedTrackQuery {
         artist: cleaned_artist,
-        title: cleaned_title,
+        title: cleaned_title.clone(),
         album_hint: String::new(),
         folder_album_hint: query.folder_album_hint.clone(),
         track_number_hint: query.track_number_hint.clone(),
     };
     let term3 = stage3.search_query();
     push_unique(stage3, term3);
+
+    // Final stage: Title-only query (only run when previous stages return 0 results)
+    let final_title = if has_inline {
+        MULTISPACE_RE
+            .replace_all(&replace_inline_underscores(&cleaned_title, " "), " ")
+            .to_string()
+    } else {
+        cleaned_title
+    };
+    if !query.artist.is_empty() && !final_title.is_empty() {
+        let title_only = ParsedTrackQuery {
+            artist: String::new(),
+            title: final_title,
+            album_hint: String::new(),
+            folder_album_hint: query.folder_album_hint.clone(),
+            track_number_hint: query.track_number_hint.clone(),
+        };
+        let t_term = title_only.search_query();
+        push_unique(title_only, t_term);
+    }
 
     stages
 }
@@ -242,13 +353,13 @@ pub fn split_artist_title(text: &str) -> Option<(String, String)> {
 }
 
 pub fn parse_filename_with_track(raw_name: &str) -> (String, String, String) {
-    let mut name = clean_string(raw_name);
+    let mut name = clean_string_with_options(raw_name, raw_name.contains(' '));
     let mut track_num = String::new();
     if let Some(caps) = LEADING_TRACK_RE.captures(&name.clone()) {
         if let (Some(num_m), Some(rem_m)) = (caps.get(1), caps.get(2)) {
             if let Ok(n) = num_m.as_str().parse::<u32>() {
                 let rem = rem_m.as_str().trim();
-                if (1..=199).contains(&n) && !rem.is_empty() {
+                if (1..=999).contains(&n) && !rem.is_empty() {
                     track_num = n.to_string();
                     name = rem.to_string();
                 }
@@ -1118,6 +1229,10 @@ pub async fn lookup_single(
     let mut all: Vec<SearchCandidate> = Vec::new();
 
     for (stage_idx, stage_q) in stages.iter().enumerate() {
+        let is_title_only_fallback = stage_q.artist.is_empty() && !query.artist.is_empty();
+        if is_title_only_fallback && !all.is_empty() {
+            continue;
+        }
         let include_album = stage_idx == 0 && !stage_q.album_hint.is_empty();
         let (itunes_res, deezer_res) = tokio::join!(
             async {

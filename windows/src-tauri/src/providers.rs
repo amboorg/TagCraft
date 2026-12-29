@@ -1757,12 +1757,14 @@ mod tests {
         assert_eq!(q_a.album_hint, "Isles");
 
         let stages = fallback_queries(&q_a);
-        assert_eq!(stages.len(), 3);
+        assert_eq!(stages.len(), 4);
         assert_eq!(stages[0].search_query_with_album(), "Bicep Atlas (Original Mix) Isles");
         assert_eq!(stages[1].title, "Atlas");
         assert_eq!(stages[1].search_query_with_album(), "Bicep Atlas Isles");
         assert_eq!(stages[2].search_query(), "Bicep Atlas");
         assert!(stages[2].album_hint.is_empty());
+        assert!(stages[3].artist.is_empty());
+        assert_eq!(stages[3].search_query(), "Atlas");
 
         let inp_b = make_tagless_input(
             "b",
@@ -1787,6 +1789,49 @@ mod tests {
         assert_eq!(q_c.artist, "Four Tet");
         assert_eq!(q_c.title, "Two Thousand and Seventeen");
         assert!(q_c.album_hint.is_empty());
+
+        // Case D: Downloader-sanitized filename (005. R_I - The Wave.flac -> R&I - The Wave)
+        let inp_d = make_tagless_input(
+            "d",
+            r"C:\Users\Downloads\005. R_I - The Wave.flac",
+            "005. R_I - The Wave",
+            215.0,
+        );
+        let q_d = extract_query(&inp_d);
+        assert_eq!(q_d.track_number_hint, "5");
+        assert_eq!(q_d.artist, "R_I");
+        assert_eq!(q_d.title, "The Wave");
+
+        let stages_d = fallback_queries(&q_d);
+        let terms_d: Vec<String> = stages_d.iter().map(|s| s.search_query()).collect();
+        assert!(terms_d.contains(&"R&I The Wave".to_string()), "terms: {:?}", terms_d);
+        assert!(terms_d.contains(&"R I The Wave".to_string()), "terms: {:?}", terms_d);
+        assert_eq!(stages_d.last().unwrap().artist, "");
+        assert_eq!(stages_d.last().unwrap().title, "The Wave");
+
+        let mut meta_d = AudioMetadata::default();
+        meta_d.title = "The Wave".into();
+        meta_d.artist = "R&I".into();
+        meta_d.album = "The Wave".into();
+        let cand_d = SearchCandidate {
+            id: "cand-ri".into(),
+            source: "iTunes".into(),
+            metadata: meta_d,
+            artwork_url: Some("https://example.com/wave.jpg".into()),
+            thumbnail_url: None,
+            duration: Some(216.0),
+            score: 0.0,
+            release_id: None,
+            is_compilation: false,
+        };
+        let score_d = score_candidate(&cand_d, &q_d, 215.0);
+        assert!(score_d > 0.85, "expected >0.85, got {}", score_d);
+
+        let (tn1, a1, t1) = crate::lookup::parse_filename_with_track("1_AC_DC - Back In Black");
+        assert_eq!(tn1, "1");
+        assert_eq!(a1, "AC_DC");
+        assert_eq!(t1, "Back In Black");
+        assert!((string_similarity("AC_DC", "AC/DC") - 1.0).abs() < 0.001);
     }
 
     #[test]

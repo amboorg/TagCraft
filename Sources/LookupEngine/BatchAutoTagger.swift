@@ -59,9 +59,15 @@ public enum BatchAutoTagger {
         // Multi-stage fallback text search:
         // Stage 1: Full query (artist + title + album)
         // Stage 2: Cleaned query (stripped track numbers, feat., (Original Mix), (Remastered), format junk)
+        // Stage 2b (if inline _): '&' and ' ' variants
         // Stage 3: Artist + cleaned title only (no album) with ±5s duration verification
+        // Final stage: Title-only query (only when previous stages returned 0 results)
         for (stageIdx, stageQuery) in stages.enumerated() {
             guard !Task.isCancelled else { break }
+            let isTitleOnlyFallback = stageQuery.artist.isEmpty && !query.artist.isEmpty
+            if isTitleOnlyFallback && !all.isEmpty {
+                continue
+            }
             let includeAlbum = (stageIdx == 0 && !stageQuery.albumHint.isEmpty)
 
             async let itunesResults: [SearchCandidate] = options.useITunes

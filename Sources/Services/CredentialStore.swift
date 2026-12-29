@@ -11,6 +11,9 @@ public enum CredentialStore {
     }
 
     public static func load(_ account: Account) -> String {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return ""
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

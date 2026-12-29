@@ -89,8 +89,18 @@ public enum FilenameParser {
         #"\b(?:64|96|128|160|192|224|256|320)\s*kbps\b"#
     ]
 
-    public static func cleanString(_ input: String) -> String {
-        var text = input.replacingOccurrences(of: "_", with: " ")
+    /// Replaces underscores with spaces unless the string contains spaces and inline single underscores
+    /// (e.g. "005. R_I - The Wave" preserves "R_I" while "03_-_Four_Tet_-_Title" becomes spaced).
+    public static func cleanString(_ input: String, preserveInlineUnderscores: Bool = false) -> String {
+        var text: String
+        if preserveInlineUnderscores {
+            text = input
+                .replacingOccurrences(of: #" _ "#, with: " - ")
+                .replacingOccurrences(of: #"_-_"#, with: " - ")
+                .replacingOccurrences(of: #"_{2,}"#, with: " ", options: .regularExpression)
+        } else {
+            text = input.replacingOccurrences(of: "_", with: " ")
+        }
         for pattern in junkPatterns {
             if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
                 let range = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -101,6 +111,36 @@ public enum FilenameParser {
         text = text.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
         text = text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-–—_.")))
         return text
+    }
+
+    /// Returns true if the text contains at least one single underscore between two non-whitespace, non-underscore characters (e.g. "R_I", "AC_DC", "A_B").
+    public static func hasInlineUnderscore(_ input: String) -> Bool {
+        let chars = Array(input)
+        guard chars.count >= 3 else { return false }
+        for i in 1..<(chars.count - 1) {
+            if chars[i] == "_" && !chars[i - 1].isWhitespace && chars[i - 1] != "_" && !chars[i + 1].isWhitespace && chars[i + 1] != "_" {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Replaces inline single underscores (between non-whitespace/non-underscore chars) with the given replacement string.
+    public static func replacingInlineUnderscores(_ input: String, with replacement: String) -> String {
+        let chars = Array(input)
+        guard chars.count >= 3 else { return input }
+        var out = String()
+        out.reserveCapacity(input.count + 4)
+        for i in 0..<chars.count {
+            if chars[i] == "_" && i > 0 && i < chars.count - 1
+                && !chars[i - 1].isWhitespace && chars[i - 1] != "_"
+                && !chars[i + 1].isWhitespace && chars[i + 1] != "_" {
+                out.append(replacement)
+            } else {
+                out.append(chars[i])
+            }
+        }
+        return out
     }
 
     /// Cleans folder names more aggressively (stripping standalone WEB / Vinyl / FLAC / lossless tags)
@@ -117,16 +157,16 @@ public enum FilenameParser {
         return text
     }
 
-    /// Strips leading track numbers, feat./ft., (Original Mix)/(Extended Mix)/(Remastered ...), and format junk for fallback search
-    public static func cleanForFallbackSearch(_ input: String) -> String {
-        var text = cleanString(input)
-        // Strip leading track numbers like "01 - ", "01. ", "01 "
+    /// Strips leading track numbers (including 3-digit like "005. ", "01 - ", "1_"), feat./ft., (Original Mix)/(Extended Mix)/(Remastered ...), and format junk for fallback search
+    public static func cleanForFallbackSearch(_ input: String, preserveInlineUnderscores: Bool = false) -> String {
+        var text = cleanString(input, preserveInlineUnderscores: preserveInlineUnderscores)
+        // Strip leading track numbers like "005. ", "01 - ", "1_ ", "01 "
         if let regex = try? NSRegularExpression(pattern: #"^(?:(?:\d{1,2}-)?(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$"#) {
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
             if let match = regex.firstMatch(in: text, options: [], range: range),
                let r1 = Range(match.range(at: 1), in: text),
                let r2 = Range(match.range(at: 2), in: text),
-               let n = Int(text[r1]), n >= 1 && n <= 199 {
+               let n = Int(text[r1]), n >= 1 && n <= 999 {
                 let rem = String(text[r2]).trimmingCharacters(in: .whitespaces)
                 if !rem.isEmpty { text = rem }
             }
@@ -144,7 +184,9 @@ public enum FilenameParser {
     /// Builds ordered multi-stage fallback search queries:
     /// Stage 1: Full query (artist + title + album when available)
     /// Stage 2: Cleaned query (stripped track numbers, feat./ft., (Original Mix), (Remastered), format junk)
-    /// Stage 3: Artist + cleaned title only (no album) for duration-verified lookup
+    /// Stage 2b (if inline `_` in artist/title): replace `_` with `&` (e.g. `R_I` -> `R&I`) and space (`R I`)
+    /// Stage 3: Artist + cleaned title only (no album)
+    /// Final Stage: Title-only query (used when previous stages returned 0 results) for duration + fuzzy-artist matching
     public static func fallbackQueries(for query: ParsedTrackQuery) -> [ParsedTrackQuery] {
         var stages: [ParsedTrackQuery] = []
         var seenTerms = Set<String>()
@@ -155,17 +197,22 @@ public enum FilenameParser {
             stages.append(q)
         }
 
+        let artistHasInline = hasInlineUnderscore(query.artist)
+        let titleHasInline = hasInlineUnderscore(query.title)
+        let hasInline = artistHasInline || titleHasInline
+
         // Stage 1: Full query (artist + title + albumHint if present)
         let stage1Term = !query.albumHint.isEmpty ? query.searchQueryWithAlbum : query.searchQuery
         appendIfNew(query, term: stage1Term)
 
         // Stage 2: Cleaned artist + cleaned title (keeping cleaned albumHint if present)
-        let cleanedArtist = cleanForFallbackSearch(query.artist)
-        let cleanedTitle = cleanForFallbackSearch(query.title)
+        let cleanedArtist = cleanForFallbackSearch(query.artist, preserveInlineUnderscores: artistHasInline)
+        let cleanedTitleRaw = cleanForFallbackSearch(query.title, preserveInlineUnderscores: titleHasInline)
+        let cleanedTitle = cleanedTitleRaw.isEmpty ? query.title : cleanedTitleRaw
         let cleanedAlbum = cleanForFallbackSearch(query.albumHint)
         let stage2 = ParsedTrackQuery(
             artist: cleanedArtist,
-            title: cleanedTitle.isEmpty ? query.title : cleanedTitle,
+            title: cleanedTitle,
             albumHint: cleanedAlbum,
             folderAlbumHint: query.folderAlbumHint,
             yearHint: query.yearHint,
@@ -174,16 +221,61 @@ public enum FilenameParser {
         let stage2Term = !stage2.albumHint.isEmpty ? stage2.searchQueryWithAlbum : stage2.searchQuery
         appendIfNew(stage2, term: stage2Term)
 
+        // If artist or title has an inline underscore (downloader sanitizing of & or /), try '&' then ' '
+        if hasInline {
+            let ampArtist = replacingInlineUnderscores(cleanedArtist, with: "&")
+            let ampTitle = replacingInlineUnderscores(cleanedTitle, with: "&")
+            let ampQuery = ParsedTrackQuery(
+                artist: ampArtist,
+                title: ampTitle,
+                albumHint: "",
+                folderAlbumHint: query.folderAlbumHint,
+                yearHint: query.yearHint,
+                trackNumberHint: query.trackNumberHint
+            )
+            appendIfNew(ampQuery, term: ampQuery.searchQuery)
+
+            let spaceArtist = replacingInlineUnderscores(cleanedArtist, with: " ")
+                .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            let spaceTitle = replacingInlineUnderscores(cleanedTitle, with: " ")
+                .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            let spaceQuery = ParsedTrackQuery(
+                artist: spaceArtist,
+                title: spaceTitle,
+                albumHint: "",
+                folderAlbumHint: query.folderAlbumHint,
+                yearHint: query.yearHint,
+                trackNumberHint: query.trackNumberHint
+            )
+            appendIfNew(spaceQuery, term: spaceQuery.searchQuery)
+        }
+
         // Stage 3: Artist + cleaned title only (without album in query)
         let stage3 = ParsedTrackQuery(
             artist: cleanedArtist,
-            title: cleanedTitle.isEmpty ? query.title : cleanedTitle,
+            title: cleanedTitle,
             albumHint: "",
             folderAlbumHint: query.folderAlbumHint,
             yearHint: query.yearHint,
             trackNumberHint: query.trackNumberHint
         )
         appendIfNew(stage3, term: stage3.searchQuery)
+
+        // Final Stage: Title-only query (only run by caller when previous stages return 0 results)
+        let finalTitle = hasInline
+            ? replacingInlineUnderscores(cleanedTitle, with: " ").replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+            : cleanedTitle
+        if !query.artist.isEmpty && !finalTitle.isEmpty {
+            let titleOnly = ParsedTrackQuery(
+                artist: "",
+                title: finalTitle,
+                albumHint: "",
+                folderAlbumHint: query.folderAlbumHint,
+                yearHint: query.yearHint,
+                trackNumberHint: query.trackNumberHint
+            )
+            appendIfNew(titleOnly, term: titleOnly.searchQuery)
+        }
 
         return stages
     }
@@ -231,10 +323,10 @@ public enum FilenameParser {
     }
 
     public static func parseFilename(_ rawName: String) -> (trackNumber: String, artist: String, title: String) {
-        var name = cleanString(rawName)
+        var name = cleanString(rawName, preserveInlineUnderscores: rawName.contains(" "))
         var trackNum = ""
 
-        // Match leading track number like "01 - ", "01. ", "1-04 ", "03 "
+        // Match leading track number like "005. ", "01 - ", "1_ ", "1-04 ", "03 "
         if let regex = try? NSRegularExpression(pattern: #"^(?:(?:\d{1,2}-)?(\d{1,3}))(?:\s*[\.\-\)_]\s*|\s+)(.+)$"#) {
             let range = NSRange(name.startIndex..<name.endIndex, in: name)
             if let match = regex.firstMatch(in: name, options: [], range: range),
@@ -242,8 +334,8 @@ public enum FilenameParser {
                let r2 = Range(match.range(at: 2), in: name) {
                 let numCandidate = String(name[r1])
                 let remainder = String(name[r2]).trimmingCharacters(in: .whitespaces)
-                // Avoid stripping years like "1984 - Title" or "2020"
-                if let n = Int(numCandidate), n >= 1 && n <= 199 && !remainder.isEmpty {
+                // Avoid stripping years like "1984 - Title" or "2020" (4 digits don't match \d{1,3})
+                if let n = Int(numCandidate), n >= 1 && n <= 999 && !remainder.isEmpty {
                     trackNum = "\(n)"
                     name = remainder
                 }

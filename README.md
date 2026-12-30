@@ -48,23 +48,29 @@ The portable version needs the Microsoft Edge WebView2 Runtime. Windows 11 alrea
   - `M4A / MP4 / ALAC` (`moov/udta/meta/ilst` + `covr` + `stco`/`co64` offset recalculation)
   - `WAV` (`id3 ` + `LIST/INFO`) and `AIFF` (`ID3 `)
   - `OGG Vorbis` and `Opus` (`VorbisComment`/`OpusTags` + `METADATA_BLOCK_PICTURE` + CRC-32)
-- **Fast parallel auto-lookup for 100+ tracks (`v1.1.0`)**:
-  - **Release-First Album Lookup & Consensus**: matches album folders directly against complete releases before per-track fallback, preserves exact live volume/disc numbers (`Vol. 75`, `Disc 2`, `CD1`), tracks `Anniversary` / `Deluxe` / `Digital Deluxe` / `Remastered` / `Expanded` editions separately, and keeps unified album artwork while leaving alternatives 1 click away.
-  - Sources: **iTunes / Apple Music** (including international & Cyrillic catalogs), **Deezer** (BPM, durations, electronic music), **Discogs** (with rate limiting, `label` & `catalogNumber` tags), **MusicBrainz + Cover Art Archive**, and optional **AcoustID / Chromaprint** (`fpcalc`) audio fingerprinting.
+- **Fast parallel auto-lookup for 100+ tracks (`v1.1.0–v1.4.1`)**:
+  - **Release-First Album Lookup & Multi-Disc Box Sets (`v1.2.0`)**: matches album folders directly against complete releases before per-track fallback, groups multi-disc box sets (`Disc 1/2`, `CD1`, `Vol. 75`), tracks `Anniversary` / `Deluxe` / `Digital Deluxe` / `Remastered` / `Expanded` editions separately, and keeps unified album artwork while leaving alternatives 1 click away.
+  - **Scalable Local Release Cache (`v1.4.1`)**: **20,000 entries / 500 MB** (14-day TTL) with a **256-way sharded directory** (`00`..`ff`), compact `_index.v1`, and `O(log N)` LRU pruning (~8–10 ms on 20k entries) — built for ~100,000-track libraries on both macOS and Windows.
+  - Sources: **iTunes / Apple Music** (including international & Cyrillic catalogs), **Deezer** (BPM, durations, electronic music), **Discogs** (with rate limiting, `label` & `catalogNumber` tags), **MusicBrainz + Cover Art Archive**, and optional **AcoustID / Chromaprint** (`fpcalc`) audio fingerprinting. Discogs & AcoustID tokens are stored in **macOS Keychain**.
   - Smart 3-stage filename/folder sanitizing (`[320kbps]`, `(Official Video)`, site URLs, untagged files, and inline underscores/ampersands like `005. R_I - The Wave.flac`).
   - Duration-aware scoring with filtering for compilations, karaoke, and covers.
   - HD cover art caching (1000×1000) across entire albums.
-- **Full control before writing**:
-  - Highlights every modified field before clicking **Save** (`⌘S` / `Ctrl+S`).
+- **Full control & byte-exact writes (`v1.1.2`)**:
+  - Writes **only edited tag fields** with atomic replacement and preserves unknown frames, multi-value tag order, and `VORBIS_COMMENT` blocks byte-for-byte on artwork-only FLAC saves.
+  - Highlights every modified field before clicking **Save** (`⌘S` / `Ctrl+S`), with live filter pills (`All`, `Modified`, `No Cover`) and search.
   - Switch between matched candidates in 1 click.
   - Built-in **HD cover art gallery** + drag & drop for custom images.
   - Built-in **Update Checker** via GitHub Releases with SemVer comparison and `brew upgrade` hint.
-- **Batch tools & Audition Bar**:
-  - Batch editing for selected tracks (`⌘` / `⇧` / `⌘A`).
-  - **Tags from filename** using templates.
-  - **Rename files from tags** with preview.
-  - Clean junk from tags and auto-number tracks (`1…N`).
-  - Redesigned full-width **Audition Bar** with interactive cached **waveform scrubbing**, hover time indicator, `total`/`-remaining` toggle, volume/mute persistence, and refreshed **Light & Dark Mode** (`Space` to play/pause).
+- **Batch power-user tools (`v1.4.0`) & Audition Bar**:
+  - **Tags from Filename / Path (`⌘⇧P` / `Ctrl+Shift+P`):** placeholders (`%track%`, `%disc%`, `%artist%`, `%albumartist%`, `%album%`, `%title%`, `%year%`, `%genre%`, `%ignore%`), presets, live preview, overwrite toggle, and staged diff.
+  - **Batch Find & Replace + Transform (`⌘⇧F` / `Ctrl+Shift+F`):** field-scoped or all-text search & replace, case sensitivity, whole word, safe regex validation (`$1`), and quick transforms (`Title Case`, `Sentence case`, `UPPERCASE`, `lowercase`, `Trim & collapse spaces`, `Swap Artist ↔ Title`).
+  - **Organize / Move to Folders (`⌘⇧M` / `Ctrl+Shift+M`):** Move or Copy into folder templates with cross-platform path sanitization, path traversal protection, collision preview (`suffix (2)` / `skip`), optional empty source folder removal, and live path updates.
+  - **Export Tracklist (`⌘⇧E` / `Ctrl+Shift+E`):** export selected or all tracks to `CSV` (RFC 4180), `M3U8` (`#EXTINF`), or `TXT` with live preview and clipboard copy.
+  - **Clean junk & auto-number (`1…N`)**, plus **Rename files from tags** with preview.
+  - **Waveform Audition Bar** (`Space` to play/pause) with cached interactive scrubbing, hover time indicator, `total`/`-remaining` toggle, and volume/mute persistence.
+- **Personalization & Localization**:
+  - **Light & Dark Mode** plus a **custom accent color picker** (`v1.1.1`) with 7 presets (`Blue`, `Indigo`, `Purple`, `Pink`, `Orange`, `Green`, `Teal`).
+  - **14 interface languages:** English, Русский, Українська, Беларуская, Deutsch, Français, Español, Italiano, Português (BR), Polski, 日本語, 한국어, 简体中文, ไทย.
 
 ---
 

@@ -13,15 +13,15 @@
   <meta property="og:title" content="TagCraft — Batch Audio Tagger for macOS &amp; Windows">
   <meta property="og:description" content="Drop 100+ tracks, match tags and 1000×1000 cover art from iTunes, Deezer, Discogs, MusicBrainz &amp; AcoustID, use batch power tools, review every diff, and save losslessly.">
   <meta property="og:url" content="https://amboorg.github.io/TagCraft/">
-  <meta property="og:image" content="https://amboorg.github.io/TagCraft/assets/app-icon.png">
-  <meta property="og:image:width" content="1024">
-  <meta property="og:image:height" content="1024">
+  <meta property="og:image" content="https://amboorg.github.io/TagCraft/assets/shot-workspace.webp">
+  <meta property="og:image:width" content="1800">
+  <meta property="og:image:height" content="1163">
 
   <!-- Twitter -->
-  <meta name="twitter:card" content="summary">
+  <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TagCraft — Batch Audio Tagger for macOS &amp; Windows">
   <meta name="twitter:description" content="Pure SwiftUI (macOS) &amp; Tauri/Rust (Windows) batch audio tagger for MP3, FLAC, M4A, WAV, AIFF, OGG &amp; Opus. Free, open source, zero telemetry.">
-  <meta name="twitter:image" content="https://amboorg.github.io/TagCraft/assets/app-icon.png">
+  <meta name="twitter:image" content="https://amboorg.github.io/TagCraft/assets/shot-workspace.webp">
 
   <link rel="icon" type="image/png" href="assets/favicon.png">
   <link rel="apple-touch-icon" href="assets/app-icon.png">
@@ -133,252 +133,48 @@
     <section class="showcase" aria-labelledby="showcase-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="showcase-heading" data-i18n="showcase.title">Native workspace built for speed (v1.4.1)</h2>
-          <p data-i18n="showcase.subtitle">Interactive preview of the workspace, multi-source diff inspector, HD cover gallery, and batch power tools.</p>
+          <h2 id="showcase-heading" data-i18n="showcase.title">Real screenshots of TagCraft v1.4.1</h2>
+          <p data-i18n="showcase.subtitle">Native macOS workspace, staged diffs, Tools menu, and all four v1.4 batch power-user sheets.</p>
         </div>
 
-        <div class="showcase-tabs" role="tablist" aria-label="Interface preview tabs">
-          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="workspace" data-i18n="showcase.tabWorkspace">Batch Workspace</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="inspector" data-i18n="showcase.tabInspector">Candidates &amp; Diffs</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="covers" data-i18n="showcase.tabCovers">HD Cover Gallery</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tools" data-i18n="showcase.tabTools">Batch Power Tools</button>
+        <div class="showcase-tabs" role="tablist" aria-label="Interface screenshot tabs">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="workspace" data-i18n="showcase.tabWorkspace">Workspace &amp; Diffs</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="menu" data-i18n="showcase.tabMenu">Tools Menu</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="parse" data-i18n="showcase.tabParse">Tags from Path</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="replace" data-i18n="showcase.tabReplace">Find &amp; Replace</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="organize" data-i18n="showcase.tabOrganize">Organize Folders</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="export" data-i18n="showcase.tabExport">Export Tracklist</button>
         </div>
 
-        <div class="mac-window" id="showcase-window">
-          <div class="mac-titlebar">
-            <div class="traffic-lights" aria-hidden="true">
-              <span class="tl red"></span>
-              <span class="tl yellow"></span>
-              <span class="tl green"></span>
-            </div>
-            <div class="window-title">
-              <img src="assets/favicon.png" alt="" width="16" height="16">
-              <span>TagCraft</span>
-              <span class="window-pill">100 tracks · Disc 1/2 · 20k cache</span>
-            </div>
-            <div class="window-actions">
-              <span class="mini-chip">Tools ▾</span>
-              <span class="mini-chip accent">Auto-Tag All</span>
-              <span class="mini-chip success">Save ⌘S</span>
-            </div>
-          </div>
-
-          <!-- Tab 1: Workspace -->
+        <div class="shot-frame" id="showcase-window">
           <div class="window-panel is-active" data-panel="workspace">
-            <div class="workspace-grid">
-              <div class="track-table">
-                <div class="table-row table-head">
-                  <span>#</span>
-                  <span>Track</span>
-                  <span>Artist</span>
-                  <span>Format</span>
-                  <span>Status</span>
-                </div>
-                <div class="table-row is-selected">
-                  <span class="mono">01</span>
-                  <span class="cell-title">Midnight City <em class="diff-dot" title="Modified"></em></span>
-                  <span>M83</span>
-                  <span class="fmt flac">FLAC</span>
-                  <span class="status matched">98% · iTunes</span>
-                </div>
-                <div class="table-row">
-                  <span class="mono">02</span>
-                  <span class="cell-title">Instant Crush (feat. Julian Casablancas) <em class="diff-dot"></em></span>
-                  <span>Daft Punk</span>
-                  <span class="fmt aiff">AIFF</span>
-                  <span class="status matched">97% · Discogs</span>
-                </div>
-                <div class="table-row">
-                  <span class="mono">03</span>
-                  <span class="cell-title">Nightcall <em class="diff-dot"></em></span>
-                  <span>Kavinsky</span>
-                  <span class="fmt mp3">MP3</span>
-                  <span class="status matched">99% · Deezer</span>
-                </div>
-                <div class="table-row">
-                  <span class="mono">04</span>
-                  <span class="cell-title">Resonance <em class="diff-dot"></em></span>
-                  <span>HOME</span>
-                  <span class="fmt wav">WAV</span>
-                  <span class="status matched">93% · AcoustID</span>
-                </div>
-                <div class="table-row">
-                  <span class="mono">05</span>
-                  <span class="cell-title">A Real Hero (Disc 2)</span>
-                  <span>College &amp; Electric Youth</span>
-                  <span class="fmt m4a">ALAC</span>
-                  <span class="status saved">Saved</span>
-                </div>
-                <div class="table-row">
-                  <span class="mono">06</span>
-                  <span class="cell-title">Sunset</span>
-                  <span>The Midnight</span>
-                  <span class="fmt opus">OPUS</span>
-                  <span class="status matched">95% · MusicBrainz</span>
-                </div>
-              </div>
-
-              <aside class="inspector-pane">
-                <div class="inspector-art">
-                  <img src="assets/app-icon.png" alt="Album artwork preview" width="84" height="84">
-                  <div class="art-meta">
-                    <span class="art-badge">1000 × 1000 px</span>
-                    <strong>Hurry Up, We're Dreaming</strong>
-                    <span>M83 · 2011 · Electronic</span>
-                  </div>
-                </div>
-                <div class="field-list">
-                  <div class="field-item is-changed">
-                    <label>Title</label>
-                    <div class="field-val">Midnight City</div>
-                  </div>
-                  <div class="field-item is-changed">
-                    <label>Album Artist</label>
-                    <div class="field-val">M83</div>
-                  </div>
-                  <div class="field-row-2">
-                    <div class="field-item is-changed">
-                      <label>Disc / Year</label>
-                      <div class="field-val mono">1/2 · 2011</div>
-                    </div>
-                    <div class="field-item is-changed">
-                      <label>Label / Cat#</label>
-                      <div class="field-val mono">Naïve · NV82221</div>
-                    </div>
-                  </div>
-                  <div class="field-item">
-                    <label>Audio Info</label>
-                    <div class="field-val mono muted">1042 kbps · 44.1 kHz · 31.4 MB</div>
-                  </div>
-                </div>
-              </aside>
-            </div>
-            <div class="mini-player">
-              <span class="play-btn" aria-hidden="true">▶</span>
-              <span class="player-track">M83 — Midnight City</span>
-              <div class="waveform-bars" aria-hidden="true">
-                <i class="played" style="height:28%"></i><i class="played" style="height:54%"></i><i class="played" style="height:76%"></i><i class="played" style="height:48%"></i><i class="played" style="height:90%"></i><i class="played" style="height:64%"></i><i class="played" style="height:82%"></i><i class="played" style="height:42%"></i><i class="played" style="height:94%"></i><i class="played" style="height:68%"></i><i class="played" style="height:52%"></i><i class="played" style="height:86%"></i><i class="played" style="height:72%"></i><i class="played" style="height:40%"></i><i style="height:88%"></i><i style="height:62%"></i><i style="height:96%"></i><i style="height:58%"></i><i style="height:78%"></i><i style="height:44%"></i><i style="height:92%"></i><i style="height:70%"></i><i style="height:50%"></i><i style="height:84%"></i><i style="height:66%"></i><i style="height:38%"></i><i style="height:74%"></i><i style="height:56%"></i><i style="height:80%"></i><i style="height:46%"></i><i style="height:60%"></i><i style="height:32%"></i>
-              </div>
-              <span class="mono muted">1:32 / -2:31</span>
-            </div>
+            <img class="shot-img" src="assets/shot-workspace.webp" width="1800" height="1163" alt="TagCraft workspace with staged diffs, filter pills, AcoustID lookup, and waveform player">
+            <div class="shot-caption" data-i18n="showcase.capWorkspace">Staged diffs with modified-field dots, filter pills (All / Modified / No Cover), AcoustID button, Save counter, and custom accent color picker.</div>
           </div>
 
-          <!-- Tab 2: Candidates & Diffs -->
-          <div class="window-panel" data-panel="inspector">
-            <div class="candidates-layout">
-              <div class="candidates-col">
-                <div class="pane-label">Matched Candidates (1-Click Switch)</div>
-                <div class="cand-card is-picked">
-                  <div>
-                    <strong>Midnight City — M83</strong>
-                    <span>Hurry Up, We're Dreaming · 2011 · 4:03</span>
-                  </div>
-                  <span class="status matched">98% · iTunes</span>
-                </div>
-                <div class="cand-card">
-                  <div>
-                    <strong>Midnight City — M83</strong>
-                    <span>Hurry Up, We're Dreaming (2×LP) · NV82221</span>
-                  </div>
-                  <span class="status matched">96% · Discogs</span>
-                </div>
-                <div class="cand-card">
-                  <div>
-                    <strong>Midnight City (Eric Prydz Private Remix)</strong>
-                    <span>Midnight City Remixes · 2011 · 6:01</span>
-                  </div>
-                  <span class="status muted-pill">62% · MusicBrainz</span>
-                </div>
-              </div>
-              <div class="candidates-col">
-                <div class="pane-label">Staged Diff Before Save (⌘S)</div>
-                <div class="diff-table">
-                  <div class="diff-row">
-                    <span class="diff-key">Filename</span>
-                    <span class="diff-old">01_m83-midnight_city_[320kbps]_rip.flac</span>
-                  </div>
-                  <div class="diff-row">
-                    <span class="diff-key">Title</span>
-                    <span class="diff-new">Midnight City</span>
-                  </div>
-                  <div class="diff-row">
-                    <span class="diff-key">Album</span>
-                    <span class="diff-new">Hurry Up, We're Dreaming</span>
-                  </div>
-                  <div class="diff-row">
-                    <span class="diff-key">Genre / BPM</span>
-                    <span class="diff-new">Electronic · 105 BPM</span>
-                  </div>
-                  <div class="diff-row">
-                    <span class="diff-key">Cover Art</span>
-                    <span class="diff-new">Embedded 1000×1000 JPEG (PICTURE block)</span>
-                  </div>
-                </div>
-              </div>
-            </div>
+          <div class="window-panel" data-panel="menu">
+            <img class="shot-img" src="assets/shot-tools-menu.webp" width="1800" height="1163" loading="lazy" alt="TagCraft Tools menu showing keyboard shortcuts for batch actions">
+            <div class="shot-caption" data-i18n="showcase.capMenu">Unified Tools menu with shortcuts for Parse (⌘⇧P), Find &amp; Replace (⌘⇧F), Organize (⌘⇧M), Rename, Export (⌘⇧E), Clean Junk, and Auto-Number.</div>
           </div>
 
-          <!-- Tab 3: Cover Gallery -->
-          <div class="window-panel" data-panel="covers">
-            <div class="covers-layout">
-              <div class="cover-card is-picked">
-                <div class="cover-thumb thumb-a"><span>1000×1000</span></div>
-                <strong>iTunes HD</strong>
-                <span>Original Album</span>
-              </div>
-              <div class="cover-card">
-                <div class="cover-thumb thumb-b"><span>1000×1000</span></div>
-                <strong>Deezer XL</strong>
-                <span>Deluxe Edition</span>
-              </div>
-              <div class="cover-card">
-                <div class="cover-thumb thumb-c"><span>1200×1200</span></div>
-                <strong>Cover Art Archive</strong>
-                <span>Vinyl Release</span>
-              </div>
-              <div class="cover-card">
-                <div class="cover-thumb thumb-d"><span>Drag &amp; Drop</span></div>
-                <strong>Custom Artwork</strong>
-                <span>PNG / JPEG / HEIC</span>
-              </div>
-            </div>
+          <div class="window-panel" data-panel="parse">
+            <img class="shot-img" src="assets/shot-parse.webp" width="1800" height="1163" loading="lazy" alt="Tags from Filename / Path sheet with live preview">
+            <div class="shot-caption" data-i18n="showcase.capParse">Tags from Filename / Path with template presets, overwrite toggle, and live match preview before staging changes.</div>
           </div>
-          <!-- Tab 4: Batch Power Tools (v1.4.0) -->
-          <div class="window-panel" data-panel="tools">
-            <div class="tools-layout">
-              <div class="tool-card">
-                <div class="tool-card-head">
-                  <strong>Tags from Filename / Path</strong>
-                  <span class="tool-kbd">⌘⇧P / Ctrl+Shift+P</span>
-                </div>
-                <div class="tool-tpl">%artist%/%album%/CD%disc%/%track%. %title%</div>
-                <div class="tool-preview">Live preview → <span>Disc 1 · 01 · M83 — Midnight City</span></div>
-              </div>
-              <div class="tool-card">
-                <div class="tool-card-head">
-                  <strong>Find &amp; Replace + Transform</strong>
-                  <span class="tool-kbd">⌘⇧F / Ctrl+Shift+F</span>
-                </div>
-                <div class="tool-tpl">Regex: \s*\[320kbps\]$ → "" · Title Case</div>
-                <div class="tool-preview">Safe regex validation, whole word, <span>Swap Artist ↔ Title</span></div>
-              </div>
-              <div class="tool-card">
-                <div class="tool-card-head">
-                  <strong>Organize / Move to Folders</strong>
-                  <span class="tool-kbd">⌘⇧M / Ctrl+Shift+M</span>
-                </div>
-                <div class="tool-tpl">%albumartist%/%year% - %album%/%track% - %title%</div>
-                <div class="tool-preview">Collision preview (<span>suffix (2) / skip</span>), cleanup empty dirs</div>
-              </div>
-              <div class="tool-card">
-                <div class="tool-card-head">
-                  <strong>Export Tracklist</strong>
-                  <span class="tool-kbd">⌘⇧E / Ctrl+Shift+E</span>
-                </div>
-                <div class="tool-tpl">CSV (RFC 4180) · M3U8 (#EXTINF) · TXT</div>
-                <div class="tool-preview">Live preview, selected or all tracks, <span>Copy to Clipboard</span></div>
-              </div>
-            </div>
+
+          <div class="window-panel" data-panel="replace">
+            <img class="shot-img" src="assets/shot-find-replace.webp" width="1800" height="1163" loading="lazy" alt="Batch Find and Replace / Transform sheet with regex capture groups">
+            <div class="shot-caption" data-i18n="showcase.capReplace">Batch Find &amp; Replace with safe regex ($1 capture groups), case/whole-word options, and one-click transforms including Swap Artist ↔ Title.</div>
+          </div>
+
+          <div class="window-panel" data-panel="organize">
+            <img class="shot-img" src="assets/shot-organize.webp" width="1800" height="1163" loading="lazy" alt="Organize / Move to Folders sheet with collision preview">
+            <div class="shot-caption" data-i18n="showcase.capOrganize">Organize / Move or Copy tracks into template folders with collision preview, path sanitization, and empty folder cleanup.</div>
+          </div>
+
+          <div class="window-panel" data-panel="export">
+            <img class="shot-img" src="assets/shot-export.webp" width="1800" height="1163" loading="lazy" alt="Export Tracklist sheet showing CSV, M3U8, and TXT preview">
+            <div class="shot-caption" data-i18n="showcase.capExport">Export selected or all tracks to CSV (RFC 4180), M3U8 (#EXTINF), or TXT with live preview and clipboard copy.</div>
           </div>
         </div>
       </div>
@@ -407,8 +203,8 @@
 
           <article class="bento-card">
             <div class="card-icon">🎛️</div>
-            <h3 data-i18n="features.formatsTitle">Lossless native codecs</h3>
-            <p data-i18n="features.formatsDesc">Reads and writes spec-compliant tags with atomic file replacement and byte-exact audio stream preservation.</p>
+            <h3 data-i18n="features.formatsTitle">Lossless byte-exact codecs</h3>
+            <p data-i18n="features.formatsDesc">Writes only edited tag fields with atomic replacement, preserving unknown frames, multi-value order, and FLAC VORBIS_COMMENT blocks byte-for-byte on artwork-only saves.</p>
             <div class="format-tags">
               <span>FLAC</span><span>AIFF</span><span>WAV</span><span>MP3</span><span>M4A / ALAC</span><span>OGG</span><span>OPUS</span>
             </div>
@@ -417,19 +213,19 @@
           <article class="bento-card">
             <div class="card-icon">🖼️</div>
             <h3 data-i18n="features.coverTitle">HD 1000×1000 Cover Gallery</h3>
-            <p data-i18n="features.coverDesc">Browse high-resolution artwork candidates, apply one cover to an entire album in a click, or drop your own PNG/JPEG image.</p>
+            <p data-i18n="features.coverDesc">Browse high-resolution artwork candidates, apply one cover to an entire album in a click, or drop your own PNG/JPEG image. Filter instantly by All, Modified, or No Cover.</p>
           </article>
 
           <article class="bento-card">
             <div class="card-icon">🛠️</div>
             <h3 data-i18n="features.toolsTitle">Power-user batch tools (v1.4.0)</h3>
-            <p data-i18n="features.toolsDesc">Parse tags from paths (⌘⇧P), batch Find &amp; Replace with regex/transforms (⌘⇧F), Organize/Move to folders (⌘⇧M), Export CSV/M3U8/TXT (⌘⇧E), plus waveform Audition Bar (Space) and custom accent colors.</p>
+            <p data-i18n="features.toolsDesc">Parse tags from paths (⌘⇧P), batch Find &amp; Replace with regex/transforms (⌘⇧F), Organize/Move to folders (⌘⇧M), Export CSV/M3U8/TXT (⌘⇧E), Rename, Clean Junk, and Auto-Number.</p>
           </article>
 
           <article class="bento-card bento-wide">
             <div class="card-icon">🔒</div>
-            <h3 data-i18n="features.nativeTitle">macOS &amp; Windows — free, open source, zero telemetry</h3>
-            <p data-i18n="features.nativeDesc">Native SwiftUI (macOS 14+) and Tauri + Rust (Windows 10/11 installer &amp; portable .zip). No accounts, no subscriptions, no analytics. Every change is staged and highlighted until you save (⌘S / Ctrl+S).</p>
+            <h3 data-i18n="features.nativeTitle">macOS &amp; Windows — 14 languages, custom accents, zero telemetry</h3>
+            <p data-i18n="features.nativeDesc">SwiftUI (macOS 14+, Keychain token storage) and Tauri + Rust (Windows 10/11 installer &amp; portable .zip). Light/Dark Mode, 7 accent presets + custom color picker, 14 UI languages, built-in Update Checker, and no accounts or analytics.</p>
           </article>
         </div>
       </div>

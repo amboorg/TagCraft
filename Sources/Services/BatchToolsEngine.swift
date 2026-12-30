@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - 1. Tags from Filename / Path
@@ -399,6 +400,17 @@ public struct BatchFindReplacePreview: Equatable, Sendable {
     public let affectedTracks: [BatchTrackDiff]
 }
 
+public enum BatchRegexError: LocalizedError, Equatable, Sendable {
+    case timedOut
+
+    public var errorDescription: String? {
+        switch self {
+        case .timedOut:
+            return String(localized: "Regular expression timed out (pattern is too complex)", comment: "Error shown when a user regex takes too long to match")
+        }
+    }
+}
+
 public enum BatchFindReplaceEngine {
     /// Applies a single string transform (all transforms except `.swapArtistTitle` and `.none`).
     public static func applyTransform(_ transform: BatchTextTransform, to input: String) -> String {
@@ -429,7 +441,10 @@ public enum BatchFindReplaceEngine {
         for i in 0..<chars.count {
             let ch = chars[i]
             if ch.isLetter {
-                if startOfWord {
+                if i > 0 && chars[i - 1].isNumber {
+                    // "2nd", "80s", and "2Pac" keep the letter case immediately after a digit
+                    out.append(ch)
+                } else if startOfWord {
                     out.append(ch.uppercased())
                 } else {
                     out.append(ch.lowercased())
@@ -509,10 +524,66 @@ public enum BatchFindReplaceEngine {
         }
     }
 
+    /// Expands `$0`, `$1`, `${1}`, and `\$` with the exact same rules as `expand_template` in Rust.
+    /// The longest number naming an existing capture group counts, so with one group `$100` is
+    /// group 1 followed by `"00"`. A `$` that does not name a group stays as typed.
+    public static func expandTemplate(
+        _ template: String,
+        match: NSTextCheckingResult,
+        in source: NSString
+    ) -> String {
+        let scalars = Array(template.unicodeScalars)
+        let groupCount = match.numberOfRanges
+
+        func digit(at index: Int) -> Int? {
+            guard index < scalars.count else { return nil }
+            let v = scalars[index].value
+            guard v >= 0x30 && v <= 0x39 else { return nil }
+            return Int(v - 0x30)
+        }
+
+        var out = String()
+        out.reserveCapacity(template.count)
+        var i = 0
+        while i < scalars.count {
+            if scalars[i] == "\\" && i + 1 < scalars.count {
+                out.unicodeScalars.append(scalars[i + 1])
+                i += 2
+                continue
+            }
+            if scalars[i] == "$" {
+                let braced = (i + 1 < scalars.count && scalars[i + 1] == "{")
+                var end = i + 1 + (braced ? 1 : 0)
+                var group: Int? = nil
+                while let d = digit(at: end) {
+                    let next = (group ?? 0) * 10 + d
+                    if next >= groupCount {
+                        break
+                    }
+                    group = next
+                    end += 1
+                }
+                let closed = !braced || (end < scalars.count && scalars[end] == "}")
+                if let g = group, closed {
+                    let r = match.range(at: g)
+                    if r.location != NSNotFound {
+                        out.append(source.substring(with: r))
+                    }
+                    i = end + (braced ? 1 : 0)
+                    continue
+                }
+            }
+            out.unicodeScalars.append(scalars[i])
+            i += 1
+        }
+        return out
+    }
+
     /// Runs Find & Replace + optional Transform on a single metadata struct, returning only changed fields.
     public static func evaluate(
         metadata: AudioMetadata,
-        options: BatchFindReplaceOptions
+        options: BatchFindReplaceOptions,
+        deadline: Date? = nil
     ) -> Result<(metadata: AudioMetadata, diffs: [BatchFieldDiff], matches: Int), Error> {
         let compiledRegex: NSRegularExpression?
         switch compileFindRegex(options: options) {
@@ -522,10 +593,6 @@ public enum BatchFindReplaceEngine {
             return .failure(err)
         }
 
-        let template = options.useRegex
-            ? options.replace
-            : NSRegularExpression.escapedTemplate(for: options.replace)
-
         var next = metadata
         var matchMap: [TagField: Int] = [:]
         var totalMatches = 0
@@ -533,18 +600,42 @@ public enum BatchFindReplaceEngine {
         // 1. Find & Replace
         if let regex = compiledRegex {
             for field in options.scope.fields {
+                if Task.isCancelled || (deadline != nil && Date() >= deadline!) {
+                    return .failure(BatchRegexError.timedOut)
+                }
                 let current = next.value(for: field)
                 let ns = current as NSString
                 let range = NSRange(location: 0, length: ns.length)
-                let count = regex.numberOfMatches(in: current, options: [], range: range)
+                var count = 0
+                var cursor = 0
+                var built = String()
+                var timedOut = false
+                regex.enumerateMatches(in: current, options: [.reportProgress], range: range) { result, _, stop in
+                    if Task.isCancelled || (deadline != nil && Date() >= deadline!) {
+                        timedOut = true
+                        stop.pointee = true
+                        return
+                    }
+                    guard let match = result else { return }
+                    if match.range.location > cursor {
+                        built.append(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor)))
+                    }
+                    if options.useRegex {
+                        built.append(expandTemplate(options.replace, match: match, in: ns))
+                    } else {
+                        built.append(options.replace)
+                    }
+                    cursor = match.range.location + match.range.length
+                    count += 1
+                }
+                if timedOut {
+                    return .failure(BatchRegexError.timedOut)
+                }
                 if count > 0 {
-                    let replaced = regex.stringByReplacingMatches(
-                        in: current,
-                        options: [],
-                        range: range,
-                        withTemplate: template
-                    )
-                    next.setValue(replaced, for: field)
+                    if cursor < ns.length {
+                        built.append(ns.substring(with: NSRange(location: cursor, length: ns.length - cursor)))
+                    }
+                    next.setValue(built, for: field)
                     matchMap[field, default: 0] += count
                     totalMatches += count
                 }
@@ -594,7 +685,23 @@ public enum BatchFindReplaceEngine {
         return .success((next, diffs, totalMatches))
     }
 
-    public static func preview(tracks: [AudioTrack], options: BatchFindReplaceOptions) -> BatchFindReplacePreview {
+    public static func canStagePreview(
+        currentOptions: BatchFindReplaceOptions,
+        previewOptions: BatchFindReplaceOptions?,
+        preview: BatchFindReplacePreview,
+        isComputing: Bool
+    ) -> Bool {
+        !isComputing
+            && previewOptions == currentOptions
+            && preview.regexError == nil
+            && !preview.affectedTracks.isEmpty
+    }
+
+    public static func preview(
+        tracks: [AudioTrack],
+        options: BatchFindReplaceOptions,
+        timeLimit: TimeInterval = 0.5
+    ) -> BatchFindReplacePreview {
         if case .failure(let err) = compileFindRegex(options: options) {
             return BatchFindReplacePreview(
                 regexError: err.localizedDescription,
@@ -603,23 +710,37 @@ public enum BatchFindReplaceEngine {
             )
         }
 
+        let deadline = timeLimit > 0 ? Date().addingTimeInterval(timeLimit) : nil
         var affected: [BatchTrackDiff] = []
         var totalMatches = 0
 
         for track in tracks {
-            guard case .success(let res) = evaluate(metadata: track.draft, options: options) else {
-                continue
-            }
-            totalMatches += res.matches
-            if !res.diffs.isEmpty {
-                affected.append(
-                    BatchTrackDiff(
-                        id: track.id,
-                        fileName: track.fileName,
-                        fieldDiffs: res.diffs,
-                        resultingMetadata: res.metadata
-                    )
+            if Task.isCancelled || (deadline != nil && Date() >= deadline!) {
+                return BatchFindReplacePreview(
+                    regexError: BatchRegexError.timedOut.localizedDescription,
+                    totalMatches: 0,
+                    affectedTracks: []
                 )
+            }
+            switch evaluate(metadata: track.draft, options: options, deadline: deadline) {
+            case .failure(let err):
+                return BatchFindReplacePreview(
+                    regexError: err.localizedDescription,
+                    totalMatches: 0,
+                    affectedTracks: []
+                )
+            case .success(let res):
+                totalMatches += res.matches
+                if !res.diffs.isEmpty {
+                    affected.append(
+                        BatchTrackDiff(
+                            id: track.id,
+                            fileName: track.fileName,
+                            fieldDiffs: res.diffs,
+                            resultingMetadata: res.metadata
+                        )
+                    )
+                }
             }
         }
 
@@ -765,11 +886,18 @@ public enum FileOrganizerEngine {
             return ""
         }
 
-        if windowsReservedNames.contains(cleaned.uppercased()) {
-            cleaned += "_"
-        }
+        return escapeReservedName(cleaned)
+    }
 
-        return cleaned
+    /// Windows reserves these device names with any extension: `CON.live` is as unusable as `CON`.
+    public static func escapeReservedName(_ name: String) -> String {
+        let dotIndex = name.firstIndex(of: ".") ?? name.endIndex
+        let stem = name[..<dotIndex]
+        let trimmedStem = stem.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        if windowsReservedNames.contains(trimmedStem.uppercased()) {
+            return "\(stem)_\(name[dotIndex...])"
+        }
+        return name
     }
 
     private static func tokenValue(_ token: String, for track: AudioTrack) -> String {
@@ -884,7 +1012,26 @@ public enum FileOrganizerEngine {
     }
 
     private static func normalizedKey(_ url: URL) -> String {
-        url.standardizedFileURL.path.lowercased()
+        var path = url.standardizedFileURL.path.lowercased()
+        while path.count > 1 && path.hasSuffix("/") {
+            path.removeLast()
+        }
+        return path
+    }
+
+    public static func isSameFile(_ a: URL, _ b: URL) -> Bool {
+        var stA = stat()
+        var stB = stat()
+        guard stat(a.path, &stA) == 0, stat(b.path, &stB) == 0 else { return false }
+        return stA.st_dev == stB.st_dev && stA.st_ino == stB.st_ino
+    }
+
+    public static func isCaseRename(from src: URL, to dest: URL) -> Bool {
+        let srcStd = src.standardizedFileURL
+        let destStd = dest.standardizedFileURL
+        guard srcStd.path != destStd.path else { return false }
+        guard srcStd.path.lowercased() == destStd.path.lowercased() else { return false }
+        return isSameFile(srcStd, destStd)
     }
 
     public static func preview(
@@ -924,7 +1071,9 @@ public enum FileOrganizerEngine {
             }
 
             let initialKey = normalizedKey(destURL)
-            if initialKey == srcKey {
+            let caseRename = destURL.lastPathComponent != srcURL.lastPathComponent
+                && isCaseRename(from: srcURL, to: destURL)
+            if initialKey == srcKey && !caseRename {
                 claimedKeys.insert(initialKey)
                 items.append(
                     OrganizePreviewItem(
@@ -938,7 +1087,7 @@ public enum FileOrganizerEngine {
                 continue
             }
 
-            let collidesWithDisk = fileManager.fileExists(atPath: destURL.path)
+            let collidesWithDisk = fileManager.fileExists(atPath: destURL.path) && !caseRename
             let collidesWithBatch = claimedKeys.contains(initialKey)
 
             if collidesWithDisk || collidesWithBatch {
@@ -959,11 +1108,13 @@ public enum FileOrganizerEngine {
                     let ext = destURL.pathExtension
                     var suffix = 2
                     var resolvedURL = destURL
+                    var keepsName = false
                     while true {
                         let candidateName = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
                         let candidateURL = parentDir.appendingPathComponent(candidateName).standardizedFileURL
                         let candKey = normalizedKey(candidateURL)
-                        if candKey == srcKey || (!claimedKeys.contains(candKey) && !fileManager.fileExists(atPath: candidateURL.path)) {
+                        keepsName = candKey == srcKey
+                        if keepsName || (!claimedKeys.contains(candKey) && !fileManager.fileExists(atPath: candidateURL.path)) {
                             resolvedURL = candidateURL
                             claimedKeys.insert(candKey)
                             break
@@ -978,7 +1129,7 @@ public enum FileOrganizerEngine {
                             sourceURL: srcURL,
                             destinationURL: resolvedURL,
                             relativeDestination: updatedRel.joined(separator: "/"),
-                            status: .collisionSuffix
+                            status: keepsName ? .unchanged : .collisionSuffix
                         )
                     )
                 }
@@ -1006,6 +1157,7 @@ public enum FileOrganizerEngine {
         mode: OrganizeMode,
         collisionPolicy: CollisionPolicy,
         removeEmptySourceFolders: Bool,
+        openedFolders: [URL] = [],
         fileManager: FileManager = .default
     ) -> OrganizeExecutionSummary {
         let plan = preview(
@@ -1056,8 +1208,26 @@ public enum FileOrganizerEngine {
                 break
             }
 
+            let caseRename = isCaseRename(from: item.sourceURL, to: item.destinationURL)
+            if caseRename && mode == .copy {
+                // Copying a file onto itself on a case-insensitive filesystem would fail or destroy it
+                skipped += 1
+                outcomes.append(
+                    OrganizeExecutionOutcome(
+                        id: item.id,
+                        sourceURL: item.sourceURL,
+                        destinationURL: item.sourceURL,
+                        status: item.status,
+                        ok: true,
+                        movedOrCopied: false,
+                        error: nil
+                    )
+                )
+                continue
+            }
+
             // Runtime safety guard: never overwrite an existing file on disk
-            if fileManager.fileExists(atPath: item.destinationURL.path) {
+            if fileManager.fileExists(atPath: item.destinationURL.path) && !caseRename {
                 if collisionPolicy == .skip {
                     skipped += 1
                     outcomes.append(
@@ -1073,6 +1243,19 @@ public enum FileOrganizerEngine {
                     )
                     continue
                 }
+                failed += 1
+                outcomes.append(
+                    OrganizeExecutionOutcome(
+                        id: item.id,
+                        sourceURL: item.sourceURL,
+                        destinationURL: item.destinationURL,
+                        status: item.status,
+                        ok: false,
+                        movedOrCopied: false,
+                        error: "Destination file already exists"
+                    )
+                )
+                continue
             }
 
             do {
@@ -1081,16 +1264,10 @@ public enum FileOrganizerEngine {
 
                 switch mode {
                 case .move:
-                    do {
-                        try fileManager.moveItem(at: item.sourceURL, to: item.destinationURL)
-                    } catch {
-                        // Cross-volume fallback: copy then remove source
-                        try fileManager.copyItem(at: item.sourceURL, to: item.destinationURL)
-                        try fileManager.removeItem(at: item.sourceURL)
-                    }
+                    try moveFile(from: item.sourceURL, to: item.destinationURL, fileManager: fileManager)
                     sourceParents.insert(item.sourceURL.deletingLastPathComponent().standardizedFileURL)
                 case .copy:
-                    try fileManager.copyItem(at: item.sourceURL, to: item.destinationURL)
+                    try copyFile(from: item.sourceURL, to: item.destinationURL, fileManager: fileManager)
                 }
 
                 succeeded += 1
@@ -1126,6 +1303,7 @@ public enum FileOrganizerEngine {
             removedFolders = pruneEmptyDirectories(
                 startingFrom: sourceParents,
                 stopAt: destinationRoot.standardizedFileURL,
+                openedFolders: openedFolders,
                 fileManager: fileManager
             )
         }
@@ -1139,38 +1317,200 @@ public enum FileOrganizerEngine {
         )
     }
 
-    /// Deletes source folders ONLY when truly empty (0 entries), walking up deepest-first.
+    private static let systemJunkFiles: Set<String> = [".ds_store", "thumbs.db", "desktop.ini"]
+
+    private static func renameExclusive(from src: URL, to dest: URL, fileManager: FileManager) -> Int32 {
+        let rc = src.path.withCString { srcPtr in
+            dest.path.withCString { destPtr in
+                renamex_np(srcPtr, destPtr, UInt32(RENAME_EXCL))
+            }
+        }
+        if rc == 0 { return 0 }
+        let err = errno
+        if err == ENOTSUP {
+            if fileManager.fileExists(atPath: dest.path) {
+                return EEXIST
+            }
+            let fallbackRc = src.path.withCString { srcPtr in
+                dest.path.withCString { destPtr in
+                    Darwin.rename(srcPtr, destPtr)
+                }
+            }
+            return fallbackRc == 0 ? 0 : errno
+        }
+        return err
+    }
+
+    private static func syncFileToDisk(_ url: URL) throws {
+        let fd = url.path.withCString { open($0, O_RDONLY) }
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { close(fd) }
+        if fcntl(fd, F_FULLFSYNC) == -1 {
+            if fsync(fd) == -1 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+    }
+
+    /// Moves a file safely. Falls back to copy-then-remove only on EXDEV (cross-volume).
+    /// On any failure the source remains intact and no partial/duplicate file is left at `dest`.
+    public static func moveFile(
+        from src: URL,
+        to dest: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        if isCaseRename(from: src, to: dest) {
+            let rc = src.path.withCString { srcPtr in
+                dest.path.withCString { destPtr in
+                    Darwin.rename(srcPtr, destPtr)
+                }
+            }
+            if rc == 0 { return }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let err = renameExclusive(from: src, to: dest, fileManager: fileManager)
+        if err == 0 { return }
+        if err == EXDEV {
+            try copyThenRemove(from: src, to: dest, fileManager: fileManager)
+            return
+        }
+        throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+    }
+
+    /// Copies through a temporary file, verifies size and flushes to disk, then removes source.
+    /// If removing the source fails, removes the destination copy so no duplicate is left behind.
+    public static func copyThenRemove(
+        from src: URL,
+        to dest: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        let srcWasImmutable = ((try? fileManager.attributesOfItem(atPath: src.path)[.immutable]) as? NSNumber)?.boolValue ?? false
+        try copyFile(from: src, to: dest, fileManager: fileManager, preserveImmutable: false)
+        do {
+            try fileManager.removeItem(at: src)
+        } catch {
+            try? fileManager.removeItem(at: dest)
+            throw error
+        }
+        if srcWasImmutable {
+            try? fileManager.setAttributes([.immutable: true], ofItemAtPath: dest.path)
+        }
+    }
+
+    /// Copies via a temporary sibling file so an interrupted copy never appears at `dest`.
+    public static func copyFile(
+        from src: URL,
+        to dest: URL,
+        fileManager: FileManager = .default,
+        preserveImmutable: Bool = true
+    ) throws {
+        let folder = dest.deletingLastPathComponent()
+        let temp = folder.appendingPathComponent(".tagcraft-\(UUID().uuidString).tmp")
+        do {
+            let srcAttrs = try fileManager.attributesOfItem(atPath: src.path)
+            let wasImmutable = (srcAttrs[.immutable] as? NSNumber)?.boolValue ?? false
+            guard let expectedSize = (srcAttrs[.size] as? NSNumber)?.uint64Value else {
+                throw NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(EIO),
+                    userInfo: [NSLocalizedDescriptionKey: "Failed to read source file size"]
+                )
+            }
+            try fileManager.copyItem(at: src, to: temp)
+            let tempAttrs = try fileManager.attributesOfItem(atPath: temp.path)
+            let tempIsImmutable = (tempAttrs[.immutable] as? NSNumber)?.boolValue ?? false
+            if wasImmutable || tempIsImmutable {
+                try fileManager.setAttributes([.immutable: false], ofItemAtPath: temp.path)
+            }
+            let copiedSize = (tempAttrs[.size] as? NSNumber)?.uint64Value
+            guard copiedSize == expectedSize else {
+                throw NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(EIO),
+                    userInfo: [NSLocalizedDescriptionKey: "The copy is incomplete"]
+                )
+            }
+            try syncFileToDisk(temp)
+            let err = renameExclusive(from: temp, to: dest, fileManager: fileManager)
+            if err != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)
+            }
+            if preserveImmutable && wasImmutable {
+                try? fileManager.setAttributes([.immutable: true], ofItemAtPath: dest.path)
+            }
+        } catch {
+            try? fileManager.setAttributes([.immutable: false], ofItemAtPath: temp.path)
+            try? fileManager.removeItem(at: temp)
+            throw error
+        }
+    }
+
+    /// Removes a folder only if it is empty or contains solely system junk files
+    /// (`.DS_Store`, `Thumbs.db`, `desktop.ini`). Uses non-recursive `rmdir`.
+    public static func removeEmptyFolder(
+        at url: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        guard let entries = try? fileManager.contentsOfDirectory(atPath: url.path) else {
+            return false
+        }
+        var junkNames: [String] = []
+        for name in entries {
+            if systemJunkFiles.contains(name.lowercased()) {
+                junkNames.append(name)
+            } else {
+                return false
+            }
+        }
+        for name in junkNames {
+            do {
+                try fileManager.removeItem(at: url.appendingPathComponent(name))
+            } catch {
+                return false
+            }
+        }
+        return url.path.withCString { Darwin.rmdir($0) == 0 }
+    }
+
+    /// Removes source folders without user files. Inside an opened folder, empty parent folders
+    /// are pruned up to (but never including) the opened folder itself; outside opened folders,
+    /// only the immediate folder of a moved file is removed. The destination root is always kept.
     public static func pruneEmptyDirectories(
         startingFrom directories: Set<URL>,
         stopAt protectedRoot: URL,
+        openedFolders: [URL] = [],
         fileManager: FileManager = .default
     ) -> Int {
-        let protectedKey = normalizedKey(protectedRoot)
-        let sorted = directories.sorted { $0.pathComponents.count > $1.pathComponents.count }
+        var protectedKeys = Set(openedFolders.map { normalizedKey($0) })
+        protectedKeys.insert(normalizedKey(protectedRoot))
+        let openedKeys = openedFolders.map { normalizedKey($0) }
+
+        let sorted = directories.sorted {
+            $0.standardizedFileURL.pathComponents.count > $1.standardizedFileURL.pathComponents.count
+        }
         var removedCount = 0
-        var visited = Set<String>()
 
         for startDir in sorted {
-            var current = startDir.standardizedFileURL
+            let startURL = startDir.standardizedFileURL
+            let startKey = normalizedKey(startURL)
+            let isInsideOpened = openedKeys.contains { rootKey in
+                let prefix = rootKey.hasSuffix("/") ? rootKey : rootKey + "/"
+                return startKey == rootKey || startKey.hasPrefix(prefix)
+            }
+
+            var current = startURL
             while current.pathComponents.count > 1 {
                 let key = normalizedKey(current)
-                if key == protectedKey || visited.contains(key) {
+                if protectedKeys.contains(key) || !removeEmptyFolder(at: current, fileManager: fileManager) {
                     break
                 }
-                visited.insert(key)
-
-                guard let contents = try? fileManager.contentsOfDirectory(atPath: current.path),
-                      contents.isEmpty else {
+                removedCount += 1
+                if !isInsideOpened {
                     break
                 }
-
-                do {
-                    try fileManager.removeItem(at: current)
-                    removedCount += 1
-                    current = current.deletingLastPathComponent().standardizedFileURL
-                } catch {
-                    break
-                }
+                current = current.deletingLastPathComponent().standardizedFileURL
             }
         }
 
@@ -1212,6 +1552,21 @@ public enum TracklistExporter {
         case .txt:
             return exportTXT(tracks: tracks)
         }
+    }
+
+    /// File content of an export. Excel needs a UTF-8 BOM to recognise CSV files.
+    public static func exportFileContent(tracks: [AudioTrack], format: TracklistExportFormat) -> String {
+        let content = export(tracks: tracks, format: format)
+        return format == .csv ? "\u{FEFF}" + content : content
+    }
+
+    /// M3U8 and TXT hold one entry per line, so line breaks inside tags must not start a new entry.
+    public static func singleLine(_ text: String) -> String {
+        text.unicodeScalars
+            .split(whereSeparator: { $0 == "\r" || $0 == "\n" })
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     /// RFC 4180 CSV with CRLF line endings and full track metadata columns.
@@ -1265,7 +1620,7 @@ public enum TracklistExporter {
             let artist = track.draft.artist.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = track.displayTitle
             let label = artist.isEmpty ? title : "\(artist) - \(title)"
-            lines.append("#EXTINF:\(secs),\(label)")
+            lines.append("#EXTINF:\(secs),\(singleLine(label))")
             lines.append(track.url.path)
         }
         return lines.joined(separator: "\n") + "\n"
@@ -1284,16 +1639,19 @@ public enum TracklistExporter {
             let artist = track.draft.artist.trimmingCharacters(in: .whitespacesAndNewlines)
             let title = track.displayTitle
             if artist.isEmpty {
-                lines.append("\(num). \(title)")
+                lines.append("\(num). \(singleLine(title))")
             } else {
-                lines.append("\(num). \(artist) - \(title)")
+                lines.append("\(num). \(singleLine(artist)) - \(singleLine(title))")
             }
         }
         return lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
     }
 
     public static func escapeCSVField(_ field: String) -> String {
-        if field.contains(",") || field.contains("\"") || field.contains("\n") || field.contains("\r") {
+        let needsQuoting = field.unicodeScalars.contains { scalar in
+            scalar == "," || scalar == "\"" || scalar == "\n" || scalar == "\r"
+        }
+        if needsQuoting {
             let doubled = field.replacingOccurrences(of: "\"", with: "\"\"")
             return "\"\(doubled)\""
         }

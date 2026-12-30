@@ -1,13 +1,70 @@
 import AppKit
 import SwiftUI
 
+@MainActor
+final class TagCraftAppDelegate: NSObject, NSApplicationDelegate {
+    weak var store: AppStore?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store else { return .terminateNow }
+        switch store.evaluateCloseGuard() {
+        case .allow:
+            return .terminateNow
+        case .blockBusy:
+            store.presentBusyFileOperationAlert()
+            return .terminateCancel
+        case .promptUnsaved(let count):
+            switch store.presentUnsavedChangesAlert(count: count, context: .quitApp) {
+            case .cancel:
+                return .terminateCancel
+            case .discard:
+                return .terminateNow
+            case .save:
+                Task { @MainActor in
+                    while true {
+                        let ok = await store.saveAllModifiedAsync()
+                        switch store.evaluatePostSaveAction(saveSucceeded: ok) {
+                        case .proceed:
+                            sender.reply(toApplicationShouldTerminate: true)
+                            return
+                        case .abort:
+                            sender.reply(toApplicationShouldTerminate: false)
+                            return
+                        case .blockBusy:
+                            store.presentBusyFileOperationAlert()
+                            sender.reply(toApplicationShouldTerminate: false)
+                            return
+                        case .reprompt(let remaining):
+                            switch store.presentUnsavedChangesAlert(count: remaining, context: .quitApp) {
+                            case .cancel:
+                                sender.reply(toApplicationShouldTerminate: false)
+                                return
+                            case .discard:
+                                sender.reply(toApplicationShouldTerminate: true)
+                                return
+                            case .save:
+                                continue
+                            }
+                        }
+                    }
+                }
+                return .terminateLater
+            }
+        }
+    }
+}
+
 @main
 struct TagCraftApp: App {
+    @NSApplicationDelegateAdaptor(TagCraftAppDelegate.self) private var appDelegate
     @State private var store = AppStore()
 
     var body: some Scene {
         WindowGroup("TagCraft") {
             MainWindowView(store: store)
+                .onAppear {
+                    appDelegate.store = store
+                }
                 .onOpenURL { url in
                     Task {
                         await store.importURLs([url])
@@ -72,11 +129,13 @@ struct TagCraftApp: App {
                     store.presentOpenPanel(foldersOnly: false)
                 }
                 .keyboardShortcut("o", modifiers: [.command])
+                .disabled(store.isFileOperationInProgress)
 
                 Button(String(localized: "Open Folder…", comment: "Menu item to open a folder of audio files")) {
                     store.presentOpenPanel(foldersOnly: true)
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
+                .disabled(store.isFileOperationInProgress)
 
                 Divider()
 
@@ -84,7 +143,7 @@ struct TagCraftApp: App {
                     store.saveAllModified()
                 }
                 .keyboardShortcut("s", modifiers: [.command])
-                .disabled(store.modifiedCount == 0 || store.isSaving)
+                .disabled(store.modifiedCount == 0 || store.isFileOperationInProgress)
             }
 
             CommandGroup(after: .pasteboard) {
@@ -131,12 +190,12 @@ struct TagCraftApp: App {
                     store.showOrganizeFilesSheet = true
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
-                .disabled(store.tracks.isEmpty)
+                .disabled(store.tracks.isEmpty || store.isFileOperationInProgress)
 
                 Button(String(localized: "Rename Files from Tags…", comment: "Menu item to rename audio files using tags")) {
                     store.showRenameFilesSheet = true
                 }
-                .disabled(store.tracks.isEmpty)
+                .disabled(store.tracks.isEmpty || store.isFileOperationInProgress)
 
                 Button(String(localized: "Export Tracklist…", comment: "Menu item to export tracklist as CSV, M3U8, or TXT")) {
                     store.showExportTracklistSheet = true

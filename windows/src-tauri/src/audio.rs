@@ -8,13 +8,16 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use image::imageops::FilterType;
 use image::ImageFormat;
-use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::batch_tools::safe_file_name;
+use crate::file_ops;
+use crate::id3_raw::{self, Container};
 use crate::models::{
     ArtworkPayload, AudioMetadata, AudioProperties, LoadedTrack, RenameTrackInput,
     RenameTrackOutcome, SaveTrackInput, SaveTrackOutcome,
@@ -63,8 +66,16 @@ pub fn collect_audio_paths(input_paths: &[String]) -> Vec<PathBuf> {
             let mut folder_files: Vec<PathBuf> = WalkDir::new(p)
                 .into_iter()
                 .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file() && is_supported_audio(e.path()))
-                .map(|e| e.into_path())
+                .filter(|e| e.file_type().is_file())
+                .filter_map(|e| {
+                    let path = e.into_path();
+                    if is_supported_audio(&path) {
+                        Some(path)
+                    } else {
+                        file_ops::remove_stale_temp_file(&path);
+                        None
+                    }
+                })
                 .collect();
             folder_files.sort();
             results.extend(folder_files);
@@ -186,16 +197,16 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
             }
         }
 
-        if let Some(n) = tag.track() {
+        if let Some(n) = tag.track().filter(|&n| n > 0) {
             meta.track_number = n.to_string();
         }
-        if let Some(t) = tag.track_total() {
+        if let Some(t) = tag.track_total().filter(|&t| t > 0) {
             meta.track_total = t.to_string();
         }
-        if let Some(d) = tag.disk() {
+        if let Some(d) = tag.disk().filter(|&d| d > 0) {
             meta.disc_number = d.to_string();
         }
-        if let Some(dt) = tag.disk_total() {
+        if let Some(dt) = tag.disk_total().filter(|&dt| dt > 0) {
             meta.disc_total = dt.to_string();
         }
 
@@ -213,6 +224,19 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
         meta.label = tag
             .get_string(&ItemKey::Publisher)
             .or_else(|| tag.get_string(&ItemKey::Label))
+            .or_else(|| {
+                tag.items()
+                    .find(|i| {
+                        matches!(
+                            i.key(),
+                            ItemKey::Unknown(k)
+                                if k.rsplit(':').next().is_some_and(|n| {
+                                    n.eq_ignore_ascii_case("PUBLISHER") || n.eq_ignore_ascii_case("LABEL")
+                                })
+                        )
+                    })
+                    .and_then(|i| i.value().text())
+            })
             .unwrap_or_default()
             .to_string();
         meta.catalog_number = tag
@@ -230,6 +254,39 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
         if let Some(pic) = pic {
             let hint_mime = pic.mime_type().map(|m| m.as_str());
             meta.artwork = build_artwork_payload(pic.data(), hint_mime);
+        }
+    }
+
+    show_repeated_id3_frames(path, tagged_file.file_type(), &mut meta);
+
+    // Match ID3Codec.read: when an MP3's ID3v2 lacks title, artist and album, fill empty fields from ID3v1
+    if tagged_file.file_type() == FileType::Mpeg
+        && meta.title.is_empty()
+        && meta.artist.is_empty()
+        && meta.album.is_empty()
+    {
+        if let Some(v1) = id3_raw::read_id3v1_path(path) {
+            if meta.title.is_empty() {
+                meta.title = v1.title;
+            }
+            if meta.artist.is_empty() {
+                meta.artist = v1.artist;
+            }
+            if meta.album.is_empty() {
+                meta.album = v1.album;
+            }
+            if meta.year.is_empty() {
+                meta.year = v1.year;
+            }
+            if meta.comment.is_empty() {
+                meta.comment = v1.comment;
+            }
+            if meta.track_number.is_empty() {
+                meta.track_number = v1.track_number;
+            }
+            if meta.genre.is_empty() {
+                meta.genre = v1.genre;
+            }
         }
     }
 
@@ -257,6 +314,40 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
         properties: audio_props,
         metadata: meta,
     })
+}
+
+/// lofty keeps only the last of several ID3 frames with the same ID (e.g. one `TPE1` per artist)
+fn show_repeated_id3_frames(path: &Path, file_type: FileType, meta: &mut AudioMetadata) {
+    let container = match file_type {
+        FileType::Mpeg => Container::Mp3,
+        FileType::Wav => Container::Wav,
+        FileType::Aiff => Container::Aiff,
+        _ => return,
+    };
+    let Some(tag) = id3_raw::read_tag(path, container) else {
+        return;
+    };
+    for (id, field) in [
+        (b"TIT2", &mut meta.title),
+        (b"TPE1", &mut meta.artist),
+        (b"TALB", &mut meta.album),
+        (b"TPE2", &mut meta.album_artist),
+        (b"TCOM", &mut meta.composer),
+        (b"TSRC", &mut meta.isrc),
+        (b"TPUB", &mut meta.label),
+    ] {
+        if tag.has_repeated(id) {
+            *field = tag.text_values(id).join(tag_writer::MULTI_VALUE_SEPARATOR);
+        }
+    }
+    if tag.has_repeated(b"TCON") {
+        meta.genre = tag
+            .text_values(b"TCON")
+            .into_iter()
+            .map(|v| id3_raw::decode_genre(&v))
+            .collect::<Vec<_>>()
+            .join(tag_writer::MULTI_VALUE_SEPARATOR);
+    }
 }
 
 /// All values of a field; `tag_writer` splits them again when the field is edited
@@ -317,7 +408,8 @@ pub fn rename_track_file(input: &RenameTrackInput) -> RenameTrackOutcome {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    if input.new_file_name == current_name {
+    let new_file_name = safe_file_name(&input.new_file_name);
+    if new_file_name == current_name {
         return RenameTrackOutcome {
             id: input.id.clone(),
             new_path: input.path.clone(),
@@ -327,8 +419,8 @@ pub fn rename_track_file(input: &RenameTrackInput) -> RenameTrackOutcome {
         };
     }
 
-    let mut dest = parent.join(&input.new_file_name);
-    if dest.exists() && dest != old_path {
+    let mut dest = parent.join(&new_file_name);
+    if dest.exists() && !file_ops::is_case_rename(old_path, &dest) {
         let stem = dest
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
@@ -338,7 +430,7 @@ pub fn rename_track_file(input: &RenameTrackInput) -> RenameTrackOutcome {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
         let mut suffix = 2;
-        while dest.exists() {
+        while dest.exists() && dest != old_path {
             let candidate = if ext.is_empty() {
                 format!("{} ({})", stem, suffix)
             } else {
@@ -367,5 +459,41 @@ pub fn rename_track_file(input: &RenameTrackInput) -> RenameTrackOutcome {
             ok: false,
             error: Some(e.to_string()),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn collect_audio_paths_removes_only_stale_tagcraft_temps() {
+        let base = std::env::temp_dir().join(format!("tagcraft-collect-{}", Uuid::new_v4()));
+        let sub = base.join("Album");
+        fs::create_dir_all(&sub).unwrap();
+
+        let audio = sub.join("01 - Song.flac");
+        let stale_temp = sub.join(format!(".tagcraft-{}.tmp", Uuid::new_v4()));
+        let fresh_temp = sub.join(format!(".tagcraft-{}.tmp", Uuid::new_v4()));
+        let other_temp = sub.join("notes.tmp");
+
+        fs::write(&audio, b"fake").unwrap();
+        fs::write(&stale_temp, b"old").unwrap();
+        fs::write(&fresh_temp, b"new").unwrap();
+        fs::write(&other_temp, b"keep").unwrap();
+
+        let old_time = SystemTime::now() - Duration::from_secs(48 * 3600);
+        File::options().write(true).open(&stale_temp).unwrap().set_modified(old_time).unwrap();
+        File::options().write(true).open(&other_temp).unwrap().set_modified(old_time).unwrap();
+
+        let found = collect_audio_paths(&[base.to_string_lossy().to_string()]);
+        assert_eq!(found, vec![audio]);
+        assert!(!stale_temp.exists(), "stale .tagcraft-*.tmp must be removed");
+        assert!(fresh_temp.exists(), "fresh .tagcraft-*.tmp must be preserved");
+        assert!(other_temp.exists(), "unrelated .tmp must be preserved");
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

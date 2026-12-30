@@ -2,6 +2,8 @@ mod audio;
 mod batch_tools;
 mod cache;
 mod credentials;
+mod file_ops;
+mod id3_raw;
 mod lookup;
 mod models;
 mod paths;
@@ -386,30 +388,40 @@ async fn rename_tracks(inputs: Vec<RenameTrackInput>) -> Result<Vec<RenameTrackO
 }
 
 #[tauri::command]
-fn preview_filename_to_tags(
+async fn preview_filename_to_tags(
     tracks: Vec<batch_tools::FilenameParseTrackInput>,
     pattern: String,
     overwrite_existing: bool,
-) -> Vec<batch_tools::FilenameParsePreviewItem> {
-    batch_tools::preview_filename_to_tags(&tracks, &pattern, overwrite_existing)
+) -> Result<Vec<batch_tools::FilenameParsePreviewItem>, String> {
+    tokio::task::spawn_blocking(move || {
+        batch_tools::preview_filename_to_tags(&tracks, &pattern, overwrite_existing)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn preview_batch_find_replace(
+async fn preview_batch_find_replace(
     tracks: Vec<batch_tools::BatchTextTrackInput>,
     options: batch_tools::BatchFindReplaceOptions,
-) -> batch_tools::BatchFindReplacePreview {
-    batch_tools::preview_batch_find_replace(&tracks, &options)
+) -> Result<batch_tools::BatchFindReplacePreview, String> {
+    tokio::task::spawn_blocking(move || batch_tools::preview_batch_find_replace(&tracks, &options))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn preview_organize_files(
+async fn preview_organize_files(
     tracks: Vec<batch_tools::OrganizeTrackInput>,
     destination_root: String,
     template: String,
     collision_policy: batch_tools::CollisionPolicy,
-) -> Vec<batch_tools::OrganizePreviewItem> {
-    batch_tools::preview_organize_files(&tracks, &destination_root, &template, collision_policy)
+) -> Result<Vec<batch_tools::OrganizePreviewItem>, String> {
+    tokio::task::spawn_blocking(move || {
+        batch_tools::preview_organize_files(&tracks, &destination_root, &template, collision_policy)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -422,11 +434,13 @@ async fn execute_organize_files(
 }
 
 #[tauri::command]
-fn render_tracklist_export(
+async fn render_tracklist_export(
     tracks: Vec<batch_tools::ExportTrackInput>,
     format: batch_tools::TracklistExportFormat,
-) -> String {
-    batch_tools::export_tracklist(&tracks, format)
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || batch_tools::export_tracklist(&tracks, format))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -437,7 +451,7 @@ async fn export_tracklist_to_file(
 ) -> Result<usize, String> {
     let count = tracks.len();
     tokio::task::spawn_blocking(move || {
-        let content = batch_tools::export_tracklist(&tracks, format);
+        let content = batch_tools::export_file_content(&tracks, format);
         std::fs::write(&output_path, content.as_bytes()).map_err(|e| e.to_string())?;
         Ok(count)
     })

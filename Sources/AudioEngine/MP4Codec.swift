@@ -273,20 +273,23 @@ public enum MP4Codec {
             replace([Array("tmpo".utf8)], with: bpm > 0 ? raw : nil)
         }
 
-        func setFreeform(_ name: String, value: String) {
-            let index = items.firstIndex {
-                $0.type == Array("----".utf8)
-                    && isFreeform(parseAtoms(in: $0.raw, range: 8..<$0.raw.count), named: name, in: $0.raw)
+        func setFreeform(_ name: String, aliases: [String] = [], value: String) {
+            let targets = [name] + aliases
+            let matches: ((type: [UInt8], raw: Data)) -> Bool = { item in
+                guard item.type == Array("----".utf8) else { return false }
+                let children = parseAtoms(in: item.raw, range: 8..<item.raw.count)
+                return targets.contains { isFreeform(children, named: $0, in: item.raw) }
             }
+            let index = items.firstIndex(where: matches)
             let atoms = textAtoms(value, replacing: index.map { items[$0].raw })
-            if let index { items.remove(at: index) }
+            items.removeAll(where: matches)
             if let atoms {
                 let flags = Data([0, 0, 0, 0])
                 var payload = wrapAtom(type: Array("mean".utf8), payload: flags + Data("com.apple.iTunes".utf8))
                 payload.append(wrapAtom(type: Array("name".utf8), payload: flags + Data(name.utf8)))
                 payload.append(atoms)
                 let raw = wrapAtom(type: Array("----".utf8), payload: payload)
-                items.insert((Array("----".utf8), raw), at: index ?? items.count)
+                items.insert((Array("----".utf8), raw), at: min(index ?? items.count, items.count))
             }
         }
 
@@ -294,7 +297,7 @@ public enum MP4Codec {
             setFreeform("ISRC", value: metadata.isrc)
         }
         if changedFields.contains(.label) {
-            setFreeform("LABEL", value: metadata.label)
+            setFreeform("LABEL", aliases: ["PUBLISHER"], value: metadata.label)
         }
         if changedFields.contains(.catalogNumber) {
             setFreeform("CATALOGNUMBER", value: metadata.catalogNumber)

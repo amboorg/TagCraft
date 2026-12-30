@@ -374,4 +374,768 @@ final class BatchToolsTests: XCTestCase {
         XCTAssertEqual(txtLines[0], #"01. Daft Punk - Hello, "World""#)
         XCTAssertEqual(txtLines[1], "02. Nightcall")
     }
+
+    // MARK: - Stage 1 Audit Fixes (v1.4.2)
+
+    func testMoveFileOnReadOnlyParentLeavesNoCopyAndNoTemp() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-move-\(UUID().uuidString)")
+        let lockedDir = base.appendingPathComponent("locked")
+        try fm.createDirectory(at: lockedDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedDir.path)
+            try? fm.removeItem(at: base)
+        }
+
+        let src = lockedDir.appendingPathComponent("a.flac")
+        let dest = base.appendingPathComponent("a.flac")
+        try Data("audio-payload".utf8).write(to: src)
+
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: lockedDir.path)
+        XCTAssertThrowsError(try FileOrganizerEngine.moveFile(from: src, to: dest))
+        XCTAssertThrowsError(try FileOrganizerEngine.copyThenRemove(from: src, to: dest))
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedDir.path)
+
+        XCTAssertTrue(fm.fileExists(atPath: src.path), "Source file must remain intact")
+        XCTAssertFalse(fm.fileExists(atPath: dest.path), "Failed move must not leave a duplicate at dest")
+        let entries = try fm.contentsOfDirectory(atPath: base.path)
+        XCTAssertEqual(entries, ["locked"], "No orphaned .tmp files may remain")
+    }
+
+    func testMoveFileDoesNotOverwriteExistingDestinationAndCopyThenRemoveWorks() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-copy-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let src = base.appendingPathComponent("src.flac")
+        let existing = base.appendingPathComponent("existing.flac")
+        let moved = base.appendingPathComponent("moved.flac")
+        try Data("source-bytes".utf8).write(to: src)
+        try Data("existing-bytes".utf8).write(to: existing)
+
+        XCTAssertThrowsError(try FileOrganizerEngine.moveFile(from: src, to: existing))
+        XCTAssertEqual(try Data(contentsOf: existing), Data("existing-bytes".utf8))
+        XCTAssertTrue(fm.fileExists(atPath: src.path))
+
+        try FileOrganizerEngine.copyThenRemove(from: src, to: moved)
+        XCTAssertFalse(fm.fileExists(atPath: src.path))
+        XCTAssertEqual(try Data(contentsOf: moved), Data("source-bytes".utf8))
+    }
+
+    func testPruneEmptyDirectoriesProtectsOpenedFoldersAndHandlesSystemFiles() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-prune-\(UUID().uuidString)")
+        let opened = base.appendingPathComponent("opened")
+        let deep = opened.appendingPathComponent("Artist/Album")
+        let singleParent = base.appendingPathComponent("parent")
+        let singleFolder = singleParent.appendingPathComponent("folder")
+        let withNotes = base.appendingPathComponent("notes")
+        let destRoot = base.appendingPathComponent("dest")
+
+        for dir in [deep, singleFolder, withNotes, destRoot] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer { try? fm.removeItem(at: base) }
+
+        // Put Finder/Windows junk files inside empty folders
+        try Data("junk".utf8).write(to: deep.appendingPathComponent(".DS_Store"))
+        try Data("junk".utf8).write(to: opened.appendingPathComponent("Artist/Thumbs.db"))
+        try Data("junk".utf8).write(to: singleFolder.appendingPathComponent("desktop.ini"))
+        try Data("keep".utf8).write(to: withNotes.appendingPathComponent("readme.txt"))
+        try Data("junk".utf8).write(to: withNotes.appendingPathComponent(".DS_Store"))
+
+        let deepFile = deep.appendingPathComponent("x.flac")
+        let singleFile = singleFolder.appendingPathComponent("y.flac")
+        try Data("x".utf8).write(to: deepFile)
+        try Data("y".utf8).write(to: singleFile)
+
+        let tDeep = makeTrack(path: deepFile.path, title: "x")
+        let tSingle = makeTrack(path: singleFile.path, title: "y")
+
+        // Inside opened folder: removes Album and Artist (even with .DS_Store/Thumbs.db), keeps `opened`
+        let s1 = FileOrganizerEngine.execute(
+            tracks: [tDeep],
+            destinationRoot: destRoot,
+            template: "%title%",
+            mode: .move,
+            collisionPolicy: .suffix,
+            removeEmptySourceFolders: true,
+            openedFolders: [opened]
+        )
+        XCTAssertEqual(s1.succeededCount, 1)
+        XCTAssertEqual(s1.removedEmptyFolders, 2)
+        XCTAssertFalse(fm.fileExists(atPath: deep.path))
+        XCTAssertFalse(fm.fileExists(atPath: opened.appendingPathComponent("Artist").path))
+        XCTAssertTrue(fm.fileExists(atPath: opened.path), "Opened root folder must never be removed")
+
+        // Outside opened folder: removes only immediate folder, keeps its parent
+        let s2 = FileOrganizerEngine.execute(
+            tracks: [tSingle],
+            destinationRoot: destRoot,
+            template: "%title%",
+            mode: .move,
+            collisionPolicy: .suffix,
+            removeEmptySourceFolders: true,
+            openedFolders: []
+        )
+        XCTAssertEqual(s2.succeededCount, 1)
+        XCTAssertEqual(s2.removedEmptyFolders, 1)
+        XCTAssertFalse(fm.fileExists(atPath: singleFolder.path))
+        XCTAssertTrue(fm.fileExists(atPath: singleParent.path), "Parent above non-opened folder must remain")
+
+        // Folder with user file + .DS_Store must remain completely untouched
+        XCTAssertFalse(FileOrganizerEngine.removeEmptyFolder(at: withNotes))
+        XCTAssertTrue(fm.fileExists(atPath: withNotes.appendingPathComponent("readme.txt").path))
+        XCTAssertTrue(fm.fileExists(atPath: withNotes.appendingPathComponent(".DS_Store").path))
+    }
+
+    @MainActor
+    func testSaveSnapshotKeepsEditsMadeDuringSaveDirty() {
+        var track = makeTrack(path: "/tmp/t1.flac", title: "Original Title")
+        track.draft.title = "Saved Title"
+        let savedSnapshot = track.draft
+
+        // User edits title again while async save is in flight
+        track.draft.title = "Edited During Save"
+        var list = [track]
+
+        let (saved, errors) = AppStore.applySaveOutcomes(
+            to: &list,
+            savedSnapshots: [track.id: savedSnapshot],
+            results: [(track.id, nil)]
+        )
+        XCTAssertEqual(saved, 1)
+        XCTAssertEqual(errors, 0)
+        XCTAssertEqual(list[0].original.title, "Saved Title")
+        XCTAssertEqual(list[0].draft.title, "Edited During Save")
+        XCTAssertTrue(list[0].hasChanges, "Edits made during Save must stay unsaved")
+    }
+
+    @MainActor
+    func testSharedFileOperationLockAndCloseGuard() {
+        let store = AppStore()
+        let track = makeTrack(path: "/tmp/lock.flac", title: "Before")
+        store.tracks = [track]
+
+        XCTAssertEqual(store.evaluateCloseGuard(), .allow)
+
+        store.tracks[0].draft.title = "After"
+        XCTAssertEqual(store.evaluateCloseGuard(), .promptUnsaved(1))
+
+        XCTAssertTrue(store.beginFileOperation(.saving))
+        XCTAssertTrue(store.isSaving)
+        XCTAssertTrue(store.isFileOperationInProgress)
+        XCTAssertEqual(store.evaluateCloseGuard(), .blockBusy)
+
+        // Concurrent operations must be rejected
+        XCTAssertFalse(store.beginFileOperation(.organizing))
+        XCTAssertFalse(store.beginFileOperation(.renaming))
+        XCTAssertFalse(store.beginFileOperation(.importing))
+
+        // Releasing wrong kind must not unlock
+        store.endFileOperation(.organizing)
+        XCTAssertTrue(store.isFileOperationInProgress)
+
+        store.endFileOperation(.saving)
+        XCTAssertFalse(store.isFileOperationInProgress)
+        XCTAssertEqual(store.evaluateCloseGuard(), .promptUnsaved(1))
+        XCTAssertTrue(store.beginFileOperation(.organizing))
+        store.endFileOperation(.organizing)
+    }
+
+    @MainActor
+    func testConsensusUpdatePreservesUserEditsAfterSearchStarted() {
+        let store = AppStore()
+        let track = makeTrack(
+            path: "/tmp/cons.flac",
+            title: "raw title",
+            artist: "raw artist",
+            album: "",
+            comment: "orig comment"
+        )
+        store.tracks = [track]
+        var options = AutoTagOptions()
+        options.overwriteExistingTags = true
+        options.fetchArtwork = true
+
+        store.beginBatchLookupSnapshots(for: store.tracks)
+
+        let artFirst = ArtworkData(data: Data(repeating: 0x11, count: 64), mimeType: "image/jpeg")
+        let artUser = ArtworkData(data: Data(repeating: 0x22, count: 64), mimeType: "image/jpeg")
+        let artConsensus = ArtworkData(data: Data(repeating: 0x33, count: 64), mimeType: "image/jpeg")
+
+        // Step 1: initial per-track match
+        var firstMeta = AudioMetadata()
+        firstMeta.title = "Track One"
+        firstMeta.artist = "The Band"
+        firstMeta.album = "Single Edition"
+        firstMeta.genre = "Rock"
+        firstMeta.artwork = artFirst
+        let firstCand = SearchCandidate(source: .itunes, metadata: firstMeta, score: 0.85)
+        let firstResult = TrackLookupResult(
+            trackID: track.id,
+            bestCandidate: firstCand,
+            allCandidates: [firstCand],
+            enrichedMetadata: firstMeta,
+            errorMessage: nil
+        )
+        store.applyLookupResult(firstResult, options: options, preserveUserEditsFromBatch: true)
+        XCTAssertEqual(store.tracks[0].draft.title, "Track One")
+        XCTAssertEqual(store.tracks[0].draft.album, "Single Edition")
+
+        // Step 2: user edits title, comment, clears genre, and sets custom artwork before consensus arrives
+        store.updateField(.title, value: "My Custom Title", for: track.id)
+        store.updateField(.comment, value: "Vinyl Rip", for: track.id)
+        store.updateField(.genre, value: "", for: track.id)
+        store.tracks[0].draft.artwork = artUser
+
+        // Step 3: consensus arrives with refined album/year and conflicting title/genre/artwork
+        var consensusMeta = AudioMetadata()
+        consensusMeta.title = "Track One (Remaster)"
+        consensusMeta.artist = "The Band"
+        consensusMeta.album = "Studio Album (Deluxe)"
+        consensusMeta.year = "2022"
+        consensusMeta.genre = "Alternative Rock"
+        consensusMeta.artwork = artConsensus
+        let consensusCand = SearchCandidate(source: .musicBrainz, metadata: consensusMeta, score: 0.92)
+        let consensusResult = TrackLookupResult(
+            trackID: track.id,
+            bestCandidate: consensusCand,
+            allCandidates: [consensusCand, firstCand],
+            enrichedMetadata: consensusMeta,
+            errorMessage: nil
+        )
+        store.applyConsensusUpdate(consensusResult, options: options)
+
+        // User-edited fields must stay intact
+        XCTAssertEqual(store.tracks[0].draft.title, "My Custom Title")
+        XCTAssertEqual(store.tracks[0].draft.comment, "Vinyl Rip")
+        XCTAssertEqual(store.tracks[0].draft.genre, "")
+        XCTAssertEqual(store.tracks[0].draft.artwork, artUser)
+
+        // Untouched fields must receive consensus updates
+        XCTAssertEqual(store.tracks[0].draft.album, "Studio Album (Deluxe)")
+        XCTAssertEqual(store.tracks[0].draft.year, "2022")
+        XCTAssertEqual(store.tracks[0].draft.artist, "The Band")
+    }
+
+    // MARK: - Stage 1a Review Fixes (Р1–Р5)
+
+    private func cleanupTempTree(_ root: URL, fileManager fm: FileManager = .default) {
+        if let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: []) {
+            for case let itemURL as URL in enumerator {
+                try? fm.setAttributes([.immutable: false], ofItemAtPath: itemURL.path)
+            }
+        }
+        try? fm.setAttributes([.immutable: false], ofItemAtPath: root.path)
+        try? fm.removeItem(at: root)
+    }
+
+    func testCopyFileWithImmutableFlagPreservesLockAndLeavesNoTemp() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-r1-copy-\(UUID().uuidString)")
+        let srcDir = base.appendingPathComponent("src")
+        let destDir = base.appendingPathComponent("dest")
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        let src = srcDir.appendingPathComponent("locked.flac")
+        let dest = destDir.appendingPathComponent("locked.flac")
+        let payload = Data("locked-audio-bytes".utf8)
+        try payload.write(to: src)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: src.path)
+
+        XCTAssertNoThrow(try FileOrganizerEngine.copyFile(from: src, to: dest, fileManager: fm))
+
+        XCTAssertTrue(fm.fileExists(atPath: src.path), "Source file must remain intact")
+        XCTAssertTrue(fm.fileExists(atPath: dest.path), "Destination copy must be created")
+        if fm.fileExists(atPath: dest.path) {
+            XCTAssertEqual(try Data(contentsOf: dest), payload)
+            let destImmutable = (try fm.attributesOfItem(atPath: dest.path)[.immutable] as? NSNumber)?.boolValue ?? false
+            XCTAssertTrue(destImmutable, "Copy mode must restore Finder lock (.immutable) on the created copy")
+        }
+        let destEntries = try fm.contentsOfDirectory(atPath: destDir.path)
+        XCTAssertEqual(destEntries, ["locked.flac"], "No orphaned .tagcraft-*.tmp file may remain")
+    }
+
+    func testCopyThenRemoveAndMoveFileWithImmutableSourceFailsCleanly() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-r1-move-\(UUID().uuidString)")
+        let srcDir = base.appendingPathComponent("src")
+        let destDir = base.appendingPathComponent("dest")
+        try fm.createDirectory(at: srcDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        let src = srcDir.appendingPathComponent("locked.flac")
+        let dest = destDir.appendingPathComponent("locked.flac")
+        let payload = Data("locked-move-bytes".utf8)
+        try payload.write(to: src)
+        try fm.setAttributes([.immutable: true], ofItemAtPath: src.path)
+
+        XCTAssertThrowsError(try FileOrganizerEngine.moveFile(from: src, to: dest, fileManager: fm))
+        XCTAssertTrue(fm.fileExists(atPath: src.path), "Source file must stay intact after failed moveFile")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: destDir.path), [], "Destination must be empty after failed moveFile")
+
+        XCTAssertThrowsError(try FileOrganizerEngine.copyThenRemove(from: src, to: dest, fileManager: fm))
+        XCTAssertTrue(fm.fileExists(atPath: src.path), "Source file must stay intact after failed copyThenRemove")
+        XCTAssertEqual(try Data(contentsOf: src), payload)
+        XCTAssertFalse(fm.fileExists(atPath: dest.path), "Destination copy must be removed when deleting locked source fails")
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: destDir.path), [], "No destination file or .tagcraft-*.tmp may remain")
+    }
+
+    private func makeMinimalWAVData() -> Data {
+        func le16(_ v: UInt16) -> Data {
+            var x = v.littleEndian
+            return Data(bytes: &x, count: 2)
+        }
+        func le32(_ v: UInt32) -> Data {
+            var x = v.littleEndian
+            return Data(bytes: &x, count: 4)
+        }
+        var fmt = Data()
+        fmt.append(le16(1))     // PCM
+        fmt.append(le16(1))     // mono
+        fmt.append(le32(44100)) // sample rate
+        fmt.append(le32(88200)) // byte rate
+        fmt.append(le16(2))     // block align
+        fmt.append(le16(16))    // bits per sample
+        let samples = Data(repeating: 0, count: 32)
+        var body = Data("WAVE".utf8)
+        body.append(Data("fmt ".utf8))
+        body.append(le32(UInt32(fmt.count)))
+        body.append(fmt)
+        body.append(Data("data".utf8))
+        body.append(le32(UInt32(samples.count)))
+        body.append(samples)
+        return Data("RIFF".utf8) + le32(UInt32(body.count)) + body
+    }
+
+    @MainActor
+    func testPostSaveActionRepromptsWhenEditsRemainAfterSave() {
+        let store = AppStore()
+        var track = makeTrack(path: "/tmp/post-save.flac", title: "Original")
+        track.draft.title = "Saved Title"
+        let savedSnapshot = track.draft
+
+        // User makes another edit while async Save is in flight
+        track.draft.title = "Edited During Save"
+        store.tracks = [track]
+
+        let (saved, errors) = AppStore.applySaveOutcomes(
+            to: &store.tracks,
+            savedSnapshots: [track.id: savedSnapshot],
+            results: [(track.id, nil)]
+        )
+        XCTAssertEqual(saved, 1)
+        XCTAssertEqual(errors, 0)
+        XCTAssertEqual(store.evaluatePostSaveAction(saveSucceeded: false), .abort)
+        XCTAssertEqual(
+            store.evaluatePostSaveAction(saveSucceeded: true),
+            .reprompt(1),
+            "Must reprompt instead of clearing/closing/quitting when edits remain after Save"
+        )
+
+        // Second save writes the remaining edit cleanly
+        let secondSnapshot = store.tracks[0].draft
+        _ = AppStore.applySaveOutcomes(
+            to: &store.tracks,
+            savedSnapshots: [track.id: secondSnapshot],
+            results: [(track.id, nil)]
+        )
+        XCTAssertEqual(store.evaluatePostSaveAction(saveSucceeded: true), .proceed)
+
+        // Mutating file op blocks proceeding
+        XCTAssertTrue(store.beginFileOperation(.organizing))
+        XCTAssertEqual(store.evaluatePostSaveAction(saveSucceeded: true), .blockBusy)
+        store.endFileOperation(.organizing)
+    }
+
+    @MainActor
+    func testCloseGuardAllowsClosingDuringImportButBlocksMutatingOps() {
+        let store = AppStore()
+        let track = makeTrack(path: "/tmp/close-guard.flac", title: "Original")
+        store.tracks = [track]
+
+        XCTAssertTrue(store.beginFileOperation(.importing))
+        XCTAssertEqual(
+            store.evaluateCloseGuard(),
+            .allow,
+            "Importing only reads files and must not block closing"
+        )
+
+        store.tracks[0].draft.title = "Dirty"
+        XCTAssertEqual(
+            store.evaluateCloseGuard(),
+            .promptUnsaved(1),
+            "Importing with unsaved edits should prompt unsaved, not blockBusy"
+        )
+        store.endFileOperation(.importing)
+
+        for op in [FileOperationKind.saving, .organizing, .renaming] {
+            XCTAssertTrue(store.beginFileOperation(op))
+            XCTAssertEqual(store.evaluateCloseGuard(), .blockBusy)
+            store.endFileOperation(op)
+        }
+    }
+
+    @MainActor
+    func testConcurrentImportsAreQueuedAndMutatingOpsRejectImport() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-r4-import-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        let wavData = makeMinimalWAVData()
+        let url1 = base.appendingPathComponent("01.wav")
+        let url2 = base.appendingPathComponent("02.wav")
+        let url3 = base.appendingPathComponent("03.wav")
+        let url4 = base.appendingPathComponent("04.wav")
+        for url in [url1, url2, url3, url4] {
+            try wavData.write(to: url)
+        }
+
+        let store = AppStore()
+
+        // Simulate onOpenURL delivering URLs one by one concurrently
+        async let r1: Void = store.importURLs([url1])
+        async let r2: Void = store.importURLs([url2])
+        async let r3: Void = store.importURLs([url3])
+        _ = await (r1, r2, r3)
+
+        let importedNames = Set(store.tracks.map { $0.url.lastPathComponent })
+        XCTAssertEqual(importedNames, ["01.wav", "02.wav", "03.wav"], "Queued concurrent imports must not be dropped")
+        XCTAssertNil(store.activeFileOperation)
+
+        // Mutating operations must still reject imports
+        for op in [FileOperationKind.saving, .organizing, .renaming] {
+            XCTAssertTrue(store.beginFileOperation(op))
+            await store.importURLs([url4])
+            store.endFileOperation(op)
+            XCTAssertEqual(store.tracks.count, 3, "Import during \(op) must be rejected")
+        }
+    }
+
+    // MARK: - Stage 2a Audit Fixes (v1.4.2)
+
+    @MainActor
+    func testCaseOnlyRenameInAppStoreAndOrganizeMoveVsCopy() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-case-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        // 1. AppStore.renameFiles case-only rename must not append " (2)"
+        let renameDir = base.appendingPathComponent("rename")
+        try fm.createDirectory(at: renameDir, withIntermediateDirectories: true)
+        let renameFile = renameDir.appendingPathComponent("track.flac")
+        try Data("audio-rename".utf8).write(to: renameFile)
+
+        let store = AppStore()
+        store.tracks = [makeTrack(path: renameFile.path, title: "Track")]
+        store.renameFiles(template: "{title}", onlySelected: false)
+
+        let renameNames = try fm.contentsOfDirectory(atPath: renameDir.path).sorted()
+        XCTAssertEqual(renameNames, ["Track.flac"], "Case-only rename must not create Track (2).flac")
+        XCTAssertEqual(store.tracks[0].url.lastPathComponent, "Track.flac")
+        XCTAssertEqual(try Data(contentsOf: renameDir.appendingPathComponent("Track.flac")), Data("audio-rename".utf8))
+
+        // 2. FileOrganizerEngine Move case-only rename must rename without " (2)"
+        let moveDir = base.appendingPathComponent("move")
+        try fm.createDirectory(at: moveDir, withIntermediateDirectories: true)
+        let moveFile = moveDir.appendingPathComponent("track.flac")
+        try Data("audio-move".utf8).write(to: moveFile)
+
+        let moveTrack = makeTrack(path: moveFile.path, title: "Track")
+        let movePreview = FileOrganizerEngine.preview(
+            tracks: [moveTrack],
+            destinationRoot: moveDir,
+            template: "%title%",
+            collisionPolicy: .suffix
+        )
+        XCTAssertEqual(movePreview.first?.status, .ready)
+
+        let moveSummary = FileOrganizerEngine.execute(
+            tracks: [moveTrack],
+            destinationRoot: moveDir,
+            template: "%title%",
+            mode: .move,
+            collisionPolicy: .suffix,
+            removeEmptySourceFolders: true
+        )
+        XCTAssertEqual(moveSummary.succeededCount, 1)
+        XCTAssertEqual(moveSummary.failedCount, 0)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: moveDir.path).sorted(), ["Track.flac"])
+        XCTAssertEqual(try Data(contentsOf: moveDir.appendingPathComponent("Track.flac")), Data("audio-move".utf8))
+
+        // 3. FileOrganizerEngine Copy case-only rename must be skipped cleanly
+        let copyDir = base.appendingPathComponent("copy")
+        try fm.createDirectory(at: copyDir, withIntermediateDirectories: true)
+        let copyFile = copyDir.appendingPathComponent("track.flac")
+        try Data("audio-copy".utf8).write(to: copyFile)
+
+        let copyTrack = makeTrack(path: copyFile.path, title: "Track")
+        let copySummary = FileOrganizerEngine.execute(
+            tracks: [copyTrack],
+            destinationRoot: copyDir,
+            template: "%title%",
+            mode: .copy,
+            collisionPolicy: .suffix,
+            removeEmptySourceFolders: false
+        )
+        XCTAssertEqual(copySummary.succeededCount, 0)
+        XCTAssertEqual(copySummary.skippedCount, 1)
+        XCTAssertEqual(copySummary.failedCount, 0)
+        XCTAssertEqual(copySummary.outcomes.first?.ok, true)
+        XCTAssertEqual(copySummary.outcomes.first?.movedOrCopied, false)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: copyDir.path).sorted(), ["track.flac"])
+        XCTAssertEqual(try Data(contentsOf: copyFile), Data("audio-copy".utf8))
+    }
+
+    func testOrganizeRerunWithExistingSuffixIsUnchanged() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-suffix-rerun-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        let fileA = base.appendingPathComponent("Song.flac")
+        let fileB = base.appendingPathComponent("Song (2).flac")
+        try Data("song-a".utf8).write(to: fileA)
+        try Data("song-b".utf8).write(to: fileB)
+
+        let trackA = makeTrack(path: fileA.path, title: "Song")
+        let trackB = makeTrack(path: fileB.path, title: "Song")
+
+        let preview = FileOrganizerEngine.preview(
+            tracks: [trackA, trackB],
+            destinationRoot: base,
+            template: "%title%",
+            collisionPolicy: .suffix
+        )
+        XCTAssertEqual(preview.map(\.status), [.unchanged, .unchanged])
+
+        let summary = FileOrganizerEngine.execute(
+            tracks: [trackA, trackB],
+            destinationRoot: base,
+            template: "%title%",
+            mode: .move,
+            collisionPolicy: .suffix,
+            removeEmptySourceFolders: false
+        )
+        XCTAssertEqual(summary.failedCount, 0)
+        XCTAssertEqual(summary.skippedCount, 2)
+        XCTAssertEqual(summary.succeededCount, 0)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: base.path).sorted(), ["Song (2).flac", "Song.flac"])
+    }
+
+    func testCSVCRLFQuotingTitleCaseReservedNamesAndSingleLineExports() {
+        // #15: CRLF inside a CSV field must be quoted (unicodeScalars check, not Character)
+        XCTAssertEqual(TracklistExporter.escapeCSVField("line1\r\nline2"), "\"line1\r\nline2\"")
+        XCTAssertEqual(TracklistExporter.escapeCSVField("line1\nline2"), "\"line1\nline2\"")
+        XCTAssertEqual(TracklistExporter.escapeCSVField("line1\rline2"), "\"line1\rline2\"")
+
+        // #23: Title Case must leave a letter immediately following a digit untouched
+        XCTAssertEqual(BatchFindReplaceEngine.toTitleCase("2nd of the 80s"), "2nd Of The 80s")
+        XCTAssertEqual(BatchFindReplaceEngine.toTitleCase("2Pac"), "2Pac")
+        XCTAssertEqual(BatchFindReplaceEngine.toTitleCase("don't STOP"), "Don't Stop")
+        XCTAssertEqual(BatchFindReplaceEngine.toTitleCase("bjo\u{308}rk"), "Bjo\u{308}rk")
+        XCTAssertEqual(BatchFindReplaceEngine.toTitleCase("вои\u{306}на"), "Вои\u{306}на")
+
+        // #36: Reserved Windows names with extensions and FilenameParser.proposedFileName
+        XCTAssertEqual(FileOrganizerEngine.sanitizePathComponent("CON.live"), "CON_.live")
+        XCTAssertEqual(FileOrganizerEngine.sanitizePathComponent("aux.mp3"), "aux_.mp3")
+        XCTAssertEqual(FileOrganizerEngine.sanitizePathComponent("CONTROL.live"), "CONTROL.live")
+
+        let conLive = makeTrack(path: "/tmp/old.mp3", format: .mp3, title: "CON.live")
+        XCTAssertEqual(FilenameParser.proposedFileName(for: conLive, template: "{title}"), "CON_.live.mp3")
+        let conBare = makeTrack(path: "/tmp/old.flac", format: .flac, title: "CON")
+        XCTAssertEqual(FilenameParser.proposedFileName(for: conBare, template: "{title}"), "CON_.flac")
+        let nlTitle = makeTrack(path: "/tmp/old.flac", format: .flac, title: "a\r\nb")
+        XCTAssertEqual(FilenameParser.proposedFileName(for: nlTitle, template: "{title}"), "a b.flac")
+
+        // #39: Newlines inside tags must become spaces in M3U8 #EXTINF and TXT exports
+        let multiline = makeTrack(
+            path: "/Music/01.flac",
+            format: .flac,
+            title: "Line 1\r\nLine 2",
+            artist: "Artist A\nArtist B",
+            trackNumber: "1",
+            duration: 200
+        )
+        let m3u = TracklistExporter.exportM3U8(tracks: [multiline])
+        let m3uLines = m3u.components(separatedBy: "\n").filter { !$0.isEmpty }
+        XCTAssertEqual(m3uLines, [
+            "#EXTM3U",
+            "#EXTINF:200,Artist A Artist B - Line 1 Line 2",
+            "/Music/01.flac"
+        ])
+
+        let txt = TracklistExporter.exportTXT(tracks: [multiline])
+        let txtLines = txt.components(separatedBy: "\n").filter { !$0.isEmpty }
+        XCTAssertEqual(txtLines, ["01. Artist A Artist B - Line 1 Line 2"])
+    }
+
+    func testCSVExportAddsBOMOnlyForFileAndNotClipboard() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-bom-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        let track = makeTrack(path: "/Music/01.flac", format: .flac, title: "Кириллица", artist: "Артист")
+
+        // Clipboard / plain export must NOT have BOM
+        let clipboardCSV = TracklistExporter.export(tracks: [track], format: .csv)
+        XCTAssertFalse(clipboardCSV.hasPrefix("\u{FEFF}"))
+
+        // File export MUST have UTF-8 BOM for CSV only
+        let csvFileContent = TracklistExporter.exportFileContent(tracks: [track], format: .csv)
+        XCTAssertTrue(csvFileContent.hasPrefix("\u{FEFF}"))
+        XCTAssertEqual(String(csvFileContent.dropFirst()), clipboardCSV)
+
+        XCTAssertFalse(TracklistExporter.exportFileContent(tracks: [track], format: .m3u8).hasPrefix("\u{FEFF}"))
+        XCTAssertFalse(TracklistExporter.exportFileContent(tracks: [track], format: .txt).hasPrefix("\u{FEFF}"))
+
+        let csvURL = base.appendingPathComponent("tracklist.csv")
+        try AppStore.writeExportTracklist([track], format: .csv, to: csvURL)
+        let bytes = try Data(contentsOf: csvURL)
+        XCTAssertEqual(Array(bytes.prefix(3)), [0xEF, 0xBB, 0xBF])
+
+        let txtURL = base.appendingPathComponent("tracklist.txt")
+        try AppStore.writeExportTracklist([track], format: .txt, to: txtURL)
+        let txtBytes = try Data(contentsOf: txtURL)
+        XCTAssertNotEqual(Array(txtBytes.prefix(3)), [0xEF, 0xBB, 0xBF])
+    }
+
+    // MARK: - Stage 2b Audit Fixes (#10, #11)
+
+    func testRegexTemplateExpansionMatchesRustRules() throws {
+        let cases: [(find: String, input: String, replace: String, expected: String)] = [
+            (#"(\d+)"#, "12 x", "$1abc", "12abc x"),
+            (#"(\w+) (\w+)"#, "a b", "$1_$2", "a_b"),
+            (#"(\d+)"#, "12", "$100", "1200"),
+            (#"\d+"#, "12", "$100", "$100"),
+            (#"(\d+)"#, "12", #"\$5"#, "$5"),
+            (#"(\d+)"#, "12", "${1}0 $0", "120 12")
+        ]
+
+        for c in cases {
+            var meta = AudioMetadata()
+            meta.title = c.input
+            let opts = BatchFindReplaceOptions(
+                scope: .title,
+                find: c.find,
+                replace: c.replace,
+                useRegex: true
+            )
+            let result = try BatchFindReplaceEngine.evaluate(metadata: meta, options: opts).get()
+            XCTAssertEqual(result.metadata.title, c.expected, "Template \(c.replace) with find \(c.find)")
+        }
+    }
+
+    func testCatastrophicBacktrackingRegexStopsAtTimeLimitWithReadableError() {
+        let evilInput = String(repeating: "a", count: 26) + "!"
+        let track = makeTrack(path: "/tmp/backtrack.mp3", title: evilInput)
+        let opts = BatchFindReplaceOptions(
+            scope: .title,
+            find: "^(a+)+$",
+            replace: "x",
+            useRegex: true
+        )
+
+        let start = Date()
+        let preview = BatchFindReplaceEngine.preview(tracks: [track], options: opts)
+        let elapsed = Date().timeIntervalSince(start)
+
+        XCTAssertNotNil(preview.regexError, "Pathological regex must fail with timeout error instead of hanging")
+        XCTAssertTrue(preview.affectedTracks.isEmpty)
+        XCTAssertLessThan(elapsed, 1.0, "Pathological regex should stop well within 1s, took \(elapsed)s")
+
+        // Stage button must never apply a stale, computing, errored, or empty preview
+        let oldOpts = BatchFindReplaceOptions(scope: .title, find: "a", replace: "b", useRegex: false)
+        let newOpts = BatchFindReplaceOptions(scope: .title, find: "aa", replace: "b", useRegex: false)
+        let validPreview = BatchFindReplaceEngine.preview(tracks: [track], options: oldOpts)
+        XCTAssertFalse(validPreview.affectedTracks.isEmpty)
+        XCTAssertTrue(
+            BatchFindReplaceEngine.canStagePreview(
+                currentOptions: oldOpts,
+                previewOptions: oldOpts,
+                preview: validPreview,
+                isComputing: false
+            )
+        )
+        XCTAssertFalse(
+            BatchFindReplaceEngine.canStagePreview(
+                currentOptions: newOpts,
+                previewOptions: oldOpts,
+                preview: validPreview,
+                isComputing: false
+            ),
+            "Stage must be disabled when preview belongs to an older pattern"
+        )
+        XCTAssertFalse(
+            BatchFindReplaceEngine.canStagePreview(
+                currentOptions: oldOpts,
+                previewOptions: oldOpts,
+                preview: validPreview,
+                isComputing: true
+            ),
+            "Stage must be disabled while a new preview is still computing"
+        )
+        XCTAssertFalse(
+            BatchFindReplaceEngine.canStagePreview(
+                currentOptions: opts,
+                previewOptions: opts,
+                preview: preview,
+                isComputing: false
+            ),
+            "Stage must be disabled when preview has a regex error"
+        )
+    }
+
+    // MARK: - Find & Replace over drafts that changed after the preview
+
+    @MainActor
+    func testStagingFindReplacePreviewKeepsChangesMadeAfterPreview() {
+        let store = AppStore()
+        let track = makeTrack(path: "/tmp/stale.flac", title: "Song (original)", artist: "Artist", album: "Old Album")
+        let edited = makeTrack(path: "/tmp/stale2.flac", title: "Other (original)")
+        store.tracks = [track, edited]
+        var options = BatchFindReplaceOptions()
+        options.scope = .title
+        options.find = "original"
+        options.replace = "extended"
+        let preview = BatchFindReplaceEngine.preview(tracks: store.tracks, options: options)
+
+        // Auto-Tag results arrive while the sheet is still open
+        let art = ArtworkData(data: Data(repeating: 0x44, count: 64), mimeType: "image/jpeg")
+        store.tracks[0].draft.album = "Album from Auto-Tag"
+        store.tracks[0].draft.year = "1999"
+        store.tracks[0].draft.artwork = art
+        store.tracks[1].draft.title = "Title from Auto-Tag"
+
+        store.applyBatchFindReplace(options, onlySelected: false, precomputed: preview)
+
+        XCTAssertEqual(store.tracks[0].draft.title, "Song (extended)")
+        XCTAssertEqual(store.tracks[0].draft.album, "Album from Auto-Tag")
+        XCTAssertEqual(store.tracks[0].draft.year, "1999")
+        XCTAssertEqual(store.tracks[0].draft.artwork, art)
+        XCTAssertEqual(store.tracks[1].draft.title, "Title from Auto-Tag", "A field changed after the preview must be kept")
+    }
+
+    @MainActor
+    func testStagingArtistTitleSwapIsNeverAppliedHalfway() {
+        let store = AppStore()
+        store.tracks = [makeTrack(path: "/tmp/swap.flac", title: "Artist", artist: "Title")]
+        var options = BatchFindReplaceOptions()
+        options.transform = .swapArtistTitle
+        let preview = BatchFindReplaceEngine.preview(tracks: store.tracks, options: options)
+        store.tracks[0].draft.title = "Changed"
+
+        store.applyBatchFindReplace(options, onlySelected: false, precomputed: preview)
+
+        XCTAssertEqual(store.tracks[0].draft.title, "Changed")
+        XCTAssertEqual(store.tracks[0].draft.artist, "Title")
+    }
 }

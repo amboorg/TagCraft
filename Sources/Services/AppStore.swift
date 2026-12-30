@@ -25,6 +25,45 @@ public enum TrackFilter: String, CaseIterable, Identifiable {
     }
 }
 
+public enum FileOperationKind: Equatable, Sendable {
+    case importing
+    case saving
+    case organizing
+    case renaming
+
+    public var blocksClose: Bool {
+        switch self {
+        case .importing: return false
+        case .saving, .organizing, .renaming: return true
+        }
+    }
+}
+
+public enum CloseGuardAction: Equatable, Sendable {
+    case allow
+    case blockBusy
+    case promptUnsaved(Int)
+}
+
+public enum PostSaveAction: Equatable, Sendable {
+    case proceed
+    case reprompt(Int)
+    case blockBusy
+    case abort
+}
+
+public enum UnsavedChangesChoice: Equatable, Sendable {
+    case save
+    case discard
+    case cancel
+}
+
+public enum UnsavedPromptContext: Equatable, Sendable {
+    case closeWindow
+    case quitApp
+    case clearList
+}
+
 public struct ToastMessage: Equatable, Identifiable {
     public let id = UUID()
     public let text: String
@@ -48,10 +87,22 @@ public final class AppStore {
     public var autoTagTotal: Int = 0
     public var autoTagFound: Int = 0
     private var autoTagTask: Task<Void, Never>? = nil
+    private var batchInitialDrafts: [UUID: AudioMetadata] = [:]
+    private var batchLastAppliedDrafts: [UUID: AudioMetadata] = [:]
 
-    // Import / Save state
-    public var isImporting: Bool = false
-    public var isSaving: Bool = false
+    // Shared file-operation lock (Save, Move/Organize, Rename, Import)
+    public private(set) var activeFileOperation: FileOperationKind? = nil
+    public var isFileOperationInProgress: Bool { activeFileOperation != nil }
+    public var isImporting: Bool { activeFileOperation == .importing }
+    public var isSaving: Bool { activeFileOperation == .saving }
+    public var isOrganizing: Bool { activeFileOperation == .organizing }
+    public var isRenaming: Bool { activeFileOperation == .renaming }
+    private var pendingImportURLs: [URL] = []
+    private var importWaiters: [CheckedContinuation<Void, Never>] = []
+
+    // Folders explicitly opened by the user (protected from empty-folder pruning)
+    public private(set) var openedFolders: [URL] = []
+
     public var toast: ToastMessage? = nil
     private var toastDismissTask: Task<Void, Never>? = nil
 
@@ -306,9 +357,129 @@ public final class AppStore {
         }
     }
 
+    // MARK: - Shared File Operation Lock & Close Guard
+
+    @discardableResult
+    public func beginFileOperation(_ kind: FileOperationKind) -> Bool {
+        guard activeFileOperation == nil else { return false }
+        activeFileOperation = kind
+        return true
+    }
+
+    public func endFileOperation(_ kind: FileOperationKind) {
+        if activeFileOperation == kind {
+            activeFileOperation = nil
+        }
+    }
+
+    public func evaluateCloseGuard() -> CloseGuardAction {
+        if let op = activeFileOperation, op.blocksClose { return .blockBusy }
+        let count = modifiedCount
+        if count > 0 { return .promptUnsaved(count) }
+        return .allow
+    }
+
+    public func evaluatePostSaveAction(saveSucceeded: Bool) -> PostSaveAction {
+        guard saveSucceeded else { return .abort }
+        switch evaluateCloseGuard() {
+        case .allow: return .proceed
+        case .blockBusy: return .blockBusy
+        case .promptUnsaved(let count): return .reprompt(count)
+        }
+    }
+
+    public func discardUnsavedChangesSilently() {
+        for idx in tracks.indices where tracks[idx].hasChanges {
+            tracks[idx].draft = tracks[idx].original
+            tracks[idx].status = .idle
+            tracks[idx].selectedCandidateID = nil
+        }
+    }
+
+    public func presentUnsavedChangesAlert(
+        count: Int,
+        context: UnsavedPromptContext
+    ) -> UnsavedChangesChoice {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        switch context {
+        case .closeWindow:
+            alert.messageText = String(localized: "Save changes before closing?", comment: "Alert title when closing window with unsaved tag edits")
+        case .quitApp:
+            alert.messageText = String(localized: "Save changes before quitting?", comment: "Alert title when quitting TagCraft with unsaved tag edits")
+        case .clearList:
+            alert.messageText = String(localized: "Save changes before clearing the list?", comment: "Alert title when clearing track list with unsaved tag edits")
+        }
+        alert.informativeText = count == 1
+            ? String(localized: "You have unsaved tag changes in 1 track. If you discard them, those edits will be lost.", comment: "Alert body for 1 unsaved track")
+            : String(localized: "You have unsaved tag changes in \(count) tracks. If you discard them, those edits will be lost.", comment: "Alert body for multiple unsaved tracks")
+        alert.addButton(withTitle: String(localized: "Save", comment: "Save button in unsaved changes confirmation alert"))
+        let discardButton = alert.addButton(withTitle: String(localized: "Discard", comment: "Discard button in unsaved changes confirmation alert"))
+        discardButton.hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel", comment: "Cancel button in unsaved changes confirmation alert"))
+
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .save
+        case .alertSecondButtonReturn: return .discard
+        default: return .cancel
+        }
+    }
+
+    public func presentBusyFileOperationAlert() {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = String(localized: "File operation in progress", comment: "Alert title when trying to close while saving or moving files")
+        alert.informativeText = String(localized: "Wait for the current file operation to finish before closing TagCraft.", comment: "Alert body when closing is blocked by active file operation")
+        alert.addButton(withTitle: String(localized: "OK", comment: "Dismiss button"))
+        alert.runModal()
+    }
+
+    public func requestClearAllTracks() {
+        switch evaluateCloseGuard() {
+        case .blockBusy:
+            showToast(String(localized: "Wait for the current file operation to finish first", comment: "Toast when clear list is blocked by active file operation"), isError: true)
+        case .allow:
+            clearAllTracks()
+        case .promptUnsaved(let count):
+            switch presentUnsavedChangesAlert(count: count, context: .clearList) {
+            case .cancel:
+                break
+            case .discard:
+                clearAllTracks()
+            case .save:
+                Task {
+                    while true {
+                        let ok = await self.saveAllModifiedAsync()
+                        switch self.evaluatePostSaveAction(saveSucceeded: ok) {
+                        case .proceed:
+                            self.clearAllTracks()
+                            return
+                        case .abort:
+                            return
+                        case .blockBusy:
+                            self.showToast(String(localized: "Wait for the current file operation to finish first", comment: "Toast when clear list is blocked by active file operation"), isError: true)
+                            return
+                        case .reprompt(let remaining):
+                            switch self.presentUnsavedChangesAlert(count: remaining, context: .clearList) {
+                            case .cancel:
+                                return
+                            case .discard:
+                                self.clearAllTracks()
+                                return
+                            case .save:
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: - File Import (Files & Recursive Folders)
 
     public func presentOpenPanel(foldersOnly: Bool = false) {
+        guard !isFileOperationInProgress else { return }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
@@ -335,46 +506,96 @@ public final class AppStore {
 
     public func importURLs(_ urls: [URL]) async {
         guard !urls.isEmpty else { return }
-        isImporting = true
-        defer { isImporting = false }
-
-        let existingPaths = Set(tracks.map { $0.url.standardizedFileURL.path })
-        let discovered: [URL] = await Task.detached(priority: .userInitiated) {
-            Self.collectAudioFiles(from: urls)
-        }.value
-
-        let newURLs = discovered.filter { !existingPaths.contains($0.standardizedFileURL.path) }
-        guard !newURLs.isEmpty else {
-            if !discovered.isEmpty {
-                showToast(String(localized: "These files are already in the list", comment: "Toast when imported files are duplicates"))
-            } else {
-                showToast(String(localized: "No supported audio files found", comment: "Toast when no supported audio files were found"), isError: true)
+        if activeFileOperation == .importing {
+            pendingImportURLs.append(contentsOf: urls)
+            await withCheckedContinuation { continuation in
+                importWaiters.append(continuation)
             }
             return
         }
+        guard beginFileOperation(.importing) else {
+            showToast(String(localized: "Another file operation is already in progress", comment: "Toast when file operation is blocked by another active operation"), isError: true)
+            return
+        }
+        defer {
+            endFileOperation(.importing)
+            let waiters = importWaiters
+            importWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume()
+            }
+        }
 
-        // Load tags concurrently in batches for instant 100+ track loading
-        let loaded: [AudioTrack] = await withTaskGroup(of: (Int, AudioTrack?).self) { group in
-            for (idx, url) in newURLs.enumerated() {
-                group.addTask {
-                    let track = try? await AudioTagEngine.loadTrack(from: url)
-                    return (idx, track)
+        let fm = FileManager.default
+        var batch = urls
+        var totalLoaded = 0
+        var hadDuplicates = false
+        var hadNoSupported = false
+
+        while !batch.isEmpty {
+            var knownFolderKeys = Set(openedFolders.map { $0.standardizedFileURL.path.lowercased() })
+            for url in batch {
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+                    let normalized = url.standardizedFileURL
+                    let key = normalized.path.lowercased()
+                    if knownFolderKeys.insert(key).inserted {
+                        openedFolders.append(normalized)
+                    }
                 }
             }
-            var indexed: [(Int, AudioTrack)] = []
-            for await (idx, track) in group {
-                if let track { indexed.append((idx, track)) }
+
+            let existingPaths = Set(tracks.map { $0.url.standardizedFileURL.path })
+            let currentBatch = batch
+            let discovered: [URL] = await Task.detached(priority: .userInitiated) {
+                Self.collectAudioFiles(from: currentBatch)
+            }.value
+
+            let newURLs = discovered.filter { !existingPaths.contains($0.standardizedFileURL.path) }
+            if newURLs.isEmpty {
+                if !discovered.isEmpty {
+                    hadDuplicates = true
+                } else {
+                    hadNoSupported = true
+                }
+            } else {
+                // Load tags concurrently in batches for instant 100+ track loading
+                let loaded: [AudioTrack] = await withTaskGroup(of: (Int, AudioTrack?).self) { group in
+                    for (idx, url) in newURLs.enumerated() {
+                        group.addTask {
+                            let track = try? await AudioTagEngine.loadTrack(from: url)
+                            return (idx, track)
+                        }
+                    }
+                    var indexed: [(Int, AudioTrack)] = []
+                    for await (idx, track) in group {
+                        if let track { indexed.append((idx, track)) }
+                    }
+                    return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+                }
+
+                tracks.append(contentsOf: loaded)
+                totalLoaded += loaded.count
+                if selectedIDs.isEmpty, let first = loaded.first {
+                    selectedIDs = [first.id]
+                    lastClickedID = first.id
+                }
             }
-            return indexed.sorted { $0.0 < $1.0 }.map(\.1)
+
+            if pendingImportURLs.isEmpty {
+                break
+            }
+            batch = pendingImportURLs
+            pendingImportURLs.removeAll()
         }
 
-        tracks.append(contentsOf: loaded)
-        if selectedIDs.isEmpty, let first = loaded.first {
-            selectedIDs = [first.id]
-            lastClickedID = first.id
+        if totalLoaded > 0 {
+            showToast(String(localized: "Added \(totalLoaded) tracks", comment: "Toast after importing audio tracks"))
+        } else if hadDuplicates {
+            showToast(String(localized: "These files are already in the list", comment: "Toast when imported files are duplicates"))
+        } else if hadNoSupported {
+            showToast(String(localized: "No supported audio files found", comment: "Toast when no supported audio files were found"), isError: true)
         }
-
-        showToast(String(localized: "Added \(loaded.count) tracks", comment: "Toast after importing audio tracks"))
     }
 
     private nonisolated static func collectAudioFiles(from urls: [URL]) -> [URL] {
@@ -469,6 +690,7 @@ public final class AppStore {
         tracks.removeAll()
         selectedIDs.removeAll()
         lastClickedID = nil
+        openedFolders.removeAll()
     }
 
     // MARK: - Auto-Tagging (Batch & Single)
@@ -491,6 +713,8 @@ public final class AppStore {
 
         let options = effectiveAutoTagOptions()
         let originalDrafts = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.draft) })
+        batchInitialDrafts = originalDrafts
+        batchLastAppliedDrafts = originalDrafts
         let startTime = Date()
 
         autoTagTask = Task {
@@ -505,12 +729,12 @@ public final class AppStore {
                 },
                 onTrackComplete: { [weak self] result in
                     await MainActor.run {
-                        self?.applyLookupResult(result, options: options)
+                        self?.applyLookupResult(result, options: options, preserveUserEditsFromBatch: true)
                     }
                 },
                 onConsensusUpdate: { [weak self] result in
                     await MainActor.run {
-                        self?.applyConsensusUpdate(result, originalDrafts: originalDrafts, options: options)
+                        self?.applyConsensusUpdate(result, options: options)
                     }
                 }
             )
@@ -582,7 +806,18 @@ public final class AppStore {
         }
     }
 
-    private func applyLookupResult(_ result: TrackLookupResult, options: AutoTagOptions, incrementCounters: Bool = true) {
+    internal func beginBatchLookupSnapshots(for targetTracks: [AudioTrack]) {
+        let map = Dictionary(uniqueKeysWithValues: targetTracks.map { ($0.id, $0.draft) })
+        batchInitialDrafts = map
+        batchLastAppliedDrafts = map
+    }
+
+    internal func applyLookupResult(
+        _ result: TrackLookupResult,
+        options: AutoTagOptions,
+        incrementCounters: Bool = true,
+        preserveUserEditsFromBatch: Bool = false
+    ) {
         guard let idx = tracks.firstIndex(where: { $0.id == result.trackID }) else { return }
         if incrementCounters {
             autoTagCompleted += 1
@@ -590,11 +825,26 @@ public final class AppStore {
         tracks[idx].candidates = result.allCandidates
 
         if let best = result.bestCandidate, let enriched = result.enrichedMetadata {
-            tracks[idx].draft = tracks[idx].draft.merged(
-                with: enriched,
-                overwriteExisting: options.overwriteExistingTags,
-                includeArtwork: options.fetchArtwork
-            )
+            if preserveUserEditsFromBatch,
+               let initial = batchInitialDrafts[result.trackID] {
+                let lastApplied = batchLastAppliedDrafts[result.trackID] ?? initial
+                let merged = AudioMetadata.mergedPreservingUserEdits(
+                    initial: initial,
+                    lastApplied: lastApplied,
+                    current: tracks[idx].draft,
+                    incoming: enriched,
+                    overwriteExisting: options.overwriteExistingTags,
+                    includeArtwork: options.fetchArtwork
+                )
+                tracks[idx].draft = merged.merged
+                batchLastAppliedDrafts[result.trackID] = merged.nextLastApplied
+            } else {
+                tracks[idx].draft = tracks[idx].draft.merged(
+                    with: enriched,
+                    overwriteExisting: options.overwriteExistingTags,
+                    includeArtwork: options.fetchArtwork
+                )
+            }
             tracks[idx].selectedCandidateID = best.id
             tracks[idx].status = .matched(confidence: best.score, source: best.source)
             if incrementCounters {
@@ -607,9 +857,8 @@ public final class AppStore {
         }
     }
 
-    private func applyConsensusUpdate(
+    internal func applyConsensusUpdate(
         _ result: TrackLookupResult,
-        originalDrafts: [UUID: AudioMetadata],
         options: AutoTagOptions
     ) {
         guard let idx = tracks.firstIndex(where: { $0.id == result.trackID }) else { return }
@@ -617,12 +866,18 @@ public final class AppStore {
         tracks[idx].candidates = result.allCandidates
 
         if let best = result.bestCandidate, let enriched = result.enrichedMetadata {
-            let baseDraft = originalDrafts[result.trackID] ?? tracks[idx].draft
-            tracks[idx].draft = baseDraft.merged(
-                with: enriched,
+            let initial = batchInitialDrafts[result.trackID] ?? tracks[idx].draft
+            let lastApplied = batchLastAppliedDrafts[result.trackID] ?? initial
+            let merged = AudioMetadata.mergedPreservingUserEdits(
+                initial: initial,
+                lastApplied: lastApplied,
+                current: tracks[idx].draft,
+                incoming: enriched,
                 overwriteExisting: options.overwriteExistingTags,
                 includeArtwork: options.fetchArtwork
             )
+            tracks[idx].draft = merged.merged
+            batchLastAppliedDrafts[result.trackID] = merged.nextLastApplied
             tracks[idx].selectedCandidateID = best.id
             tracks[idx].status = .matched(confidence: best.score, source: best.source)
             if !wasMatched {
@@ -770,9 +1025,13 @@ public final class AppStore {
         }
     }
 
-    public func applyBatchFindReplace(_ options: BatchFindReplaceOptions, onlySelected: Bool) {
+    public func applyBatchFindReplace(
+        _ options: BatchFindReplaceOptions,
+        onlySelected: Bool,
+        precomputed: BatchFindReplacePreview? = nil
+    ) {
         let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
-        let preview = BatchFindReplaceEngine.preview(tracks: targetTracks, options: options)
+        let preview = precomputed ?? BatchFindReplaceEngine.preview(tracks: targetTracks, options: options)
         if let regexErr = preview.regexError {
             showToast(regexErr, isError: true)
             return
@@ -780,13 +1039,25 @@ public final class AppStore {
 
         let byID = Dictionary(uniqueKeysWithValues: preview.affectedTracks.map { ($0.id, $0) })
         var updatedTracks = 0
+        var skippedTracks = 0
         for idx in tracks.indices {
             guard let diff = byID[tracks[idx].id] else { continue }
-            tracks[idx].draft = diff.resultingMetadata
+            // The draft may have changed since the preview (Auto-Tag results, new cover art), so only
+            // the previewed fields are written, and only while they still hold the previewed value
+            let current = diff.fieldDiffs.filter { tracks[idx].draft.value(for: $0.field) == $0.before }
+            let isComplete = current.count == diff.fieldDiffs.count
+            if !isComplete { skippedTracks += 1 }
+            // Half of an artist/title swap would leave the same text in both fields
+            guard !current.isEmpty, isComplete || options.transform != .swapArtistTitle else { continue }
+            for change in current {
+                tracks[idx].draft.setValue(change.after, for: change.field)
+            }
             updatedTracks += 1
         }
 
-        if updatedTracks > 0 {
+        if skippedTracks > 0 {
+            showToast(String(localized: "Updated \(updatedTracks) tracks. \(skippedTracks) changed after the preview, so some fields were left as they are", comment: "Toast after staging find and replace when some tracks changed after the preview"), isError: true)
+        } else if updatedTracks > 0 {
             showToast(String(localized: "Updated \(updatedTracks) tracks (\(preview.totalMatches) matches staged)", comment: "Toast after staging batch find and replace edits"))
         } else {
             showToast(String(localized: "No matching fields found", comment: "Toast when batch find and replace matched nothing"))
@@ -803,11 +1074,17 @@ public final class AppStore {
     ) {
         let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
         guard !targetTracks.isEmpty else { return }
+        guard beginFileOperation(.organizing) else {
+            showToast(String(localized: "Another file operation is already in progress", comment: "Toast when file operation is blocked by another active operation"), isError: true)
+            return
+        }
 
         if mode == .move, let playingID = player.currentTrackID,
            targetTracks.contains(where: { $0.id == playingID }) {
             player.stop()
         }
+
+        let protectedOpenedFolders = openedFolders
 
         Task {
             let summary = await Task.detached(priority: .userInitiated) {
@@ -817,11 +1094,13 @@ public final class AppStore {
                     template: template,
                     mode: mode,
                     collisionPolicy: collisionPolicy,
-                    removeEmptySourceFolders: removeEmptySourceFolders
+                    removeEmptySourceFolders: removeEmptySourceFolders,
+                    openedFolders: protectedOpenedFolders
                 )
             }.value
 
             await MainActor.run {
+                defer { self.endFileOperation(.organizing) }
                 if mode == .move {
                     let movedByID = Dictionary(
                         uniqueKeysWithValues: summary.outcomes
@@ -872,14 +1151,18 @@ public final class AppStore {
         }
 
         if panel.runModal() == .OK, let url = panel.url {
-            let content = TracklistExporter.export(tracks: targetTracks, format: format)
             do {
-                try content.write(to: url, atomically: true, encoding: .utf8)
+                try Self.writeExportTracklist(targetTracks, format: format, to: url)
                 showToast(String(localized: "Exported \(targetTracks.count) tracks to \(url.lastPathComponent)", comment: "Toast after exporting tracklist file"))
             } catch {
                 showToast(error.localizedDescription, isError: true)
             }
         }
+    }
+
+    nonisolated public static func writeExportTracklist(_ tracks: [AudioTrack], format: TracklistExportFormat, to url: URL) throws {
+        let content = TracklistExporter.exportFileContent(tracks: tracks, format: format)
+        try content.write(to: url, atomically: true, encoding: .utf8)
     }
 
     public func copyTracklistToClipboard(format: TracklistExportFormat, onlySelected: Bool) {
@@ -892,6 +1175,12 @@ public final class AppStore {
     }
 
     public func renameFiles(template: String, onlySelected: Bool) {
+        guard beginFileOperation(.renaming) else {
+            showToast(String(localized: "Another file operation is already in progress", comment: "Toast when file operation is blocked by another active operation"), isError: true)
+            return
+        }
+        defer { endFileOperation(.renaming) }
+
         let targets = tracks.indices.filter { !onlySelected || selectedIDs.contains(tracks[$0].id) }
         let fm = FileManager.default
         var renamed = 0
@@ -903,19 +1192,30 @@ public final class AppStore {
             guard newName != oldURL.lastPathComponent else { continue }
             var destURL = oldURL.deletingLastPathComponent().appendingPathComponent(newName)
 
-            // Handle collision cleanly
-            if fm.fileExists(atPath: destURL.path) && destURL.standardizedFileURL != oldURL.standardizedFileURL {
+            // Handle collision cleanly (allow case-only rename of the same file without appending "(2)")
+            if fm.fileExists(atPath: destURL.path)
+                && destURL.standardizedFileURL != oldURL.standardizedFileURL
+                && !FileOrganizerEngine.isCaseRename(from: oldURL, to: destURL)
+            {
                 let base = destURL.deletingPathExtension().lastPathComponent
                 let ext = destURL.pathExtension
                 var suffix = 2
-                while fm.fileExists(atPath: destURL.path) {
-                    destURL = oldURL.deletingLastPathComponent().appendingPathComponent("\(base) (\(suffix)).\(ext)")
+                while fm.fileExists(atPath: destURL.path)
+                    && destURL.standardizedFileURL != oldURL.standardizedFileURL
+                    && !FileOrganizerEngine.isCaseRename(from: oldURL, to: destURL)
+                {
+                    let candidateName = ext.isEmpty ? "\(base) (\(suffix))" : "\(base) (\(suffix)).\(ext)"
+                    destURL = oldURL.deletingLastPathComponent().appendingPathComponent(candidateName)
                     suffix += 1
                 }
             }
 
+            if destURL.standardizedFileURL == oldURL.standardizedFileURL {
+                continue
+            }
+
             do {
-                try fm.moveItem(at: oldURL, to: destURL)
+                try FileOrganizerEngine.moveFile(from: oldURL, to: destURL, fileManager: fm)
                 tracks[idx].url = destURL
                 renamed += 1
             } catch {
@@ -934,15 +1234,53 @@ public final class AppStore {
 
     // MARK: - Save All Modified Tracks
 
+    public static func applySaveOutcomes(
+        to tracks: inout [AudioTrack],
+        savedSnapshots: [UUID: AudioMetadata],
+        results: [(UUID, String?)],
+        now: Date = Date()
+    ) -> (savedCount: Int, errorCount: Int) {
+        var savedCount = 0
+        var errorCount = 0
+
+        for (id, errorMessage) in results {
+            guard let idx = tracks.firstIndex(where: { $0.id == id }) else { continue }
+            if let errorMessage {
+                tracks[idx].saveError = errorMessage
+                errorCount += 1
+            } else {
+                if let written = savedSnapshots[id] {
+                    tracks[idx].original = written
+                }
+                tracks[idx].saveError = nil
+                tracks[idx].lastSavedDate = now
+                savedCount += 1
+            }
+        }
+        return (savedCount, errorCount)
+    }
+
     public func saveAllModified() {
+        Task {
+            _ = await saveAllModifiedAsync()
+        }
+    }
+
+    @discardableResult
+    public func saveAllModifiedAsync() async -> Bool {
         let dirtyTracks = tracks.filter(\.hasChanges)
         guard !dirtyTracks.isEmpty else {
             showToast(String(localized: "No unsaved changes", comment: "Toast when user triggers Save with nothing modified"))
-            return
+            return true
         }
+        guard beginFileOperation(.saving) else {
+            showToast(String(localized: "Another file operation is already in progress", comment: "Toast when file operation is blocked by another active operation"), isError: true)
+            return false
+        }
+        defer { endFileOperation(.saving) }
 
-        isSaving = true
         let startTime = Date()
+        let savedSnapshots = Dictionary(uniqueKeysWithValues: dirtyTracks.map { ($0.id, $0.draft) })
 
         // Pause playback if playing a file we're about to overwrite
         let wasPlayingID = player.currentTrackID
@@ -950,57 +1288,49 @@ public final class AppStore {
             player.stop()
         }
 
-        Task {
-            let results: [(UUID, Error?)] = await withTaskGroup(of: (UUID, Error?).self) { group in
-                for track in dirtyTracks {
-                    group.addTask {
-                        do {
-                            try AudioTagEngine.saveTrack(
-                                metadata: track.draft,
-                                changedFields: track.modifiedFields,
-                                format: track.format,
-                                to: track.url
-                            )
-                            return (track.id, nil)
-                        } catch {
-                            return (track.id, error)
-                        }
+        let results: [(UUID, String?)] = await withTaskGroup(of: (UUID, String?).self) { group in
+            for track in dirtyTracks {
+                let snapshot = savedSnapshots[track.id] ?? track.draft
+                let changedFields = snapshot.modifiedFields(comparedTo: track.original)
+                let format = track.format
+                let url = track.url
+                let trackID = track.id
+                group.addTask {
+                    do {
+                        try AudioTagEngine.saveTrack(
+                            metadata: snapshot,
+                            changedFields: changedFields,
+                            format: format,
+                            to: url
+                        )
+                        return (trackID, nil)
+                    } catch {
+                        return (trackID, error.localizedDescription)
                     }
                 }
-                var collected: [(UUID, Error?)] = []
-                for await item in group {
-                    collected.append(item)
-                }
-                return collected
             }
-
-            await MainActor.run {
-                var savedCount = 0
-                var errorCount = 0
-                let now = Date()
-
-                for (id, error) in results {
-                    guard let idx = self.tracks.firstIndex(where: { $0.id == id }) else { continue }
-                    if let error {
-                        self.tracks[idx].saveError = error.localizedDescription
-                        errorCount += 1
-                    } else {
-                        self.tracks[idx].original = self.tracks[idx].draft
-                        self.tracks[idx].saveError = nil
-                        self.tracks[idx].lastSavedDate = now
-                        savedCount += 1
-                    }
-                }
-
-                self.isSaving = false
-                let elapsed = Date().timeIntervalSince(startTime)
-                if errorCount > 0 {
-                    self.showToast(String(localized: "Saved: \(savedCount), errors: \(errorCount)", comment: "Toast when saving completed with some errors"), isError: true)
-                } else {
-                    let elapsedText = String(format: "%.2f", elapsed)
-                    self.showToast(String(localized: "Saved \(savedCount) tracks in \(elapsedText) s", comment: "Toast after saving modified tracks"))
-                }
+            var collected: [(UUID, String?)] = []
+            for await item in group {
+                collected.append(item)
             }
+            return collected
+        }
+
+        let (savedCount, errorCount) = Self.applySaveOutcomes(
+            to: &tracks,
+            savedSnapshots: savedSnapshots,
+            results: results,
+            now: Date()
+        )
+
+        let elapsed = Date().timeIntervalSince(startTime)
+        if errorCount > 0 {
+            showToast(String(localized: "Saved: \(savedCount), errors: \(errorCount)", comment: "Toast when saving completed with some errors"), isError: true)
+            return false
+        } else {
+            let elapsedText = String(format: "%.2f", elapsed)
+            showToast(String(localized: "Saved \(savedCount) tracks in \(elapsedText) s", comment: "Toast after saving modified tracks"))
+            return true
         }
     }
 }

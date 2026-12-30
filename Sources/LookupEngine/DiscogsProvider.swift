@@ -31,15 +31,15 @@ public actor DiscogsRateLimiter {
     private var nextAllowedDate: Date = .distantPast
 
     public func waitTurn() async throws {
+        try Task.checkCancellation()
         let now = Date()
-        if now < nextAllowedDate {
-            let waitSec = min(nextAllowedDate.timeIntervalSince(now), 15.0)
-            if waitSec > 0 {
-                try await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
-            }
+        let slot = max(now, nextAllowedDate)
+        nextAllowedDate = slot.addingTimeInterval(minInterval)
+        let waitSec = slot.timeIntervalSince(now)
+        if waitSec > 0 {
+            try await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
         }
         try Task.checkCancellation()
-        nextAllowedDate = Date().addingTimeInterval(minInterval)
     }
 
     public func recordResponse(statusCode: Int, headers: [AnyHashable: Any]) -> DiscogsRateLimitDecision {
@@ -196,9 +196,12 @@ public enum DiscogsProvider {
                 }
                 comps?.queryItems = items
                 guard let url = comps?.url,
-                      let (fetched, _) = try await fetchWithRateLimit(url: url, token: trimmedToken)
+                      let (fetched, http) = try await fetchWithRateLimit(url: url, token: trimmedToken),
+                      (200...299).contains(http.statusCode)
                 else { return [] }
-                await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                if !OnlineProviders.hasAPIError(fetched), !parseSearchReleaseIDs(data: fetched).isEmpty {
+                    await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                }
                 data = fetched
             }
 
@@ -245,9 +248,12 @@ public enum DiscogsProvider {
                 }
                 comps?.queryItems = items
                 guard let url = comps?.url,
-                      let (fetched, _) = try await fetchWithRateLimit(url: url, token: trimmedToken)
+                      let (fetched, http) = try await fetchWithRateLimit(url: url, token: trimmedToken),
+                      (200...299).contains(http.statusCode)
                 else { return [] }
-                await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                if !OnlineProviders.hasAPIError(fetched), !parseSearchReleaseIDs(data: fetched).isEmpty {
+                    await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                }
                 data = fetched
             }
 
@@ -272,9 +278,13 @@ public enum DiscogsProvider {
         }
         guard let url = URL(string: "https://api.discogs.com/releases/\(id)") else { return nil }
         do {
-            guard let (data, _) = try await fetchWithRateLimit(url: url, token: token) else { return nil }
+            guard let (data, http) = try await fetchWithRateLimit(url: url, token: token),
+                  (200...299).contains(http.statusCode),
+                  !OnlineProviders.hasAPIError(data),
+                  let parsed = parseReleaseDetail(data: data)
+            else { return nil }
             await LookupCache.shared.set(key: cacheKey, payload: data)
-            return parseReleaseDetail(data: data)
+            return parsed
         } catch {
             return nil
         }

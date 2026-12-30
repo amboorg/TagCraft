@@ -90,6 +90,8 @@ public actor LookupCache {
         self.flushThreshold = min(256, max(16, self.maxEntries / 40))
     }
 
+    public static let cacheKeyVersion = "v2"
+
     /// Normalizes provider + kind + query parts into a stable canonical key.
     public static func makeKey(provider: String, kind: String, parts: [String]) -> String {
         let normProvider = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -99,7 +101,7 @@ public actor LookupCache {
                 .lowercased()
                 .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         }
-        return ([normProvider, normKind] + normParts).joined(separator: "|")
+        return ([cacheKeyVersion, normProvider, normKind] + normParts).joined(separator: "|")
     }
 
     /// Hashes a canonical key into a 32-char lowercase hex entry ID.

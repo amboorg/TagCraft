@@ -15,6 +15,7 @@ public struct TopToolbarView: View {
                         Label(String(localized: "Add", comment: "Toolbar button to add audio files"), systemImage: "plus")
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))
+                    .disabled(store.isFileOperationInProgress)
                     .help(String(localized: "Add audio files or folders (⌘O)", comment: "Tooltip for Add toolbar button"))
 
                     if !store.tracks.isEmpty {
@@ -36,12 +37,14 @@ public struct TopToolbarView: View {
                             } label: {
                                 Label(String(localized: "Organize / Move to Folders…", comment: "Tools menu item to organize audio files into folders by template"), systemImage: "folder.badge.gearshape")
                             }
+                            .disabled(store.isFileOperationInProgress)
 
                             Button {
                                 store.showRenameFilesSheet = true
                             } label: {
                                 Label(String(localized: "Rename Files from Tags…", comment: "Tools menu item to rename files from tags"), systemImage: "pencil.and.outline")
                             }
+                            .disabled(store.isFileOperationInProgress)
 
                             Divider()
 
@@ -75,10 +78,11 @@ public struct TopToolbarView: View {
                             .disabled(store.modifiedCount == 0)
 
                             Button(role: .destructive) {
-                                store.clearAllTracks()
+                                store.requestClearAllTracks()
                             } label: {
                                 Label(String(localized: "Clear List", comment: "Tools menu item to remove all tracks from the list"), systemImage: "trash")
                             }
+                            .disabled(store.isFileOperationInProgress)
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "wrench.and.screwdriver")
@@ -193,7 +197,7 @@ public struct TopToolbarView: View {
                             prominent: store.modifiedCount > 0
                         )
                     )
-                    .disabled(store.modifiedCount == 0 || store.isSaving)
+                    .disabled(store.modifiedCount == 0 || store.isFileOperationInProgress)
                     .help(String(localized: "Write all changes and cover art to files (⌘S)", comment: "Tooltip for Save button"))
 
                     // Inspector Toggle

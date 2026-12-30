@@ -1045,6 +1045,116 @@ async fn search_itunes(
     results
 }
 
+/// Returns true if the JSON payload is not a valid JSON object or carries a top-level
+/// `"error"` field (e.g. Deezer quota errors returned as HTTP 200) or `"status": "error"` (AcoustID).
+pub fn response_has_api_error(body: &str) -> bool {
+    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(body) else {
+        return true;
+    };
+    if let Some(err) = map.get("error") {
+        if !err.is_null() {
+            return true;
+        }
+    }
+    if map
+        .get("status")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("error"))
+    {
+        return true;
+    }
+    false
+}
+
+pub fn retry_delay_for_status(
+    status: u16,
+    retry_after_header: Option<&str>,
+    attempt: usize,
+    max_retries: usize,
+) -> Option<Duration> {
+    if attempt >= max_retries || !(status == 429 || (500..=599).contains(&status)) {
+        return None;
+    }
+    let retry_after = retry_after_header
+        .and_then(|raw| raw.trim().parse::<f64>().ok())
+        .filter(|secs| secs.is_finite() && *secs > 0.0);
+    let secs = retry_after
+        .unwrap_or_else(|| 0.6 * 2.0_f64.powi(attempt as i32))
+        .clamp(0.25, 5.0);
+    Some(Duration::from_secs_f64(secs))
+}
+
+/// Unified HTTP GET with up to 2 retries on HTTP 429/5xx, honoring `Retry-After`.
+/// Returns `Some(body)` only on HTTP 2xx.
+pub async fn fetch_text_with_retry(client: &Client, url: &str) -> Option<String> {
+    const MAX_RETRIES: usize = 2;
+    for attempt in 0..=MAX_RETRIES {
+        let Ok(resp) = client.get(url).send().await else {
+            return None;
+        };
+        let status = resp.status().as_u16();
+        if (200..=299).contains(&status) {
+            return resp.text().await.ok();
+        }
+        let retry_after = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        if let Some(delay) =
+            retry_delay_for_status(status, retry_after.as_deref(), attempt, MAX_RETRIES)
+        {
+            tokio::time::sleep(delay).await;
+            continue;
+        }
+        return None;
+    }
+    None
+}
+
+/// Fetches and parses JSON, writing to `cache` only when HTTP status is 2xx,
+/// the payload has no API `"error"` field, and `serde_json::from_str::<T>` succeeds.
+pub async fn fetch_cached_json_with<T, F, Fut>(
+    cache: &crate::cache::LookupCache,
+    cache_key: &str,
+    bypass_cache: bool,
+    fetch: F,
+) -> Option<T>
+where
+    T: serde::de::DeserializeOwned,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    if !bypass_cache {
+        if let Some(hit) = cache.get(cache_key) {
+            if !response_has_api_error(&hit) {
+                if let Ok(decoded) = serde_json::from_str::<T>(&hit) {
+                    return Some(decoded);
+                }
+            }
+        }
+    }
+    let body = fetch().await?;
+    if response_has_api_error(&body) {
+        return None;
+    }
+    let decoded = serde_json::from_str::<T>(&body).ok()?;
+    cache.set(cache_key, &body);
+    Some(decoded)
+}
+
+pub async fn fetch_cached_json<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    url: &str,
+    cache_key: &str,
+    bypass_cache: bool,
+) -> Option<T> {
+    fetch_cached_json_with(crate::cache::shared(), cache_key, bypass_cache, || {
+        fetch_text_with_retry(client, url)
+    })
+    .await
+}
+
 async fn fetch_itunes_tracks(
     term: &str,
     country: &str,
@@ -1053,40 +1163,14 @@ async fn fetch_itunes_tracks(
     bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
     let cache_key = crate::cache::make_key("itunes", "song-search", &[country, term, "10"]);
-    let body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&cache_key) {
-            hit
-        } else {
-            let url = format!(
-                "https://itunes.apple.com/search?term={}&media=music&entity=song&country={}&limit=10",
-                urlencoding::encode(term),
-                country
-            );
-            let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-                return Vec::new();
-            };
-            let Ok(text) = resp.text().await else {
-                return Vec::new();
-            };
-            crate::cache::shared().set(&cache_key, &text);
-            text
-        }
-    } else {
-        let url = format!(
-            "https://itunes.apple.com/search?term={}&media=music&entity=song&country={}&limit=10",
-            urlencoding::encode(term),
-            country
-        );
-        let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-            return Vec::new();
-        };
-        let Ok(text) = resp.text().await else {
-            return Vec::new();
-        };
-        crate::cache::shared().set(&cache_key, &text);
-        text
-    };
-    let Ok(decoded) = serde_json::from_str::<ITunesResponse>(&body) else {
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&media=music&entity=song&country={}&limit=10",
+        urlencoding::encode(term),
+        country
+    );
+    let Some(decoded) =
+        fetch_cached_json::<ITunesResponse>(&HTTP_CLIENT, &url, &cache_key, bypass_cache).await
+    else {
         return Vec::new();
     };
     decoded
@@ -1200,38 +1284,14 @@ async fn fetch_deezer_tracks(
     bypass_cache: bool,
 ) -> Vec<SearchCandidate> {
     let cache_key = crate::cache::make_key("deezer", "track-search", &[q, "10"]);
-    let body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&cache_key) {
-            hit
-        } else {
-            let url = format!(
-                "https://api.deezer.com/search?q={}&limit=10",
-                urlencoding::encode(q)
-            );
-            let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-                return Vec::new();
-            };
-            let Ok(text) = resp.text().await else {
-                return Vec::new();
-            };
-            crate::cache::shared().set(&cache_key, &text);
-            text
-        }
-    } else {
-        let url = format!(
-            "https://api.deezer.com/search?q={}&limit=10",
-            urlencoding::encode(q)
-        );
-        let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-            return Vec::new();
-        };
-        let Ok(text) = resp.text().await else {
-            return Vec::new();
-        };
-        crate::cache::shared().set(&cache_key, &text);
-        text
-    };
-    let Ok(decoded) = serde_json::from_str::<DeezerSearchResponse>(&body) else {
+    let url = format!(
+        "https://api.deezer.com/search?q={}&limit=10",
+        urlencoding::encode(q)
+    );
+    let Some(decoded) =
+        fetch_cached_json::<DeezerSearchResponse>(&HTTP_CLIENT, &url, &cache_key, bypass_cache)
+            .await
+    else {
         return Vec::new();
     };
     decoded
@@ -1293,49 +1353,51 @@ async fn fetch_deezer_tracks(
 async fn enrich_deezer(meta: &mut AudioMetadata, track_id: &str, album_id: Option<&str>) {
     let num_id = track_id.trim_start_matches("deezer-");
     let track_url = format!("https://api.deezer.com/track/{}", num_id);
-    if let Ok(resp) = HTTP_CLIENT.get(&track_url).send().await {
-        if let Ok(detail) = resp.json::<DeezerTrackDetail>().await {
-            if meta.year.is_empty() {
-                if let Some(r) = detail.release_date {
-                    meta.year = extract_year(&r);
+    let track_key = crate::cache::make_key("deezer", "track-detail", &[num_id]);
+    if let Some(detail) =
+        fetch_cached_json::<DeezerTrackDetail>(&HTTP_CLIENT, &track_url, &track_key, false).await
+    {
+        if meta.year.is_empty() {
+            if let Some(r) = detail.release_date {
+                meta.year = extract_year(&r);
+            }
+        }
+        if meta.bpm.is_empty() {
+            if let Some(b) = detail.bpm {
+                if b > 0.0 {
+                    meta.bpm = (b.round() as u32).to_string();
                 }
             }
-            if meta.bpm.is_empty() {
-                if let Some(b) = detail.bpm {
-                    if b > 0.0 {
-                        meta.bpm = (b.round() as u32).to_string();
-                    }
-                }
-            }
-            if meta.track_number.is_empty() {
-                if let Some(p) = detail.track_position {
-                    if p > 0 {
-                        meta.track_number = p.to_string();
-                    }
+        }
+        if meta.track_number.is_empty() {
+            if let Some(p) = detail.track_position {
+                if p > 0 {
+                    meta.track_number = p.to_string();
                 }
             }
         }
     }
     if let Some(alb_id) = album_id {
         let alb_url = format!("https://api.deezer.com/album/{}", alb_id);
-        if let Ok(resp) = HTTP_CLIENT.get(&alb_url).send().await {
-            if let Ok(alb) = resp.json::<DeezerAlbumDetail>().await {
-                if meta.year.is_empty() {
-                    if let Some(r) = alb.release_date {
-                        meta.year = extract_year(&r);
+        let alb_key = crate::cache::make_key("deezer", "album-detail", &[alb_id]);
+        if let Some(alb) =
+            fetch_cached_json::<DeezerAlbumDetail>(&HTTP_CLIENT, &alb_url, &alb_key, false).await
+        {
+            if meta.year.is_empty() {
+                if let Some(r) = alb.release_date {
+                    meta.year = extract_year(&r);
+                }
+            }
+            if meta.track_total.is_empty() {
+                if let Some(nb) = alb.nb_tracks {
+                    if nb > 0 {
+                        meta.track_total = nb.to_string();
                     }
                 }
-                if meta.track_total.is_empty() {
-                    if let Some(nb) = alb.nb_tracks {
-                        if nb > 0 {
-                            meta.track_total = nb.to_string();
-                        }
-                    }
-                }
-                if meta.genre.is_empty() {
-                    if let Some(g) = alb.genres.and_then(|w| w.data.into_iter().next()) {
-                        meta.genre = g.name;
-                    }
+            }
+            if meta.genre.is_empty() {
+                if let Some(g) = alb.genres.and_then(|w| w.data.into_iter().next()) {
+                    meta.genre = g.name;
                 }
             }
         }
@@ -1362,56 +1424,30 @@ async fn search_musicbrainz(
     };
 
     let cache_key = crate::cache::make_key("musicbrainz", "recording-search", &[&lucene, "6"]);
-    let body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&cache_key) {
-            hit
-        } else {
-            {
-                let mut last = MB_RATE_LIMIT.lock().await;
-                let elapsed = last.elapsed();
-                let min_gap = Duration::from_millis(1050);
-                if elapsed < min_gap {
-                    tokio::time::sleep(min_gap - elapsed).await;
+    let url = format!(
+        "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=6",
+        urlencoding::encode(&lucene)
+    );
+    let Some(decoded) =
+        fetch_cached_json_with::<MBResponse, _, _>(
+            crate::cache::shared(),
+            &cache_key,
+            bypass_cache,
+            || async {
+                {
+                    let mut last = MB_RATE_LIMIT.lock().await;
+                    let elapsed = last.elapsed();
+                    let min_gap = Duration::from_millis(1050);
+                    if elapsed < min_gap {
+                        tokio::time::sleep(min_gap - elapsed).await;
+                    }
+                    *last = Instant::now();
                 }
-                *last = Instant::now();
-            }
-            let url = format!(
-                "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=6",
-                urlencoding::encode(&lucene)
-            );
-            let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-                return Vec::new();
-            };
-            let Ok(text) = resp.text().await else {
-                return Vec::new();
-            };
-            crate::cache::shared().set(&cache_key, &text);
-            text
-        }
-    } else {
-        {
-            let mut last = MB_RATE_LIMIT.lock().await;
-            let elapsed = last.elapsed();
-            let min_gap = Duration::from_millis(1050);
-            if elapsed < min_gap {
-                tokio::time::sleep(min_gap - elapsed).await;
-            }
-            *last = Instant::now();
-        }
-        let url = format!(
-            "https://musicbrainz.org/ws/2/recording/?query={}&fmt=json&limit=6",
-            urlencoding::encode(&lucene)
-        );
-        let Ok(resp) = HTTP_CLIENT.get(&url).send().await else {
-            return Vec::new();
-        };
-        let Ok(text) = resp.text().await else {
-            return Vec::new();
-        };
-        crate::cache::shared().set(&cache_key, &text);
-        text
-    };
-    let Ok(decoded) = serde_json::from_str::<MBResponse>(&body) else {
+                fetch_text_with_retry(&HTTP_CLIENT, &url).await
+            },
+        )
+        .await
+    else {
         return Vec::new();
     };
 
@@ -3123,5 +3159,96 @@ mod tests {
             assert_eq!(res.best_candidate.as_ref().map(|c| c.metadata.album.as_str()), Some("The Wall"));
             assert_eq!(res.enriched_metadata.as_ref().and_then(|m| m.artwork.as_ref()), Some(&wall_art));
         }
+    }
+
+    #[tokio::test]
+    async fn lookup_cache_stores_only_valid_2xx_non_error_parsed_responses_and_retries_429_5xx() {
+        #[derive(Debug, Deserialize, PartialEq)]
+        struct SampleResp {
+            data: Vec<String>,
+        }
+
+        // 1. API error detection (Deezer HTTP 200 quota error, AcoustID error, invalid JSON)
+        assert!(response_has_api_error(
+            r#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#
+        ));
+        assert!(response_has_api_error(
+            r#"{"status":"error","error":{"code":4,"message":"invalid key"}}"#
+        ));
+        assert!(response_has_api_error("<html>502 Bad Gateway</html>"));
+        assert!(!response_has_api_error(r#"{"data":["ok"]}"#));
+        assert!(!response_has_api_error(r#"{"error":null,"data":[]}"#));
+
+        // 2. Retry policy: 2 retries on 429/5xx honoring Retry-After; no retry on 404 or past limit
+        assert_eq!(
+            retry_delay_for_status(429, Some("2"), 0, 2),
+            Some(Duration::from_secs_f64(2.0))
+        );
+        assert_eq!(
+            retry_delay_for_status(429, Some("99"), 0, 2),
+            Some(Duration::from_secs_f64(5.0))
+        );
+        assert_eq!(
+            retry_delay_for_status(503, None, 0, 2),
+            Some(Duration::from_secs_f64(0.6))
+        );
+        assert_eq!(
+            retry_delay_for_status(503, None, 1, 2),
+            Some(Duration::from_secs_f64(1.2))
+        );
+        assert_eq!(retry_delay_for_status(503, None, 2, 2), None);
+        assert_eq!(retry_delay_for_status(404, None, 0, 2), None);
+
+        // 3. Cache write gating: never cache errors or unparseable payloads; cache valid parsed JSON
+        let dir = std::env::temp_dir().join(format!("tagcraft-cache-gate-{}", uuid::Uuid::new_v4()));
+        let cache = crate::cache::LookupCache::new(
+            dir.clone(),
+            3600,
+            100,
+            crate::cache::DEFAULT_MAX_BYTES,
+        );
+        let key = crate::cache::make_key("deezer", "track-search", &["quota-test"]);
+
+        // Deezer HTTP 200 quota error -> must return None and leave cache empty
+        let err_res = fetch_cached_json_with::<SampleResp, _, _>(&cache, &key, false, || async {
+            Some(r#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.into())
+        })
+        .await;
+        assert!(err_res.is_none());
+        assert!(cache.get(&key).is_none());
+
+        // Invalid / wrong schema JSON -> must return None and leave cache empty
+        let bad_res = fetch_cached_json_with::<SampleResp, _, _>(&cache, &key, false, || async {
+            Some(r#"{"unexpected":true}"#.into())
+        })
+        .await;
+        assert!(bad_res.is_none());
+        assert!(cache.get(&key).is_none());
+
+        // Valid JSON -> must decode, write to cache, and hit cache on second call
+        let ok_res = fetch_cached_json_with::<SampleResp, _, _>(&cache, &key, false, || async {
+            Some(r#"{"data":["One More Time"]}"#.into())
+        })
+        .await;
+        assert_eq!(
+            ok_res,
+            Some(SampleResp {
+                data: vec!["One More Time".into()]
+            })
+        );
+        assert!(cache.get(&key).is_some());
+
+        let cached_hit = fetch_cached_json_with::<SampleResp, _, _>(&cache, &key, false, || async {
+            panic!("should have returned cached payload without re-fetching")
+        })
+        .await;
+        assert_eq!(
+            cached_hit,
+            Some(SampleResp {
+                data: vec!["One More Time".into()]
+            })
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

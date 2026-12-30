@@ -69,6 +69,7 @@ public struct MainWindowView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 620)
+        .background(WindowCloseInterceptor(store: store))
         .tint(TC.accent)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleFileDrop(providers: providers)
@@ -154,5 +155,129 @@ public struct MainWindowView: View {
                 }
             }
         }
+    }
+}
+
+private final class WindowCloseDelegateProxy: NSObject, NSWindowDelegate {
+    weak var originalDelegate: (any NSWindowDelegate)?
+    weak var store: AppStore?
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(NSWindowDelegate.windowShouldClose(_:)) {
+            return true
+        }
+        return super.responds(to: aSelector) || (originalDelegate?.responds(to: aSelector) ?? false)
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if aSelector != #selector(NSWindowDelegate.windowShouldClose(_:)),
+           let orig = originalDelegate, orig.responds(to: aSelector) {
+            return orig
+        }
+        return super.forwardingTarget(for: aSelector)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        MainActor.assumeIsolated {
+            guard let store else {
+                return originalDelegate?.windowShouldClose?(sender) ?? true
+            }
+            switch store.evaluateCloseGuard() {
+            case .allow:
+                return originalDelegate?.windowShouldClose?(sender) ?? true
+            case .blockBusy:
+                store.presentBusyFileOperationAlert()
+                return false
+            case .promptUnsaved(let count):
+                switch store.presentUnsavedChangesAlert(count: count, context: .closeWindow) {
+                case .cancel:
+                    return false
+                case .discard:
+                    store.discardUnsavedChangesSilently()
+                    return originalDelegate?.windowShouldClose?(sender) ?? true
+                case .save:
+                    Task { @MainActor in
+                        await self.saveAndContinueClose(for: sender, store: store)
+                    }
+                    return false
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private func saveAndContinueClose(for sender: NSWindow, store: AppStore) async {
+        while true {
+            let ok = await store.saveAllModifiedAsync()
+            switch store.evaluatePostSaveAction(saveSucceeded: ok) {
+            case .proceed:
+                sender.close()
+                return
+            case .abort:
+                return
+            case .blockBusy:
+                store.presentBusyFileOperationAlert()
+                return
+            case .reprompt(let remaining):
+                switch store.presentUnsavedChangesAlert(count: remaining, context: .closeWindow) {
+                case .cancel:
+                    return
+                case .discard:
+                    store.discardUnsavedChangesSilently()
+                    sender.close()
+                    return
+                case .save:
+                    continue
+                }
+            }
+        }
+    }
+}
+
+private struct WindowCloseInterceptor: NSViewRepresentable {
+    var store: AppStore
+
+    final class Coordinator {
+        let proxy = WindowCloseDelegateProxy()
+        weak var attachedWindow: NSWindow?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        context.coordinator.proxy.store = store
+        DispatchQueue.main.async {
+            attach(to: view.window, coordinator: context.coordinator)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.proxy.store = store
+        DispatchQueue.main.async {
+            attach(to: nsView.window, coordinator: context.coordinator)
+        }
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        if let window = coordinator.attachedWindow, window.delegate === coordinator.proxy {
+            window.delegate = coordinator.proxy.originalDelegate
+        }
+        coordinator.attachedWindow = nil
+    }
+
+    private func attach(to window: NSWindow?, coordinator: Coordinator) {
+        guard let window else { return }
+        if coordinator.attachedWindow === window, window.delegate === coordinator.proxy {
+            return
+        }
+        if window.delegate !== coordinator.proxy {
+            coordinator.proxy.originalDelegate = window.delegate
+            window.delegate = coordinator.proxy
+        }
+        coordinator.attachedWindow = window
     }
 }

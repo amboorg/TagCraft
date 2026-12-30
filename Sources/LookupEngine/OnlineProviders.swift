@@ -62,18 +62,19 @@ public actor ArtworkImageCache {
 
 public actor MusicBrainzRateLimiter {
     public static let shared = MusicBrainzRateLimiter()
-    private var lastRequestDate: Date = .distantPast
+    private let minInterval: TimeInterval = 1.05
+    private var nextAllowedDate: Date = .distantPast
 
     public func waitTurn() async throws {
+        try Task.checkCancellation()
         let now = Date()
-        let elapsed = now.timeIntervalSince(lastRequestDate)
-        let minInterval: TimeInterval = 1.05
-        if elapsed < minInterval {
-            let waitNs = UInt64((minInterval - elapsed) * 1_000_000_000)
-            try await Task.sleep(nanoseconds: waitNs)
+        let slot = max(now, nextAllowedDate)
+        nextAllowedDate = slot.addingTimeInterval(minInterval)
+        let waitSec = slot.timeIntervalSince(now)
+        if waitSec > 0 {
+            try await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
         }
         try Task.checkCancellation()
-        lastRequestDate = Date()
     }
 }
 
@@ -87,7 +88,7 @@ public enum OnlineProviders {
         return URLSession(configuration: config)
     }()
 
-    private static func fetchDataWithRetry(for request: URLRequest, maxRetries: Int = 2) async throws -> (Data, HTTPURLResponse)? {
+    public static func fetchDataWithRetry(for request: URLRequest, maxRetries: Int = 2) async throws -> (Data, HTTPURLResponse)? {
         for attempt in 0...maxRetries {
             try Task.checkCancellation()
             let (data, resp) = try await session.data(for: request)
@@ -106,6 +107,46 @@ public enum OnlineProviders {
             return nil
         }
         return nil
+    }
+
+    /// Returns true if the payload is not a JSON object or carries a top-level `"error"` field
+    /// (e.g. Deezer quota errors returned as HTTP 200) or `"status": "error"` (AcoustID).
+    public static func hasAPIError(_ data: Data) -> Bool {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return true
+        }
+        if let err = obj["error"], !(err is NSNull) {
+            return true
+        }
+        if let status = obj["status"] as? String, status.lowercased() == "error" {
+            return true
+        }
+        return false
+    }
+
+    /// Fetches and decodes JSON, writing to `cache` only after HTTP 2xx, no API error field, and successful decoding.
+    public static func fetchCachedJSON<T>(
+        key: String,
+        bypassCache: Bool = false,
+        cache: LookupCache = .shared,
+        decode: (Data) throws -> T,
+        fetch: () async throws -> (Data, Int)?
+    ) async -> T? {
+        if !bypassCache,
+           let cached = await cache.get(key: key),
+           !hasAPIError(cached),
+           let decoded = try? decode(cached) {
+            return decoded
+        }
+        guard let (data, statusCode) = try? await fetch(),
+              (200...299).contains(statusCode),
+              !hasAPIError(data),
+              let decoded = try? decode(data)
+        else {
+            return nil
+        }
+        await cache.set(key: key, payload: data)
+        return decoded
     }
 
     // MARK: - 1. iTunes Search API (Fast, HD Artwork, Global + CIS Catalog)
@@ -150,18 +191,19 @@ public enum OnlineProviders {
         guard let url = comps?.url else { return [] }
 
         let cacheKey = LookupCache.makeKey(provider: "itunes", kind: "song-search", parts: [country, term, "\(limit)"])
-        do {
-            let data: Data
-            if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
-                data = cached
-            } else {
-                guard let (fetched, _) = try await fetchDataWithRetry(for: URLRequest(url: url)) else { return [] }
-                await LookupCache.shared.set(key: cacheKey, payload: fetched)
-                data = fetched
+        guard let decoded: ITunesSearchResponse = await fetchCachedJSON(
+            key: cacheKey,
+            bypassCache: bypassCache,
+            decode: { try JSONDecoder().decode(ITunesSearchResponse.self, from: $0) },
+            fetch: {
+                guard let (fetched, http) = try await fetchDataWithRetry(for: URLRequest(url: url)) else { return nil }
+                return (fetched, http.statusCode)
             }
-            let decoded = try JSONDecoder().decode(ITunesSearchResponse.self, from: data)
+        ) else {
+            return []
+        }
 
-            return decoded.results.compactMap { item -> SearchCandidate? in
+        return decoded.results.compactMap { item -> SearchCandidate? in
                 guard let title = item.trackName, !title.isEmpty else { return nil }
                 var meta = AudioMetadata()
                 meta.title = title
@@ -208,9 +250,6 @@ public enum OnlineProviders {
                 )
                 return cand
             }
-        } catch {
-            return []
-        }
     }
 
     // MARK: - 2. Deezer Public API (Fast, HD Artwork, Exact Duration, Electronic/CIS/Global)
@@ -256,18 +295,19 @@ public enum OnlineProviders {
         guard let url = comps?.url else { return [] }
 
         let cacheKey = LookupCache.makeKey(provider: "deezer", kind: "track-search", parts: [q, "\(limit)"])
-        do {
-            let data: Data
-            if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
-                data = cached
-            } else {
-                guard let (fetched, _) = try await fetchDataWithRetry(for: URLRequest(url: url)) else { return [] }
-                await LookupCache.shared.set(key: cacheKey, payload: fetched)
-                data = fetched
+        guard let decoded: DeezerSearchResponse = await fetchCachedJSON(
+            key: cacheKey,
+            bypassCache: bypassCache,
+            decode: { try JSONDecoder().decode(DeezerSearchResponse.self, from: $0) },
+            fetch: {
+                guard let (fetched, http) = try await fetchDataWithRetry(for: URLRequest(url: url)) else { return nil }
+                return (fetched, http.statusCode)
             }
-            let decoded = try JSONDecoder().decode(DeezerSearchResponse.self, from: data)
+        ) else {
+            return []
+        }
 
-            return decoded.data.compactMap { item -> SearchCandidate? in
+        return decoded.data.compactMap { item -> SearchCandidate? in
                 guard !item.title.isEmpty else { return nil }
                 var meta = AudioMetadata()
                 meta.title = item.title
@@ -308,9 +348,6 @@ public enum OnlineProviders {
                     isCompilation: baseCand.isCompilation
                 )
             }
-        } catch {
-            return []
-        }
     }
 
     /// Enriches a winning Deezer candidate with Album Release Date, Genre, Track Total & BPM
@@ -325,16 +362,15 @@ public enum OnlineProviders {
         if let encodedID = numID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
            let url = URL(string: "https://api.deezer.com/track/\(encodedID)") {
             let trackKey = LookupCache.makeKey(provider: "deezer", kind: "track-detail", parts: [numID])
-            let trackData: Data?
-            if !bypassCache, let cached = await LookupCache.shared.get(key: trackKey) {
-                trackData = cached
-            } else if let (fetched, _) = try? await session.data(from: url) {
-                await LookupCache.shared.set(key: trackKey, payload: fetched)
-                trackData = fetched
-            } else {
-                trackData = nil
-            }
-            if let data = trackData, let detail = try? JSONDecoder().decode(DeezerTrackDetail.self, from: data) {
+            if let detail: DeezerTrackDetail = await fetchCachedJSON(
+                key: trackKey,
+                bypassCache: bypassCache,
+                decode: { try JSONDecoder().decode(DeezerTrackDetail.self, from: $0) },
+                fetch: {
+                    guard let (fetched, http) = try await fetchDataWithRetry(for: URLRequest(url: url)) else { return nil }
+                    return (fetched, http.statusCode)
+                }
+            ) {
                 if let r = detail.release_date { year = ID3Codec.extractYear(r) }
                 if let b = detail.bpm, b > 0 { bpm = "\(Int(b.rounded()))" }
                 if let p = detail.track_position, p > 0 { trackPos = "\(p)" }
@@ -343,16 +379,15 @@ public enum OnlineProviders {
 
         if let albumID, let url = URL(string: "https://api.deezer.com/album/\(albumID)") {
             let albumKey = LookupCache.makeKey(provider: "deezer", kind: "album-detail", parts: [albumID])
-            let albumData: Data?
-            if !bypassCache, let cached = await LookupCache.shared.get(key: albumKey) {
-                albumData = cached
-            } else if let (fetched, _) = try? await session.data(from: url) {
-                await LookupCache.shared.set(key: albumKey, payload: fetched)
-                albumData = fetched
-            } else {
-                albumData = nil
-            }
-            if let data = albumData, let album = try? JSONDecoder().decode(DeezerAlbumDetail.self, from: data) {
+            if let album: DeezerAlbumDetail = await fetchCachedJSON(
+                key: albumKey,
+                bypassCache: bypassCache,
+                decode: { try JSONDecoder().decode(DeezerAlbumDetail.self, from: $0) },
+                fetch: {
+                    guard let (fetched, http) = try await fetchDataWithRetry(for: URLRequest(url: url)) else { return nil }
+                    return (fetched, http.statusCode)
+                }
+            ) {
                 if year == nil, let r = album.release_date { year = ID3Codec.extractYear(r) }
                 if let nb = album.nb_tracks, nb > 0 { trackTotal = "\(nb)" }
                 if let firstGenre = album.genres?.data.first?.name, !firstGenre.isEmpty {
@@ -384,11 +419,11 @@ public enum OnlineProviders {
         }
 
         let cacheKey = LookupCache.makeKey(provider: "musicbrainz", kind: "recording-search", parts: [luceneQuery, "\(limit)"])
-        do {
-            let data: Data
-            if !bypassCache, let cached = await LookupCache.shared.get(key: cacheKey) {
-                data = cached
-            } else {
+        guard let decoded: MBRecordingResponse = await fetchCachedJSON(
+            key: cacheKey,
+            bypassCache: bypassCache,
+            decode: { try JSONDecoder().decode(MBRecordingResponse.self, from: $0) },
+            fetch: {
                 try await MusicBrainzRateLimiter.shared.waitTurn()
                 var comps = URLComponents(string: "https://musicbrainz.org/ws/2/recording/")
                 comps?.queryItems = [
@@ -396,18 +431,19 @@ public enum OnlineProviders {
                     URLQueryItem(name: "fmt", value: "json"),
                     URLQueryItem(name: "limit", value: "\(limit)")
                 ]
-                guard let url = comps?.url else { return [] }
+                guard let url = comps?.url else { return nil }
 
                 var req = URLRequest(url: url)
                 req.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
 
-                guard let (fetched, _) = try await fetchDataWithRetry(for: req) else { return [] }
-                await LookupCache.shared.set(key: cacheKey, payload: fetched)
-                data = fetched
+                guard let (fetched, http) = try await fetchDataWithRetry(for: req) else { return nil }
+                return (fetched, http.statusCode)
             }
-            let decoded = try JSONDecoder().decode(MBRecordingResponse.self, from: data)
+        ) else {
+            return []
+        }
 
-            return decoded.recordings.compactMap { rec -> SearchCandidate? in
+        return decoded.recordings.compactMap { rec -> SearchCandidate? in
                 var meta = AudioMetadata()
                 meta.title = rec.title
                 meta.artist = rec.artistCredit?.map { ($0.name ?? $0.artist?.name ?? "") + ($0.joinphrase ?? "") }.joined() ?? ""
@@ -454,9 +490,6 @@ public enum OnlineProviders {
                     isCompilation: baseCand.isCompilation
                 )
             }
-        } catch {
-            return []
-        }
     }
 
     // MARK: - Cover Art Gallery Search (iTunes Albums + Deezer Albums in parallel)

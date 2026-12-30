@@ -352,16 +352,15 @@ public enum ReleaseFirstMatcher {
         guard let url = comps?.url else { return [] }
 
         let searchKey = LookupCache.makeKey(provider: "itunes", kind: "album-search", parts: [term])
-        let data: Data
-        if !bypassCache, let cached = await LookupCache.shared.get(key: searchKey) {
-            data = cached
-        } else if let (fetched, _) = try? await session.data(from: url) {
-            await LookupCache.shared.set(key: searchKey, payload: fetched)
-            data = fetched
-        } else {
-            return []
-        }
-        guard let resp = try? JSONDecoder().decode(ITunesAlbumSearchDTO.self, from: data) else { return [] }
+        guard let resp: ITunesAlbumSearchDTO = await OnlineProviders.fetchCachedJSON(
+            key: searchKey,
+            bypassCache: bypassCache,
+            decode: { try JSONDecoder().decode(ITunesAlbumSearchDTO.self, from: $0) },
+            fetch: {
+                guard let (fetched, http) = try await OnlineProviders.fetchDataWithRetry(for: URLRequest(url: url)) else { return nil }
+                return (fetched, http.statusCode)
+            }
+        ) else { return [] }
 
         let sorted = resp.results
             .filter { $0.collectionId != nil }
@@ -378,16 +377,15 @@ public enum ReleaseFirstMatcher {
             else { continue }
 
             let lookupKey = LookupCache.makeKey(provider: "itunes", kind: "album-lookup", parts: ["\(colID)"])
-            let lData: Data
-            if !bypassCache, let cached = await LookupCache.shared.get(key: lookupKey) {
-                lData = cached
-            } else if let (fetched, _) = try? await session.data(from: lookupURL) {
-                await LookupCache.shared.set(key: lookupKey, payload: fetched)
-                lData = fetched
-            } else {
-                continue
-            }
-            guard let lResp = try? JSONDecoder().decode(ITunesLookupDTO.self, from: lData) else { continue }
+            guard let lResp: ITunesLookupDTO = await OnlineProviders.fetchCachedJSON(
+                key: lookupKey,
+                bypassCache: bypassCache,
+                decode: { try JSONDecoder().decode(ITunesLookupDTO.self, from: $0) },
+                fetch: {
+                    guard let (fetched, http) = try await OnlineProviders.fetchDataWithRetry(for: URLRequest(url: lookupURL)) else { return nil }
+                    return (fetched, http.statusCode)
+                }
+            ) else { continue }
 
             let songs = lResp.results.filter { $0.wrapperType == "track" && ($0.trackName?.isEmpty == false) }
             guard !songs.isEmpty else { continue }
@@ -437,16 +435,15 @@ public enum ReleaseFirstMatcher {
         guard let url = comps?.url else { return [] }
 
         let searchKey = LookupCache.makeKey(provider: "deezer", kind: "album-search", parts: [term])
-        let data: Data
-        if !bypassCache, let cached = await LookupCache.shared.get(key: searchKey) {
-            data = cached
-        } else if let (fetched, _) = try? await session.data(from: url) {
-            await LookupCache.shared.set(key: searchKey, payload: fetched)
-            data = fetched
-        } else {
-            return []
-        }
-        guard let resp = try? JSONDecoder().decode(DeezerAlbumListDTO.self, from: data) else { return [] }
+        guard let resp: DeezerAlbumListDTO = await OnlineProviders.fetchCachedJSON(
+            key: searchKey,
+            bypassCache: bypassCache,
+            decode: { try JSONDecoder().decode(DeezerAlbumListDTO.self, from: $0) },
+            fetch: {
+                guard let (fetched, http) = try await OnlineProviders.fetchDataWithRetry(for: URLRequest(url: url)) else { return nil }
+                return (fetched, http.statusCode)
+            }
+        ) else { return [] }
 
         let sorted = resp.data.sorted { lhs, rhs in
             let dl = abs((lhs.nb_tracks ?? trackCount) - trackCount)
@@ -458,16 +455,15 @@ public enum ReleaseFirstMatcher {
         for item in sorted.prefix(2) {
             guard let detailURL = URL(string: "https://api.deezer.com/album/\(item.id)") else { continue }
             let detailKey = LookupCache.makeKey(provider: "deezer", kind: "album-detail", parts: ["\(item.id)"])
-            let dData: Data
-            if !bypassCache, let cached = await LookupCache.shared.get(key: detailKey) {
-                dData = cached
-            } else if let (fetched, _) = try? await session.data(from: detailURL) {
-                await LookupCache.shared.set(key: detailKey, payload: fetched)
-                dData = fetched
-            } else {
-                continue
-            }
-            guard let detail = try? JSONDecoder().decode(DeezerFullAlbumDTO.self, from: dData) else { continue }
+            guard let detail: DeezerFullAlbumDTO = await OnlineProviders.fetchCachedJSON(
+                key: detailKey,
+                bypassCache: bypassCache,
+                decode: { try JSONDecoder().decode(DeezerFullAlbumDTO.self, from: $0) },
+                fetch: {
+                    guard let (fetched, http) = try await OnlineProviders.fetchDataWithRetry(for: URLRequest(url: detailURL)) else { return nil }
+                    return (fetched, http.statusCode)
+                }
+            ) else { continue }
 
             let rawTracks = detail.tracks?.data ?? []
             guard !rawTracks.isEmpty else { continue }
@@ -531,30 +527,25 @@ public enum ReleaseFirstMatcher {
         let lucene = parts.joined(separator: " AND ")
 
         let searchKey = LookupCache.makeKey(provider: "musicbrainz", kind: "release-search", parts: [lucene])
-        let data: Data
-        if !bypassCache, let cached = await LookupCache.shared.get(key: searchKey) {
-            data = cached
-        } else {
-            do { try await MusicBrainzRateLimiter.shared.waitTurn() } catch { return [] }
-            var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/")
-            comps?.queryItems = [
-                URLQueryItem(name: "query", value: lucene),
-                URLQueryItem(name: "fmt", value: "json"),
-                URLQueryItem(name: "limit", value: "6")
-            ]
-            guard let url = comps?.url else { return [] }
-            var req = URLRequest(url: url)
-            req.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
-            guard let (fetched, resp) = try? await session.data(for: req),
-                  let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode)
-            else { return [] }
-            await LookupCache.shared.set(key: searchKey, payload: fetched)
-            data = fetched
-        }
-
-        guard let searchResp = try? JSONDecoder().decode(MBReleaseSearchDTO.self, from: data),
-              !searchResp.releases.isEmpty
-        else { return [] }
+        guard let searchResp: MBReleaseSearchDTO = await OnlineProviders.fetchCachedJSON(
+            key: searchKey,
+            bypassCache: bypassCache,
+            decode: { try JSONDecoder().decode(MBReleaseSearchDTO.self, from: $0) },
+            fetch: {
+                try await MusicBrainzRateLimiter.shared.waitTurn()
+                var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release/")
+                comps?.queryItems = [
+                    URLQueryItem(name: "query", value: lucene),
+                    URLQueryItem(name: "fmt", value: "json"),
+                    URLQueryItem(name: "limit", value: "6")
+                ]
+                guard let url = comps?.url else { return nil }
+                var req = URLRequest(url: url)
+                req.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                guard let (fetched, http) = try await OnlineProviders.fetchDataWithRetry(for: req) else { return nil }
+                return (fetched, http.statusCode)
+            }
+        ), !searchResp.releases.isEmpty else { return [] }
 
         // Rank MusicBrainz release hits by Official status, medium-count, per-disc track-count, and total tracks
         let ranked = searchResp.releases.sorted { lhs, rhs in
@@ -589,24 +580,21 @@ public enum ReleaseFirstMatcher {
         for candidate in ranked.prefix(maxDetails) {
             guard !Task.isCancelled else { break }
             let detailKey = LookupCache.makeKey(provider: "musicbrainz", kind: "release-detail", parts: [candidate.id])
-            let dData: Data
-            if !bypassCache, let cached = await LookupCache.shared.get(key: detailKey) {
-                dData = cached
-            } else {
-                do { try await MusicBrainzRateLimiter.shared.waitTurn() } catch { break }
-                guard let detailURL = URL(string: "https://musicbrainz.org/ws/2/release/\(candidate.id)?inc=recordings+artist-credits+labels&fmt=json") else {
-                    continue
+            guard let detail: MBReleaseDetailDTO = await OnlineProviders.fetchCachedJSON(
+                key: detailKey,
+                bypassCache: bypassCache,
+                decode: { try JSONDecoder().decode(MBReleaseDetailDTO.self, from: $0) },
+                fetch: {
+                    try await MusicBrainzRateLimiter.shared.waitTurn()
+                    guard let detailURL = URL(string: "https://musicbrainz.org/ws/2/release/\(candidate.id)?inc=recordings+artist-credits+labels&fmt=json") else {
+                        return nil
+                    }
+                    var dReq = URLRequest(url: detailURL)
+                    dReq.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                    guard let (fetched, dHttp) = try await OnlineProviders.fetchDataWithRetry(for: dReq) else { return nil }
+                    return (fetched, dHttp.statusCode)
                 }
-                var dReq = URLRequest(url: detailURL)
-                dReq.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
-                guard let (fetched, dResp) = try? await session.data(for: dReq),
-                      let dHttp = dResp as? HTTPURLResponse, (200...299).contains(dHttp.statusCode)
-                else { continue }
-                await LookupCache.shared.set(key: detailKey, payload: fetched)
-                dData = fetched
-            }
-
-            guard let detail = try? JSONDecoder().decode(MBReleaseDetailDTO.self, from: dData) else { continue }
+            ) else { continue }
             let relArtist = detail.artistCredit?.map { ($0.name ?? $0.artist?.name ?? "") + ($0.joinphrase ?? "") }.joined() ?? ""
             let labelInfo = detail.labelInfo?.first
             let label = labelInfo?.label?.name ?? ""

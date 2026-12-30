@@ -13,23 +13,17 @@ use lofty::config::{ParseOptions, ParsingMode, WriteOptions};
 use lofty::error::{ErrorKind, Id3v2ErrorKind, LoftyError};
 use lofty::file::{AudioFile, FileType};
 use lofty::flac::FlacFile;
-use lofty::id3::v2::{
-    CommentFrame, ExtendedTextFrame, Frame, FrameId, Id3v2Tag, Id3v2TagFlags, Id3v2Version,
-    TextInformationFrame,
-};
-use lofty::iff::aiff::AiffFile;
 use lofty::iff::wav::{RiffInfoList, WavFile};
 use lofty::mp4::{Atom, AtomData, AtomIdent, DataType, Ilst, Mp4File};
-use lofty::mpeg::MpegFile;
 use lofty::ogg::{OggPictureStorage, OpusFile, VorbisComments, VorbisFile};
 use lofty::picture::{MimeType, Picture, PictureInformation, PictureType};
 use lofty::probe::Probe;
 use lofty::properties::FileProperties;
 use lofty::tag::{Accessor, TagExt};
-use lofty::TextEncoding;
 use uuid::Uuid;
 
 use crate::audio::{decode_data_url, extract_year, normalize_image_for_embedding};
+use crate::id3_raw::{self, Container, RawPicture, RawTag};
 use crate::models::{AudioMetadata, TagField};
 
 pub const MULTI_VALUE_SEPARATOR: &str = "; ";
@@ -287,17 +281,8 @@ fn parse<T: AudioFile>(file: &mut File) -> Result<T, String> {
 fn write_tags(file: &mut File, file_type: FileType, edits: &Edits) -> Result<(), String> {
     let options = WriteOptions::default();
     let result = match file_type {
-        FileType::Mpeg => {
-            normalize_unsync_flags(file).map_err(|e| format!("Failed to write tags: {e}"))?;
-            let mut parsed: MpegFile = parse(file)?;
-            check_unsync(parsed.id3v2())?;
-            save_id3v2(parsed.id3v2_mut(), edits, file)
-        }
-        FileType::Aiff => {
-            let mut parsed: AiffFile = parse(file)?;
-            check_unsync(parsed.id3v2())?;
-            save_id3v2(parsed.id3v2_mut(), edits, file)
-        }
+        FileType::Mpeg => return save_id3v2(file, Container::Mp3, edits),
+        FileType::Aiff => return save_id3v2(file, Container::Aiff, edits),
         FileType::Wav => {
             let mut parsed: WavFile = parse(file)?;
             if let Some(info) = parsed.riff_info_mut() {
@@ -306,8 +291,7 @@ fn write_tags(file: &mut File, file_type: FileType, edits: &Edits) -> Result<(),
                     .map_err(|e| format!("Failed to write tags: {e}"))?;
                 file.rewind().map_err(|e| format!("Failed to write tags: {e}"))?;
             }
-            check_unsync(parsed.id3v2())?;
-            save_id3v2(parsed.id3v2_mut(), edits, file)
+            return save_id3v2(file, Container::Wav, edits);
         }
         FileType::Flac => {
             if edits.is_artwork_only() && try_write_flac_artwork_only(file, edits)? {
@@ -363,85 +347,72 @@ fn write_tags(file: &mut File, file_type: FileType, edits: &Edits) -> Result<(),
     result.map_err(|e| format!("Failed to write tags: {e}"))
 }
 
-fn save_id3v2(
-    existing: Option<&mut Id3v2Tag>,
-    edits: &Edits,
-    file: &mut File,
-) -> Result<(), LoftyError> {
-    let mut new_tag = Id3v2Tag::new();
+fn save_id3v2(file: &mut File, container: Container, edits: &Edits) -> Result<(), String> {
+    let v1 = if container == Container::Mp3 {
+        id3_raw::read_id3v1(file)
+    } else {
+        None
+    };
     // The visible values may come from an older tag type, so a new tag gets all of them
-    let edits = edits.or_all_if(existing.is_none());
-    let tag = existing.unwrap_or(&mut new_tag);
-    edits.apply_to_id3v2(tag);
-    // Header flags describe the old encoding of the tag, not the rewritten one
-    tag.set_flags(Id3v2TagFlags::default());
-    let mut output = Id3v2Tag::new();
-    for frame in std::mem::take(tag) {
-        output.insert(without_unsync_flag(frame));
-    }
-    output.save_to(file, WriteOptions::default())
-}
-
-/// See `normalize_unsync_flags`: such frames may already have been decoded incorrectly
-fn check_unsync(tag: Option<&Id3v2Tag>) -> Result<(), String> {
-    match tag {
-        Some(t) if t.flags().unsynchronisation && t.original_version() == Id3v2Version::V4 => {
-            Err("Unsupported ID3 tag encoding, file left unchanged".into())
+    id3_raw::update(file, container, |tag, is_new| {
+        if is_new {
+            edits.or_all_if(true).apply_to_id3v2(tag);
+            return;
         }
-        _ => Ok(()),
-    }
-}
-
-/// lofty decodes unsynchronised frames but writes their flag back, so readers would decode the
-/// data a second time and damage it (Serato cue points, cover art)
-fn without_unsync_flag(mut frame: Frame<'static>) -> Frame<'static> {
-    macro_rules! clear_flag {
-        ($($variant:ident),*) => {
-            match &mut frame {
-                $(Frame::$variant(f) => {
-                    let mut flags = f.flags();
-                    flags.unsynchronisation = false;
-                    if flags.encryption.is_none() {
-                        flags.data_length_indicator = None;
+        if let Some(v1) = v1.as_ref() {
+            if tag.text_values(b"TIT2").is_empty()
+                && tag.text_values(b"TPE1").is_empty()
+                && tag.text_values(b"TALB").is_empty()
+            {
+                let mut extra_fields: Vec<TagField> = edits.fields.to_vec();
+                let mut merged_meta = edits.meta.clone();
+                let mut migrate = |field: TagField, v2_empty: bool, v1_val: &str, dst: &mut String| {
+                    if v2_empty && !v1_val.is_empty() && !extra_fields.contains(&field) {
+                        extra_fields.push(field);
+                        if dst.trim().is_empty() {
+                            *dst = v1_val.to_string();
+                        }
                     }
-                    f.set_flags(flags);
-                })*
-                _ => {}
-            }
-        };
-    }
-    clear_flag!(
-        Comment, UnsynchronizedText, Text, UserText, Url, UserUrl, Picture, Popularimeter, KeyValue,
-        RelativeVolumeAdjustment, UniqueFileIdentifier, Ownership, EventTimingCodes, Private,
-        Timestamp, Binary
-    );
-    frame
-}
+                };
+                migrate(TagField::Title, true, &v1.title, &mut merged_meta.title);
+                migrate(TagField::Artist, true, &v1.artist, &mut merged_meta.artist);
+                migrate(TagField::Album, true, &v1.album, &mut merged_meta.album);
+                migrate(
+                    TagField::Year,
+                    tag.text_values(b"TDRC").is_empty() && tag.text_values(b"TYER").is_empty(),
+                    &v1.year,
+                    &mut merged_meta.year,
+                );
+                migrate(TagField::Genre, tag.text_values(b"TCON").is_empty(), &v1.genre, &mut merged_meta.genre);
+                migrate(TagField::Comment, !tag.has_plain_comment(), &v1.comment, &mut merged_meta.comment);
+                let trck_num_empty = tag.text_values(b"TRCK").into_iter().all(|v| {
+                    let num = v.split('/').next().unwrap_or("").trim();
+                    num.is_empty() || num.parse::<u32>().is_ok_and(|n| n == 0)
+                });
+                migrate(TagField::TrackNumber, trck_num_empty, &v1.track_number, &mut merged_meta.track_number);
 
-/// ID3v2.4 may mark both the tag and its frames as unsynchronised, meaning the same thing. lofty
-/// decodes such frames twice, so only the frame flags are left. Changes no sizes.
-fn normalize_unsync_flags(file: &mut File) -> io::Result<()> {
-    let syncsafe = |b: &[u8]| b.iter().fold(0usize, |acc, &x| (acc << 7) | usize::from(x & 0x7F));
-    file.rewind()?;
-    let mut header = [0u8; 10];
-    file.read_exact(&mut header)?;
-    if &header[..4] == b"ID3\x04" && header[5] & 0xC0 == 0x80 {
-        let mut tag = Vec::new();
-        Read::by_ref(file).take(syncsafe(&header[6..]) as u64).read_to_end(&mut tag)?;
-        let mut cursor = 0;
-        while cursor + 10 <= tag.len() && tag[cursor] != 0 {
-            tag[cursor + 9] |= 0x02;
-            cursor += 10 + syncsafe(&tag[cursor + 4..cursor + 8]);
+                let year = if edits.changed(TagField::Year) {
+                    edits.year
+                } else if !merged_meta.year.is_empty() {
+                    extract_year(&merged_meta.year)
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|y| (1..=9999).contains(y))
+                } else {
+                    edits.year
+                };
+                let migrated = Edits {
+                    meta: &merged_meta,
+                    fields: &extra_fields,
+                    year,
+                    picture: edits.picture.clone(),
+                };
+                migrated.apply_to_id3v2(tag);
+                return;
+            }
         }
-        // Leave tags alone that do not consist of well-formed frames
-        if cursor <= tag.len() && tag[cursor..].iter().take(10).all(|&b| b == 0) {
-            header[5] &= !0x80;
-            file.rewind()?;
-            file.write_all(&header)?;
-            file.write_all(&tag)?;
-        }
-    }
-    file.rewind()
+        edits.apply_to_id3v2(tag);
+    })
 }
 
 /// Updates only FLAC `PICTURE` blocks while leaving `VORBIS_COMMENT` and all other blocks byte-for-byte untouched.
@@ -669,110 +640,55 @@ impl<'a> Edits<'a> {
 
     // --- ID3v2 (MP3, WAV, AIFF)
 
-    fn apply_to_id3v2(&self, tag: &mut Id3v2Tag) {
-        const TEXT_FRAMES: &[(TagField, &str)] = &[
-            (TagField::Title, "TIT2"),
-            (TagField::Artist, "TPE1"),
-            (TagField::Album, "TALB"),
-            (TagField::AlbumArtist, "TPE2"),
-            (TagField::Genre, "TCON"),
-            (TagField::Bpm, "TBPM"),
-            (TagField::Composer, "TCOM"),
-            (TagField::Isrc, "TSRC"),
-            (TagField::Label, "TPUB"),
+    fn apply_to_id3v2(&self, tag: &mut RawTag) {
+        const TEXT_FRAMES: &[(TagField, &[u8; 4])] = &[
+            (TagField::Title, b"TIT2"),
+            (TagField::Artist, b"TPE1"),
+            (TagField::Album, b"TALB"),
+            (TagField::AlbumArtist, b"TPE2"),
+            (TagField::Genre, b"TCON"),
+            (TagField::Bpm, b"TBPM"),
+            (TagField::Composer, b"TCOM"),
+            (TagField::Isrc, b"TSRC"),
+            (TagField::Label, b"TPUB"),
         ];
-        fn set(tag: &mut Id3v2Tag, id: &'static str, value: String) {
-            let id = FrameId::Valid(Cow::Borrowed(id));
-            tag.remove(&id).for_each(drop);
-            if !value.is_empty() {
-                tag.insert(Frame::Text(TextInformationFrame::new(id, TextEncoding::UTF8, value)));
-            }
-        }
-
         for &(field, id) in TEXT_FRAMES {
             if self.changed(field) {
-                let old_count = tag
-                    .get_text(&FrameId::Valid(Cow::Borrowed(id)))
-                    .map_or(0, |t| t.split('\0').filter(|v| !v.is_empty()).count());
-                set(tag, id, self.values(field, old_count).join("\0"));
+                let values = self.values(field, tag.text_values(id).len());
+                tag.set_text(id, &[id], &values);
             }
         }
         for (number, total, id) in [
-            (TagField::TrackNumber, TagField::TrackTotal, "TRCK"),
-            (TagField::DiscNumber, TagField::DiscTotal, "TPOS"),
+            (TagField::TrackNumber, TagField::TrackTotal, b"TRCK"),
+            (TagField::DiscNumber, TagField::DiscTotal, b"TPOS"),
         ] {
             if self.any_changed(&[number, total]) {
                 let value = match (self.text(number), self.text(total)) {
-                    (n, "") => n.to_string(),
-                    ("", t) => format!("0/{t}"),
-                    (n, t) => format!("{n}/{t}"),
+                    ("", "") => vec![],
+                    (n, "") => vec![n.to_string()],
+                    ("", t) => vec![format!("0/{t}")],
+                    (n, t) => vec![format!("{n}/{t}")],
                 };
-                set(tag, id, value);
+                tag.set_text(id, &[id], &value);
             }
         }
         if self.changed(TagField::CatalogNumber) {
-            tag.retain(|f| {
-                !matches!(f, Frame::UserText(t) if t.description.eq_ignore_ascii_case("CATALOGNUMBER") || t.description.eq_ignore_ascii_case("CATALOG NUMBER"))
-            });
-            let catno = self.text(TagField::CatalogNumber);
-            if !catno.is_empty() {
-                tag.insert(Frame::UserText(ExtendedTextFrame::new(
-                    TextEncoding::UTF8,
-                    "CATALOGNUMBER".to_string(),
-                    catno.to_string(),
-                )));
-            }
+            let value = self.text(TagField::CatalogNumber);
+            tag.set_user_text("CATALOGNUMBER", &["CATALOGNUMBER", "CATALOG NUMBER"], value);
         }
         if self.changed(TagField::Year) {
-            for id in ["TDRC", "TYER", "TDAT", "TIME"] {
-                tag.remove(&FrameId::Valid(Cow::Borrowed(id))).for_each(drop);
-            }
-            if let Some(year) = self.year {
-                tag.set_year(year);
-            }
+            let id = if tag.is_v24() { b"TDRC" } else { b"TYER" };
+            let value: Vec<String> = self.year.iter().map(|y| format!("{y:04}")).collect();
+            tag.set_text(id, &[b"TDRC", b"TYER", b"TDAT", b"TIME"], &value);
         }
         if self.changed(TagField::Comment) {
-            // Comments with a description belong to other programs (e.g. iTunSMPB gapless data)
-            let old_language = tag
-                .comments()
-                .find(|c| c.description.is_empty())
-                .map(|c| c.language);
-            if let Some(language) = old_language {
-                tag.retain(|f| {
-                    !matches!(f, Frame::Comment(c) if c.description.is_empty() && c.language == language)
-                });
-            }
-            let text = self.text(TagField::Comment);
-            if !text.is_empty() {
-                tag.insert(Frame::Comment(CommentFrame::new(
-                    TextEncoding::UTF8,
-                    old_language.unwrap_or(*b"eng"),
-                    String::new(),
-                    text.to_string(),
-                )));
-            }
+            tag.set_comment(self.text(TagField::Comment));
         }
         if self.changed(TagField::Artwork) {
-            let types: Vec<PictureType> = (&*tag)
-                .into_iter()
-                .filter_map(|f| match f {
-                    Frame::Picture(p) => Some(p.picture.pic_type()),
-                    _ => None,
-                })
-                .collect();
-            let displayed = displayed_picture(types.into_iter());
-            let mut index = 0;
-            tag.retain(|f| {
-                if !matches!(f, Frame::Picture(_)) {
-                    return true;
-                }
-                let keep = self.picture.is_some() && Some(index) != displayed;
-                index += 1;
-                keep
-            });
-            if let Some(picture) = &self.picture {
-                tag.insert_picture(picture.clone());
-            }
+            tag.set_picture(self.picture.as_ref().map(|p| RawPicture {
+                mime: p.mime_type().map_or("image/jpeg", |m| m.as_str()),
+                data: p.data(),
+            }));
         }
     }
 
@@ -915,7 +831,20 @@ impl<'a> Edits<'a> {
                 mean: Cow::Borrowed("com.apple.iTunes"),
                 name: Cow::Borrowed("LABEL"),
             };
-            let values = self.values(TagField::Label, count(tag, &ident));
+            let mut old_count = 0usize;
+            tag.retain(|a| {
+                if matches!(
+                    a.ident(),
+                    AtomIdent::Freeform { name, .. }
+                        if name.eq_ignore_ascii_case("LABEL") || name.eq_ignore_ascii_case("PUBLISHER")
+                ) {
+                    old_count = old_count.max(a.data().count());
+                    false
+                } else {
+                    true
+                }
+            });
+            let values = self.values(TagField::Label, old_count);
             set(tag, ident, to_text(values));
         }
         if self.changed(TagField::CatalogNumber) {
@@ -1126,8 +1055,107 @@ mod tests {
             let geob = frame(b"GEOB", 0x02, b"\0a/b\0\0Serato\0\xFF\x00\xE0\xFF\x00\x00Z");
             let file = TestFile::new("mp3", &mp3(tag_flags, &[frame(b"TIT2", 0, b"\x03Old"), geob]));
             file.save_title("New").unwrap();
-            assert!(contains(&file.bytes(), b"Serato\0\xFF\xE0\xFF\x00Z"));
-            assert!(!contains(&file.bytes(), b"\0\x02\0a/b"));
+            // Kept as stored, together with the flag that says how to decode it
+            let geob = frame(b"GEOB", 0x02, b"\0a/b\0\0Serato\0\xFF\x00\xE0\xFF\x00\x00Z");
+            assert!(contains(&file.bytes(), &geob));
+            assert_eq!(file.bytes()[5], 0);
+        }
+    }
+
+    /// ID3v2.3 tag: plain frame sizes
+    fn tag_v23(frames: &[u8]) -> Vec<u8> {
+        let size = [0, 0, (frames.len() >> 7) as u8, (frames.len() & 0x7F) as u8];
+        [&b"ID3\x03\0\0"[..], &size, frames].concat()
+    }
+
+    fn v23_frames() -> Vec<u8> {
+        [
+            frame(b"TPE1", 0, b"\0A"),
+            frame(b"TPE1", 0, b"\0B"),
+            frame(b"TYER", 0, b"\01999"),
+            frame(b"TDAT", 0, b"\03112"),
+            frame(b"IPLS", 0, b"\0prod\0Bob\0"),
+            frame(b"RVAD", 0, b"\0\x10\0\x01"),
+            frame(b"PRIV", 0, b"own\0\x01"),
+            frame(b"PRIV", 0, b"own\0\x02"),
+        ]
+        .concat()
+    }
+
+    fn aiff(id3: &[u8]) -> Vec<u8> {
+        let mut body = b"AIFFCOMM\0\0\0\x12\0\x01\0\0\x56\x22\0\x10\x40\x0E\xAC\x44\0\0\0\0\0\0SSND".to_vec();
+        body.extend((8u32 + 44100).to_be_bytes());
+        body.extend([0; 8]);
+        body.extend([7u8; 44100]);
+        body.extend(b"ID3 ");
+        body.extend((id3.len() as u32).to_be_bytes());
+        body.extend(id3);
+        if id3.len() % 2 != 0 {
+            body.push(0);
+        }
+        [&b"FORM"[..], &(body.len() as u32).to_be_bytes(), &body].concat()
+    }
+
+    #[test]
+    fn id3v23_keeps_version_repeated_frames_and_bytes() {
+        let kept = v23_frames();
+        let tag = tag_v23(&[frame(b"TIT2", 0, b"\0Old"), kept.clone()].concat());
+        let mut id3_chunk = [&b"id3 "[..], &(tag.len() as u32).to_le_bytes(), &tag].concat();
+        if tag.len() % 2 != 0 {
+            id3_chunk.push(0);
+        }
+        id3_chunk.extend(b"cue \x04\0\0\0CUES"); // a chunk behind the tag has to move with it
+        for (extension, bytes) in [
+            ("mp3", [tag.clone(), mpeg_audio()].concat()),
+            ("wav", wav(44100, &[7u8; 44100], &id3_chunk)),
+            ("aiff", aiff(&tag)),
+        ] {
+            let file = TestFile::new(extension, &bytes);
+            assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.artist, "A; B", "{extension}");
+            file.save_title("Новое").unwrap();
+            let saved = file.bytes();
+            assert_eq!(file.title(), "Новое", "{extension}");
+            assert!(contains(&saved, b"ID3\x03"), "{extension}: version changed");
+            assert!(contains(&saved, &kept), "{extension}: frames changed");
+            if extension == "wav" {
+                assert!(saved.ends_with(b"cue \x04\0\0\0CUES"));
+            }
+
+            // Editing the field itself keeps both values
+            let meta = AudioMetadata { artist: "A; C".into(), ..Default::default() };
+            save(&file.0, &meta, &[TagField::Artist]).unwrap();
+            assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.artist, "A; C", "{extension}");
+        }
+    }
+
+    #[test]
+    fn id3v23_fields_can_be_written_and_read_back() {
+        for start in [mpeg_audio(), [tag_v23(&v23_frames()), mpeg_audio()].concat()] {
+            let file = TestFile::new("mp3", &start);
+            let meta = AudioMetadata {
+                title: "Título".into(),
+                album: "Альбом".into(),
+                year: "2024".into(),
+                track_number: "3".into(),
+                track_total: "12".into(),
+                comment: "Привет".into(),
+                catalog_number: "КАТ-1".into(),
+                artwork: Some(png_artwork(1, 2, 3)),
+                ..Default::default()
+            };
+            save(&file.0, &meta, ALL_FIELDS).unwrap();
+            let loaded = crate::audio::load_track(&file.0).unwrap().metadata;
+            assert_eq!(loaded.title, meta.title);
+            assert_eq!(loaded.album, meta.album);
+            assert_eq!(loaded.year, "2024");
+            assert_eq!((loaded.track_number.as_str(), loaded.track_total.as_str()), ("3", "12"));
+            assert_eq!(loaded.comment, meta.comment);
+            assert_eq!(loaded.catalog_number, meta.catalog_number);
+            assert_eq!(loaded.artwork.unwrap().data_url, meta.artwork.clone().unwrap().data_url);
+            save(&file.0, &AudioMetadata::default(), &[TagField::Artwork, TagField::Comment]).unwrap();
+            let loaded = crate::audio::load_track(&file.0).unwrap().metadata;
+            assert!(loaded.artwork.is_none() && loaded.comment.is_empty());
+            assert!(file.bytes().ends_with(&mpeg_audio()));
         }
     }
 
@@ -1383,5 +1411,334 @@ mod tests {
         assert_eq!(opus_vc.get_all("ALBUMARTIST").collect::<Vec<_>>(), vec!["Artist A"]);
         assert_eq!(opus_vc.get_all("TITLE").collect::<Vec<_>>(), vec!["New Title"]);
         assert_eq!(opus_vc.pictures().len(), 1);
+    }
+
+    fn mp4_atom(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let len = (8 + payload.len()) as u32;
+        [&len.to_be_bytes()[..], &kind[..], payload].concat()
+    }
+
+    fn mp4_data_atom(kind: u32, value: &[u8]) -> Vec<u8> {
+        mp4_atom(b"data", &[&kind.to_be_bytes()[..], &[0, 0, 0, 0], value].concat())
+    }
+
+    fn mp4_freeform(name: &str, value: &str) -> Vec<u8> {
+        let mean = mp4_atom(b"mean", &[&[0, 0, 0, 0][..], b"com.apple.iTunes"].concat());
+        let name_atom = mp4_atom(b"name", &[&[0, 0, 0, 0][..], name.as_bytes()].concat());
+        let data = mp4_data_atom(1, value.as_bytes());
+        mp4_atom(b"----", &[mean, name_atom, data].concat())
+    }
+
+    fn minimal_m4a(ilst_items: &[u8], audio: &[u8]) -> Vec<u8> {
+        let ftyp = mp4_atom(b"ftyp", b"M4A \0\0\0\0M4A isom");
+        let mut mvhd_payload = vec![0u8; 100];
+        mvhd_payload[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        mvhd_payload[16..20].copy_from_slice(&1000u32.to_be_bytes());
+        let mvhd = mp4_atom(b"mvhd", &mvhd_payload);
+
+        let mut mdhd_payload = vec![0u8; 24];
+        mdhd_payload[12..16].copy_from_slice(&44100u32.to_be_bytes());
+        mdhd_payload[16..20].copy_from_slice(&44100u32.to_be_bytes());
+        let mdhd = mp4_atom(b"mdhd", &mdhd_payload);
+
+        let soun_hdlr = mp4_atom(b"hdlr", &[&[0u8; 8][..], b"soun", &[0u8; 13]].concat());
+        let mut mp4a_payload = vec![0u8; 28];
+        mp4a_payload[7] = 1; // data_ref_idx
+        mp4a_payload[16..18].copy_from_slice(&2u16.to_be_bytes()); // channels
+        mp4a_payload[18..20].copy_from_slice(&16u16.to_be_bytes()); // sample size
+        mp4a_payload[24..28].copy_from_slice(&(44100u32 << 16).to_be_bytes());
+        let mp4a = mp4_atom(b"mp4a", &mp4a_payload);
+        let stsd = mp4_atom(b"stsd", &[&[0u8; 4][..], &1u32.to_be_bytes(), &mp4a].concat());
+
+        let mdir_hdlr = mp4_atom(b"hdlr", &[&[0u8; 8][..], b"mdirappl", &[0u8; 9]].concat());
+        let ilst = mp4_atom(b"ilst", ilst_items);
+        let udta = mp4_atom(b"udta", &mp4_atom(b"meta", &[&[0u8; 4][..], &mdir_hdlr, &ilst].concat()));
+
+        let build_moov = |chunk_offset: u32| {
+            let stco = mp4_atom(
+                b"stco",
+                &[&[0u8; 4][..], &1u32.to_be_bytes(), &chunk_offset.to_be_bytes()].concat(),
+            );
+            let stbl = mp4_atom(b"stbl", &[stsd.as_slice(), &stco].concat());
+            let minf = mp4_atom(b"minf", &stbl);
+            let mdia = mp4_atom(b"mdia", &[mdhd.as_slice(), &soun_hdlr, &minf].concat());
+            let trak = mp4_atom(b"trak", &mdia);
+            mp4_atom(b"moov", &[mvhd.as_slice(), &trak, &udta].concat())
+        };
+
+        let offset = (ftyp.len() + build_moov(0).len() + 8) as u32;
+        [ftyp, build_moov(offset), mp4_atom(b"mdat", audio)].concat()
+    }
+
+    #[test]
+    fn id3_total_without_number_roundtrips_as_empty_number_and_preserves_bytes() {
+        let priv_frame = frame(b"PRIV", 0, b"TRAKTOR4\0secret");
+        let txxx_frame = frame(b"TXXX", 0, b"\0MusicBrainz Album Id\0abc-123");
+        let audio = mpeg_audio();
+        let file = TestFile::new(
+            "mp3",
+            &[
+                tag_v23(&[frame(b"TIT2", 0, b"\0Old"), priv_frame.clone(), txxx_frame.clone()].concat()),
+                audio.clone(),
+            ]
+            .concat(),
+        );
+
+        let mut meta = crate::audio::load_track(&file.0).unwrap().metadata;
+        meta.track_number = String::new();
+        meta.track_total = "12".into();
+        meta.disc_number = String::new();
+        meta.disc_total = "2".into();
+        save(
+            &file.0,
+            &meta,
+            &[
+                TagField::TrackNumber,
+                TagField::TrackTotal,
+                TagField::DiscNumber,
+                TagField::DiscTotal,
+            ],
+        )
+        .unwrap();
+
+        let bytes = file.bytes();
+        assert!(contains(&bytes, &frame(b"TRCK", 0, b"\00/12")));
+        assert!(contains(&bytes, &frame(b"TPOS", 0, b"\00/2")));
+        assert!(contains(&bytes, &priv_frame));
+        assert!(contains(&bytes, &txxx_frame));
+        assert!(bytes.ends_with(&audio));
+
+        let reloaded = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!(reloaded.track_number, "");
+        assert_eq!(reloaded.track_total, "12");
+        assert_eq!(reloaded.disc_number, "");
+        assert_eq!(reloaded.disc_total, "2");
+    }
+
+    #[test]
+    fn mp4_label_edit_removes_both_label_and_publisher_and_preserves_audio_and_foreign_atoms() {
+        let audio: Vec<u8> = (0..4000).map(|i| (i * 37 % 251) as u8).collect();
+        let title = mp4_atom(b"\xa9nam", &mp4_data_atom(1, b"Old Title"));
+        let smpb = mp4_freeform("iTunSMPB", " 00000000 00000840 000001C4");
+        let serato = mp4_freeform("serato_overview", "opaque");
+        let publisher = mp4_freeform("PUBLISHER", "Old Publisher");
+        let old_label = mp4_freeform("LABEL", "Old Label");
+
+        let bytes = minimal_m4a(
+            &[title.as_slice(), &smpb, &serato, &publisher, &old_label].concat(),
+            &audio,
+        );
+        let file = TestFile::new("m4a", &bytes);
+
+        let mut meta = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert!(!meta.label.is_empty());
+
+        meta.label = "New Label".into();
+        save(&file.0, &meta, &[TagField::Label]).unwrap();
+
+        let saved = file.bytes();
+        assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.label, "New Label");
+        assert!(!contains(&saved, b"PUBLISHER"), "PUBLISHER atom must be removed");
+        assert!(!contains(&saved, b"Old Label"), "Old LABEL atom must be replaced");
+        assert!(contains(&saved, &smpb));
+        assert!(contains(&saved, &serato));
+        assert!(saved.ends_with(&mp4_atom(b"mdat", &audio)));
+
+        // Clearing label on a PUBLISHER-only file must read PUBLISHER and remove it completely
+        let pub_only_bytes = minimal_m4a(
+            &[title.as_slice(), &smpb, &serato, &publisher].concat(),
+            &audio,
+        );
+        let pub_only = TestFile::new("m4a", &pub_only_bytes);
+        let mut pub_meta = crate::audio::load_track(&pub_only.0).unwrap().metadata;
+        assert_eq!(pub_meta.label, "Old Publisher");
+        pub_meta.label = String::new();
+        save(&pub_only.0, &pub_meta, &[TagField::Label]).unwrap();
+
+        let cleared = pub_only.bytes();
+        assert_eq!(crate::audio::load_track(&pub_only.0).unwrap().metadata.label, "");
+        assert!(!contains(&cleared, b"PUBLISHER"));
+        assert!(!contains(&cleared, b"LABEL"));
+        assert!(contains(&cleared, &smpb));
+        assert!(contains(&cleared, &serato));
+        assert!(cleared.ends_with(&mp4_atom(b"mdat", &audio)));
+    }
+
+    #[test]
+    fn id3v1_only_mp3_first_write_migrates_visible_fields_and_preserves_audio_and_v1() {
+        let pad = |s: &str, len: usize| -> Vec<u8> {
+            let mut v = s.as_bytes()[..s.len().min(len)].to_vec();
+            v.resize(len, 0);
+            v
+        };
+        let mut id3v1 = b"TAG".to_vec();
+        id3v1.extend(pad("V1 Title", 30));
+        id3v1.extend(pad("V1 Artist", 30));
+        id3v1.extend(pad("V1 Album", 30));
+        id3v1.extend(pad("1999", 4));
+        id3v1.extend(pad("V1 Comment", 28));
+        id3v1.extend([0, 5, 17]); // track 5, Rock
+        assert_eq!(id3v1.len(), 128);
+
+        let audio = mpeg_audio();
+        let file = TestFile::new("mp3", &[audio.as_slice(), &id3v1].concat());
+
+        let mut meta = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!(meta.title, "V1 Title");
+        assert_eq!(meta.artist, "V1 Artist");
+        assert_eq!(meta.album, "V1 Album");
+        assert_eq!(meta.year, "1999");
+        assert_eq!(meta.track_number, "5");
+        assert_eq!(meta.genre, "Rock");
+
+        meta.title = "Edited Title".into();
+        save(&file.0, &meta, &[TagField::Title]).unwrap();
+
+        let saved = file.bytes();
+        assert!(saved.starts_with(b"ID3"));
+        assert!(saved.ends_with(&[audio.as_slice(), &id3v1].concat()));
+
+        let reloaded = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!(reloaded.title, "Edited Title");
+        assert_eq!(reloaded.artist, "V1 Artist");
+        assert_eq!(reloaded.album, "V1 Album");
+        assert_eq!(reloaded.year, "1999");
+        assert_eq!(reloaded.track_number, "5");
+        assert_eq!(reloaded.genre, "Rock");
+    }
+
+    #[test]
+    fn repeated_tcon_frames_read_decoded_joined_and_write_multi_value() {
+        let priv_frame = frame(b"PRIV", 0, b"TRAKTOR4\0secret");
+        let tcon_house = frame(b"TCON", 0, b"\0House");
+        let tcon_techno = frame(b"TCON", 0, b"\0Techno");
+        let audio = mpeg_audio();
+
+        // 1. Numeric ID3v1 genre code in repeated TCON: "(17)" -> "Rock"
+        let numeric_file = TestFile::new(
+            "mp3",
+            &[
+                tag_v23(
+                    &[
+                        frame(b"TIT2", 0, b"\0Track"),
+                        frame(b"TCON", 0, b"\0(17)"),
+                        tcon_techno.clone(),
+                    ]
+                    .concat(),
+                ),
+                audio.clone(),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            crate::audio::load_track(&numeric_file.0).unwrap().metadata.genre,
+            "Rock; Techno"
+        );
+
+        // 2. Repeated TCON "House" + "Techno"
+        let file = TestFile::new(
+            "mp3",
+            &[
+                tag_v23(
+                    &[
+                        frame(b"TIT2", 0, b"\0Old"),
+                        tcon_house.clone(),
+                        tcon_techno.clone(),
+                        priv_frame.clone(),
+                    ]
+                    .concat(),
+                ),
+                audio.clone(),
+            ]
+            .concat(),
+        );
+
+        let mut meta = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!(meta.genre, "House; Techno");
+
+        // Editing title alone leaves both TCON frames, PRIV, and audio byte-for-byte untouched
+        meta.title = "New".into();
+        save(&file.0, &meta, &[TagField::Title]).unwrap();
+        let after_title = file.bytes();
+        assert!(contains(&after_title, &[tcon_house.as_slice(), &tcon_techno].concat()));
+        assert!(contains(&after_title, &priv_frame));
+        assert!(after_title.ends_with(&audio));
+        assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.genre, "House; Techno");
+
+        // Adding "X" stores 3 values in the file while preserving PRIV and audio byte-for-byte
+        meta.genre = "House; Techno; X".into();
+        save(&file.0, &meta, &[TagField::Genre]).unwrap();
+        let after_genre = file.bytes();
+        assert!(contains(&after_genre, &priv_frame));
+        assert!(after_genre.ends_with(&audio));
+
+        let raw_tag = id3_raw::read_tag(&file.0, Container::Mp3).unwrap();
+        assert_eq!(raw_tag.text_values(b"TCON"), vec!["House", "Techno", "X"]);
+        assert_eq!(
+            crate::audio::load_track(&file.0).unwrap().metadata.genre,
+            "House; Techno; X"
+        );
+    }
+
+    #[test]
+    fn id3v2_without_core_fields_falls_back_to_id3v1_and_migrates_on_first_write() {
+        let pad = |s: &str, len: usize| -> Vec<u8> {
+            let mut v = s.as_bytes()[..s.len().min(len)].to_vec();
+            v.resize(len, 0);
+            v
+        };
+        let mut id3v1 = b"TAG".to_vec();
+        id3v1.extend(pad("V1 Title", 30));
+        id3v1.extend(pad("V1 Artist", 30));
+        id3v1.extend(pad("V1 Album", 30));
+        id3v1.extend(pad("1999", 4));
+        id3v1.extend(pad("V1 Comment", 28));
+        id3v1.extend([0, 5, 17]); // track 5, Rock
+        assert_eq!(id3v1.len(), 128);
+
+        let priv_frame = frame(b"PRIV", 0, b"TRAKTOR4\0keep-me");
+        let audio = mpeg_audio();
+        let file = TestFile::new(
+            "mp3",
+            &[tag_v23(&priv_frame), audio.clone(), id3v1.clone()].concat(),
+        );
+
+        let mut meta = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!(meta.title, "V1 Title");
+        assert_eq!(meta.artist, "V1 Artist");
+        assert_eq!(meta.album, "V1 Album");
+        assert_eq!(meta.year, "1999");
+        assert_eq!(meta.comment, "V1 Comment");
+        assert_eq!(meta.track_number, "5");
+        assert_eq!(meta.genre, "Rock");
+
+        // Edit title and explicitly clear album; other visible v1 fields migrate, cleared album stays empty
+        meta.title = "Edited Title".into();
+        meta.album = String::new();
+        save(&file.0, &meta, &[TagField::Title, TagField::Album]).unwrap();
+
+        let saved = file.bytes();
+        assert!(contains(&saved, &priv_frame), "PRIV frame must stay byte-for-byte");
+        assert!(
+            saved.ends_with(&[audio.as_slice(), &id3v1].concat()),
+            "MPEG audio and ID3v1 block must stay byte-for-byte"
+        );
+
+        let raw_tag = id3_raw::read_tag(&file.0, Container::Mp3).unwrap();
+        assert_eq!(raw_tag.text_values(b"TIT2"), vec!["Edited Title"]);
+        assert_eq!(raw_tag.text_values(b"TPE1"), vec!["V1 Artist"]);
+        assert!(raw_tag.text_values(b"TALB").is_empty());
+        assert_eq!(raw_tag.text_values(b"TYER"), vec!["1999"]);
+        assert_eq!(raw_tag.text_values(b"TCON"), vec!["Rock"]);
+        assert_eq!(raw_tag.text_values(b"TRCK"), vec!["5"]);
+
+        let reloaded = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!(reloaded.title, "Edited Title");
+        assert_eq!(reloaded.artist, "V1 Artist");
+        assert_eq!(reloaded.album, "");
+        assert_eq!(reloaded.year, "1999");
+        assert_eq!(reloaded.comment, "V1 Comment");
+        assert_eq!(reloaded.track_number, "5");
+        assert_eq!(reloaded.genre, "Rock");
     }
 }

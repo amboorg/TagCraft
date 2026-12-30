@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AudioWaveform,
@@ -62,6 +63,18 @@ import {
   TrackState,
   UpdateCheckResult,
 } from "./types";
+import {
+  applySaveOutcomes,
+  createFileOperationLock,
+  createImportQueue,
+  evaluateCloseGuard,
+  evaluatePostSaveAction,
+  extractOpenedFolders,
+  FileOperationKind,
+  mergeLookupPreservingUserEdits,
+  mergeOpenedFolders,
+  QueuedImportBatch,
+} from "./stateLogic";
 import appIconUrl from "./assets/app-icon.png";
 import { WaveformPlayerBar } from "./components/WaveformPlayerBar";
 import {
@@ -132,8 +145,15 @@ export default function App() {
 
   const [isAutoTagging, setIsAutoTagging] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, found: 0 });
-  const [isImporting, setIsImporting] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
+  const fileOpLockRef = useRef(createFileOperationLock());
+  const importQueueRef = useRef(createImportQueue(fileOpLockRef.current));
+  const [activeFileOp, setActiveFileOp] = useState<FileOperationKind | null>(null);
+  const isFileOpBusy = activeFileOp !== null;
+  const isImporting = activeFileOp === "importing";
+  const isSaving = activeFileOp === "saving";
+  const [openedFolders, setOpenedFolders] = useState<string[]>([]);
+  const [unsavedPrompt, setUnsavedPrompt] = useState<{ action: "close" | "clear"; count: number } | null>(null);
+  const [promptSaving, setPromptSaving] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [showInspector, setShowInspector] = useState(true);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
@@ -216,7 +236,20 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const optionsRef = useRef(options);
   optionsRef.current = options;
-  const batchInitialDraftsRef = useRef<Map<string, AudioMetadata>>(new Map());
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
+  const modifiedCountRef = useRef(0);
+
+  const tryBeginFileOp = useCallback((kind: FileOperationKind): boolean => {
+    if (!fileOpLockRef.current.tryAcquire(kind)) return false;
+    setActiveFileOp(kind);
+    return true;
+  }, []);
+
+  const endFileOp = useCallback((kind?: FileOperationKind) => {
+    fileOpLockRef.current.release(kind);
+    setActiveFileOp(fileOpLockRef.current.current());
+  }, []);
 
   const notify = useCallback((text: string, isError = false) => {
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -316,6 +349,7 @@ export default function App() {
     () => tracks.filter((t) => getModifiedFields(t.draft, t.original).size > 0).length,
     [tracks]
   );
+  modifiedCountRef.current = modifiedCount;
   const missingArtCount = useMemo(() => tracks.filter((t) => !t.draft.artwork).length, [tracks]);
   const notFoundCount = useMemo(() => tracks.filter((t) => t.status.kind === "notFound").length, [tracks]);
 
@@ -345,50 +379,74 @@ export default function App() {
 
   // Import helper
   const importPaths = useCallback(
-    async (paths: string[]) => {
+    async (paths: string[], explicitFolders: string[] = []) => {
       if (!paths.length) return;
-      setIsImporting(true);
+      const req = importQueueRef.current.request(paths, explicitFolders);
+      if (req.kind === "rejected") {
+        notify("Another file operation is already in progress", true);
+        return;
+      }
+      if (req.kind === "queued") {
+        await req.done;
+        return;
+      }
+      setActiveFileOp("importing");
       try {
-        const loaded = await invoke<LoadedTrack[]>("import_paths", { paths });
-        if (!loaded.length) {
-          notify("No supported audio files found", true);
-          return;
+        let batch: QueuedImportBatch | null = { paths, explicitFolders };
+        while (batch) {
+          try {
+            const loaded = await invoke<LoadedTrack[]>("import_paths", { paths: batch.paths });
+            const detectedFolders = extractOpenedFolders(
+              batch.paths,
+              loaded.map((item) => item.path),
+              batch.explicitFolders
+            );
+            if (detectedFolders.length > 0) {
+              setOpenedFolders((prev) => mergeOpenedFolders(prev, detectedFolders));
+            }
+            if (!loaded.length) {
+              notify("No supported audio files found", true);
+            } else {
+              setTracks((prev) => {
+                const existing = new Set(prev.map((t) => t.path.toLowerCase()));
+                const fresh: TrackState[] = loaded
+                  .filter((item) => !existing.has(item.path.toLowerCase()))
+                  .map((item) => ({
+                    id: item.id,
+                    path: item.path,
+                    fileName: item.fileName,
+                    fileBaseName: item.fileBaseName,
+                    parentFolder: item.parentFolder,
+                    format: item.format,
+                    properties: item.properties,
+                    original: item.metadata,
+                    draft: { ...item.metadata },
+                    status: { kind: "idle" },
+                    candidates: [],
+                    selectedCandidateId: null,
+                    lastSavedAt: null,
+                    saveError: null,
+                  }));
+                if (fresh.length === 0) {
+                  notify("These files are already in the list");
+                  return prev;
+                }
+                if (prev.length === 0) {
+                  setSelectedIds(new Set([fresh[0].id]));
+                  setLastClickedId(fresh[0].id);
+                }
+                notify(`Added tracks: ${fresh.length}`);
+                return [...prev, ...fresh];
+              });
+            }
+          } catch (e) {
+            notify(`Load error: ${String(e)}`, true);
+          }
+          batch = importQueueRef.current.drainNext();
         }
-        setTracks((prev) => {
-          const existing = new Set(prev.map((t) => t.path.toLowerCase()));
-          const fresh: TrackState[] = loaded
-            .filter((item) => !existing.has(item.path.toLowerCase()))
-            .map((item) => ({
-              id: item.id,
-              path: item.path,
-              fileName: item.fileName,
-              fileBaseName: item.fileBaseName,
-              parentFolder: item.parentFolder,
-              format: item.format,
-              properties: item.properties,
-              original: item.metadata,
-              draft: { ...item.metadata },
-              status: { kind: "idle" },
-              candidates: [],
-              selectedCandidateId: null,
-              lastSavedAt: null,
-              saveError: null,
-            }));
-          if (fresh.length === 0) {
-            notify("These files are already in the list");
-            return prev;
-          }
-          if (prev.length === 0) {
-            setSelectedIds(new Set([fresh[0].id]));
-            setLastClickedId(fresh[0].id);
-          }
-          notify(`Added tracks: ${fresh.length}`);
-          return [...prev, ...fresh];
-        });
-      } catch (e) {
-        notify(`Load error: ${String(e)}`, true);
       } finally {
-        setIsImporting(false);
+        importQueueRef.current.finish();
+        setActiveFileOp(fileOpLockRef.current.current());
       }
     },
     [notify]
@@ -396,6 +454,7 @@ export default function App() {
 
   // File & Folder Open Dialogs
   const pickFiles = useCallback(async () => {
+    if (fileOpLockRef.current.isBusy()) return;
     const res = await openDialog({
       multiple: true,
       directory: false,
@@ -412,12 +471,13 @@ export default function App() {
   }, [importPaths]);
 
   const pickFolder = useCallback(async () => {
+    if (fileOpLockRef.current.isBusy()) return;
     const res = await openDialog({
       multiple: false,
       directory: true,
       title: "Select music folder",
     });
-    if (typeof res === "string") await importPaths([res]);
+    if (typeof res === "string") await importPaths([res], [res]);
   }, [importPaths]);
 
   const pickArtworkFile = useCallback(
@@ -475,6 +535,17 @@ export default function App() {
         prev.map((t) => {
           if (t.id !== res.trackId) return t;
           if (res.bestCandidate && res.enrichedMetadata) {
+            const snap = t.lookupSnapshot;
+            const mergedResult = snap
+              ? mergeLookupPreservingUserEdits(
+                  snap.initial,
+                  snap.lastApplied,
+                  t.draft,
+                  res.enrichedMetadata,
+                  opts.overwriteExistingTags,
+                  opts.fetchArtwork
+                )
+              : null;
             return {
               ...t,
               candidates: res.allCandidates,
@@ -484,7 +555,13 @@ export default function App() {
                 confidence: res.bestCandidate.score,
                 source: res.bestCandidate.source,
               },
-              draft: mergeMetadata(t.draft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
+              draft: mergedResult
+                ? mergedResult.merged
+                : mergeMetadata(t.draft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
+              lookupSnapshot:
+                snap && mergedResult
+                  ? { initial: snap.initial, lastApplied: mergedResult.nextLastApplied }
+                  : t.lookupSnapshot,
             };
           }
           if (res.errorMessage) {
@@ -506,7 +583,17 @@ export default function App() {
             if (t.status.kind !== "matched") {
               newlyMatched = true;
             }
-            const baseDraft = batchInitialDraftsRef.current.get(t.id) ?? t.draft;
+            const snap = t.lookupSnapshot;
+            const mergedResult = snap
+              ? mergeLookupPreservingUserEdits(
+                  snap.initial,
+                  snap.lastApplied,
+                  t.draft,
+                  res.enrichedMetadata,
+                  opts.overwriteExistingTags,
+                  opts.fetchArtwork
+                )
+              : null;
             return {
               ...t,
               candidates: res.allCandidates,
@@ -516,7 +603,13 @@ export default function App() {
                 confidence: res.bestCandidate.score,
                 source: res.bestCandidate.source,
               },
-              draft: mergeMetadata(baseDraft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
+              draft: mergedResult
+                ? mergedResult.merged
+                : mergeMetadata(t.draft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
+              lookupSnapshot:
+                snap && mergedResult
+                  ? { initial: snap.initial, lastApplied: mergedResult.nextLastApplied }
+                  : t.lookupSnapshot,
             };
           }
           return { ...t, candidates: res.allCandidates };
@@ -540,12 +633,24 @@ export default function App() {
       });
     });
 
+    const unlistenClose = getCurrentWindow().onCloseRequested((event) => {
+      const decision = evaluateCloseGuard(modifiedCountRef.current, fileOpLockRef.current.current());
+      if (decision === "blockBusy") {
+        event.preventDefault();
+        notify("Wait for the current file operation to finish before closing", true);
+      } else if (decision === "promptUnsaved") {
+        event.preventDefault();
+        setUnsavedPrompt({ action: "close", count: modifiedCountRef.current });
+      }
+    });
+
     return () => {
       unlistenDrop.then((fn) => fn());
       unlistenStart.then((fn) => fn());
       unlistenComplete.then((fn) => fn());
       unlistenConsensus.then((fn) => fn());
       unlistenFinished.then((fn) => fn());
+      unlistenClose.then((fn) => fn());
     };
   }, [importPaths, notify]);
 
@@ -556,7 +661,14 @@ export default function App() {
       if (!targets.length) return;
       setIsAutoTagging(true);
       setProgress({ done: 0, total: targets.length, found: 0 });
-      batchInitialDraftsRef.current = new Map(targets.map((t) => [t.id, t.draft]));
+      const targetIdSet = new Set(targets.map((t) => t.id));
+      setTracks((prev) =>
+        prev.map((t) =>
+          targetIdSet.has(t.id)
+            ? { ...t, lookupSnapshot: { initial: { ...t.draft }, lastApplied: { ...t.draft } } }
+            : t
+        )
+      );
       const inputs = targets.map((t) => ({
         id: t.id,
         path: t.path,
@@ -698,50 +810,53 @@ export default function App() {
   }, []);
 
   // Save all modified tracks
-  const saveAll = useCallback(async () => {
-    const dirty = tracks.filter((t) => getModifiedFields(t.draft, t.original).size > 0);
+  const saveAll = useCallback(async (): Promise<{ ok: boolean; remainingModified: number }> => {
+    const currentTracks = tracksRef.current;
+    const dirty = currentTracks.filter((t) => getModifiedFields(t.draft, t.original).size > 0);
     if (!dirty.length) {
       notify("No unsaved changes");
-      return;
+      return { ok: true, remainingModified: 0 };
+    }
+    if (!tryBeginFileOp("saving")) {
+      notify("Another file operation is already in progress", true);
+      return { ok: false, remainingModified: modifiedCountRef.current };
     }
     if (playingId && dirty.some((d) => d.id === playingId)) {
       audioRef.current?.pause();
       setIsPlaying(false);
     }
-    setIsSaving(true);
+    const savedSnapshots = new Map<string, AudioMetadata>(
+      dirty.map((t) => [t.id, { ...t.draft }])
+    );
     try {
       const outcomes = await invoke<SaveTrackOutcome[]>("save_tracks", {
         inputs: dirty.map((t) => ({
           id: t.id,
           path: t.path,
-          metadata: t.draft,
+          metadata: savedSnapshots.get(t.id) ?? t.draft,
           modifiedFields: [...getModifiedFields(t.draft, t.original)],
         })),
       });
-      const map = new Map(outcomes.map((o) => [o.id, o]));
-      let saved = 0;
-      let failed = 0;
       const now = Date.now();
-      setTracks((prev) =>
-        prev.map((t) => {
-          const out = map.get(t.id);
-          if (!out) return t;
-          if (out.ok) {
-            saved++;
-            return { ...t, original: { ...t.draft }, saveError: null, lastSavedAt: now };
-          }
-          failed++;
-          return { ...t, saveError: out.error ?? "Save error" };
-        })
-      );
-      if (failed > 0) notify(`Saved: ${saved}, errors: ${failed}`, true);
-      else notify(`Saved tracks: ${saved}`);
+      const saved = outcomes.filter((o) => o.ok).length;
+      const failed = outcomes.length - saved;
+      const applied = applySaveOutcomes(tracksRef.current, outcomes, savedSnapshots, now);
+      tracksRef.current = applied.tracks;
+      modifiedCountRef.current = applied.remainingModifiedCount;
+      setTracks((prev) => applySaveOutcomes(prev, outcomes, savedSnapshots, now).tracks);
+      if (failed > 0) {
+        notify(`Saved: ${saved}, errors: ${failed}`, true);
+        return { ok: false, remainingModified: applied.remainingModifiedCount };
+      }
+      notify(`Saved tracks: ${saved}`);
+      return { ok: true, remainingModified: applied.remainingModifiedCount };
     } catch (e) {
       notify(`Save error: ${String(e)}`, true);
+      return { ok: false, remainingModified: modifiedCountRef.current };
     } finally {
-      setIsSaving(false);
+      endFileOp("saving");
     }
-  }, [tracks, playingId, notify]);
+  }, [playingId, notify, tryBeginFileOp, endFileOp]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -750,11 +865,13 @@ export default function App() {
       const editing = tag === "INPUT" || tag === "TEXTAREA";
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
-        saveAll();
+        if (!fileOpLockRef.current.isBusy()) saveAll();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
         e.preventDefault();
-        if (e.shiftKey) pickFolder();
-        else pickFiles();
+        if (!fileOpLockRef.current.isBusy()) {
+          if (e.shiftKey) pickFolder();
+          else pickFiles();
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !editing) {
         e.preventDefault();
         setSelectedIds(new Set(filteredTracks.map((t) => t.id)));
@@ -770,7 +887,7 @@ export default function App() {
         setShowFindReplaceModal(true);
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m" && tracks.length > 0) {
         e.preventDefault();
-        setShowOrganizeModal(true);
+        if (!fileOpLockRef.current.isBusy()) setShowOrganizeModal(true);
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e" && tracks.length > 0) {
         e.preventDefault();
         setShowExportModal(true);
@@ -1103,17 +1220,85 @@ export default function App() {
     notify(`Updated ${updates.size} tracks (${totalMatches} matches staged)`);
   };
 
+  const stopAndUnloadPlayer = useCallback(() => {
+    const el = audioRef.current;
+    if (el) {
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    }
+    setIsPlaying(false);
+    setPlayingId(null);
+    setCurrentTime(0);
+    setDuration(0);
+  }, []);
+
+  const performClearList = useCallback(() => {
+    if (isAutoTagging) {
+      invoke("cancel_batch_lookup").catch(() => {});
+    }
+    stopAndUnloadPlayer();
+    setTracks([]);
+    setSelectedIds(new Set());
+    setLastClickedId(null);
+    setOpenedFolders([]);
+  }, [isAutoTagging, stopAndUnloadPlayer]);
+
+  const requestClearList = useCallback(() => {
+    const decision = evaluateCloseGuard(modifiedCountRef.current, fileOpLockRef.current.current());
+    if (decision === "blockBusy") {
+      notify("Wait for the current file operation to finish first", true);
+      return;
+    }
+    if (decision === "promptUnsaved") {
+      setUnsavedPrompt({ action: "clear", count: modifiedCountRef.current });
+      return;
+    }
+    performClearList();
+  }, [notify, performClearList]);
+
+  const handleUnsavedDiscard = async () => {
+    if (!unsavedPrompt || promptSaving) return;
+    const action = unsavedPrompt.action;
+    setUnsavedPrompt(null);
+    if (action === "clear") {
+      performClearList();
+    } else {
+      await getCurrentWindow().destroy();
+    }
+  };
+
+  const handleUnsavedSave = async () => {
+    if (!unsavedPrompt || promptSaving) return;
+    const action = unsavedPrompt.action;
+    setPromptSaving(true);
+    const result = await saveAll();
+    setPromptSaving(false);
+    const decision = evaluatePostSaveAction(
+      result.ok,
+      result.remainingModified,
+      fileOpLockRef.current.current()
+    );
+    if (decision === "proceed") {
+      setUnsavedPrompt(null);
+      if (action === "clear") {
+        performClearList();
+      } else {
+        await getCurrentWindow().destroy();
+      }
+    } else if (decision === "reprompt") {
+      setUnsavedPrompt({ action, count: result.remainingModified });
+    } else if (decision === "blockBusy") {
+      setUnsavedPrompt(null);
+      notify("Wait for the current file operation to finish first", true);
+    } else {
+      setUnsavedPrompt(null);
+    }
+  };
+
   const handleBeforeOrganizeMove = (movingIds: Set<string>) => {
     if (playingId && movingIds.has(playingId)) {
-      const el = audioRef.current;
-      if (el) {
-        el.pause();
-        el.removeAttribute("src");
-        el.load();
-      }
-      setIsPlaying(false);
-      setPlayingId(null);
-      setCurrentTime(0);
+      stopAndUnloadPlayer();
     }
   };
 
@@ -1151,28 +1336,36 @@ export default function App() {
   };
 
   const applyRenameFiles = async () => {
-    const targets = renameOnlySelected && selectedIds.size > 0 ? selectedTracks : tracks;
-    const outcomes = await invoke<RenameTrackOutcome[]>("rename_tracks", {
-      inputs: targets.map((t) => ({
-        id: t.id,
-        path: t.path,
-        newFileName: buildProposedFileName(t, renameTemplate),
-      })),
-    });
-    const map = new Map(outcomes.map((o) => [o.id, o]));
-    let okCount = 0;
-    setTracks((prev) =>
-      prev.map((t) => {
-        const out = map.get(t.id);
-        if (!out || !out.ok) return t;
-        if (out.newFileName !== t.fileName) okCount++;
-        const dot = out.newFileName.lastIndexOf(".");
-        const base = dot >= 0 ? out.newFileName.slice(0, dot) : out.newFileName;
-        return { ...t, path: out.newPath, fileName: out.newFileName, fileBaseName: base };
-      })
-    );
-    setShowRenameModal(false);
-    notify(okCount > 0 ? `Renamed files: ${okCount}` : "Filenames already match the pattern");
+    if (!tryBeginFileOp("renaming")) {
+      notify("Another file operation is already in progress", true);
+      return;
+    }
+    try {
+      const targets = renameOnlySelected && selectedIds.size > 0 ? selectedTracks : tracks;
+      const outcomes = await invoke<RenameTrackOutcome[]>("rename_tracks", {
+        inputs: targets.map((t) => ({
+          id: t.id,
+          path: t.path,
+          newFileName: buildProposedFileName(t, renameTemplate),
+        })),
+      });
+      const map = new Map(outcomes.map((o) => [o.id, o]));
+      let okCount = 0;
+      setTracks((prev) =>
+        prev.map((t) => {
+          const out = map.get(t.id);
+          if (!out || !out.ok) return t;
+          if (out.newFileName !== t.fileName) okCount++;
+          const dot = out.newFileName.lastIndexOf(".");
+          const base = dot >= 0 ? out.newFileName.slice(0, dot) : out.newFileName;
+          return { ...t, path: out.newPath, fileName: out.newFileName, fileBaseName: base };
+        })
+      );
+      setShowRenameModal(false);
+      notify(okCount > 0 ? `Renamed files: ${okCount}` : "Filenames already match the pattern");
+    } finally {
+      endFileOp("renaming");
+    }
   };
 
   const pct = progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : 0;
@@ -1213,7 +1406,7 @@ export default function App() {
             <span>TagCraft</span>
           </div>
 
-          <button className="btn" onClick={pickFiles} title="Add files (Ctrl+O)">
+          <button className="btn" onClick={pickFiles} disabled={isFileOpBusy} title="Add files (Ctrl+O)">
             <Plus size={14} /> Add
           </button>
 
@@ -1232,11 +1425,11 @@ export default function App() {
                     <Replace size={14} /> <span style={{ flex: 1 }}>Find & Replace / Transform…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧F</span>
                   </button>
-                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowOrganizeModal(true); }}>
+                  <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); setShowOrganizeModal(true); }}>
                     <FolderInput size={14} /> <span style={{ flex: 1 }}>Organize / Move to Folders…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧M</span>
                   </button>
-                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowRenameModal(true); }}>
+                  <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); setShowRenameModal(true); }}>
                     <FolderOpen size={14} /> Rename Files from Tags…
                   </button>
                   <div className="menu-sep" />
@@ -1255,7 +1448,7 @@ export default function App() {
                   <button className="menu-item" disabled={modifiedCount === 0} onClick={() => { setShowToolsMenu(false); revertTracks(); }}>
                     <RotateCcw size={14} /> Revert All Changes
                   </button>
-                  <button className="menu-item danger" onClick={() => { setShowToolsMenu(false); setTracks([]); setSelectedIds(new Set()); }}>
+                  <button className="menu-item danger" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); requestClearList(); }}>
                     <Trash2 size={14} /> Clear List
                   </button>
                 </div>
@@ -1542,7 +1735,7 @@ export default function App() {
 
               <button
                 className={`btn ${modifiedCount > 0 ? "btn-success" : ""}`}
-                disabled={modifiedCount === 0 || isSaving}
+                disabled={modifiedCount === 0 || isFileOpBusy}
                 onClick={saveAll}
                 title="Save all changes (Ctrl+S)"
               >
@@ -1699,10 +1892,10 @@ export default function App() {
               </p>
             </div>
             <div style={{ display: "flex", gap: 10 }}>
-              <button className="btn btn-primary" onClick={pickFiles} style={{ padding: "8px 16px" }}>
+              <button className="btn btn-primary" disabled={isFileOpBusy} onClick={pickFiles} style={{ padding: "8px 16px" }}>
                 <Plus size={14} /> Add Files
               </button>
-              <button className="btn" onClick={pickFolder} style={{ padding: "8px 16px" }}>
+              <button className="btn" disabled={isFileOpBusy} onClick={pickFolder} style={{ padding: "8px 16px" }}>
                 <FolderOpen size={14} /> Open Folder
               </button>
             </div>
@@ -2165,6 +2358,10 @@ export default function App() {
         <OrganizeFilesModal
           tracks={tracks}
           selectedTracks={selectedTracks}
+          openedFolders={openedFolders}
+          isFileOpBusy={isFileOpBusy}
+          onBeginOrganize={() => tryBeginFileOp("organizing")}
+          onEndOrganize={() => endFileOp("organizing")}
           onBeforeMove={handleBeforeOrganizeMove}
           onExecuted={handleOrganizeExecuted}
           onClose={() => setShowOrganizeModal(false)}
@@ -2205,8 +2402,50 @@ export default function App() {
               ))}
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setShowRenameModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={applyRenameFiles}>Rename</button>
+              <button className="btn" onClick={() => setShowRenameModal(false)} disabled={isFileOpBusy}>Cancel</button>
+              <button className="btn btn-primary" onClick={applyRenameFiles} disabled={isFileOpBusy}>Rename</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Changes Confirmation Modal */}
+      {unsavedPrompt && (
+        <div className="modal-backdrop" onClick={() => { if (!promptSaving) setUnsavedPrompt(null); }}>
+          <div className="modal-card" style={{ width: 430, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>
+              {unsavedPrompt.action === "close"
+                ? "Save changes before closing?"
+                : "Save changes before clearing the list?"}
+            </div>
+            <div style={{ fontSize: 12.5, color: "var(--text-sec)", lineHeight: 1.45 }}>
+              You have unsaved tag changes in {unsavedPrompt.count}{" "}
+              {unsavedPrompt.count === 1 ? "track" : "tracks"}. If you discard them, those edits will be lost.
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+              <button
+                className="btn"
+                disabled={promptSaving}
+                onClick={() => setUnsavedPrompt(null)}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn"
+                style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
+                disabled={promptSaving}
+                onClick={handleUnsavedDiscard}
+              >
+                Discard
+              </button>
+              <button
+                className="btn btn-primary"
+                disabled={promptSaving}
+                onClick={handleUnsavedSave}
+              >
+                {promptSaving ? <Loader2 size={13} className="spin" /> : null}
+                Save
+              </button>
             </div>
           </div>
         </div>

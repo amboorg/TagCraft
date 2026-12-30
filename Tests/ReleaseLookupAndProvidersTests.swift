@@ -398,4 +398,45 @@ final class ReleaseLookupAndProvidersTests: XCTestCase {
         XCTAssertEqual(reparsed.label, "Warp Records")
         XCTAssertEqual(reparsed.catalogNumber, "WARP LP 101")
     }
+
+    // MARK: - 7. Stage 2b Audit Fixes (#9 Rate Limiters)
+
+    func testRateLimitersReserveSlotsBeforeSleepingForConcurrentCallers() async throws {
+        @Sendable func measureSpan(count: Int, wait: @Sendable @escaping () async throws -> Void) async throws -> [TimeInterval] {
+            let start = Date()
+            return try await withThrowingTaskGroup(of: TimeInterval.self) { group in
+                for _ in 0..<count {
+                    group.addTask {
+                        try await wait()
+                        return Date().timeIntervalSince(start)
+                    }
+                }
+                var times: [TimeInterval] = []
+                for try await t in group {
+                    times.append(t)
+                }
+                return times.sorted()
+            }
+        }
+
+        let acoustLimiter = AcoustIDRateLimiter()
+        let mbLimiter = MusicBrainzRateLimiter()
+        let discogsLimiter = DiscogsRateLimiter()
+
+        async let acoustTimes = measureSpan(count: 3) { try await acoustLimiter.waitTurn() }
+        async let mbTimes = measureSpan(count: 3) { try await mbLimiter.waitTurn() }
+        async let discogsTimes = measureSpan(count: 3) { try await discogsLimiter.waitTurn() }
+
+        let (at, mt, dt) = try await (acoustTimes, mbTimes, discogsTimes)
+
+        // 3 concurrent requests must reserve sequential slots: ~0, ~1*interval, ~2*interval
+        XCTAssertGreaterThanOrEqual(at[2] - at[1], 0.25, "AcoustID concurrent callers overlapped: \(at)")
+        XCTAssertGreaterThanOrEqual(at[2] - at[0], 0.60, "AcoustID total span too short: \(at)")
+
+        XCTAssertGreaterThanOrEqual(mt[2] - mt[1], 0.80, "MusicBrainz concurrent callers overlapped: \(mt)")
+        XCTAssertGreaterThanOrEqual(mt[2] - mt[0], 1.85, "MusicBrainz total span too short: \(mt)")
+
+        XCTAssertGreaterThanOrEqual(dt[2] - dt[1], 0.80, "Discogs concurrent callers overlapped: \(dt)")
+        XCTAssertGreaterThanOrEqual(dt[2] - dt[0], 1.85, "Discogs total span too short: \(dt)")
+    }
 }

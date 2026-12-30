@@ -7,19 +7,26 @@ public struct FilenameToTagsSheet: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    private struct PreviewKey: Equatable {
+        let pattern: String
+        let overwriteExisting: Bool
+        let useSelected: Bool
+    }
+
     @State private var pattern: String = "%track% - %artist% - %title%"
     @State private var overwriteExisting = false
     @State private var onlySelected = true
+    @State private var items: [FilenameParsePreviewItem] = []
+    @State private var previewedKey: PreviewKey? = nil
+    @State private var isPreviewComputing = false
+    @State private var previewTask: Task<Void, Never>? = nil
 
     public var body: some View {
         let hasSelection = !store.selectedIDs.isEmpty
         let useSelected = onlySelected && hasSelection
         let targets = useSelected ? store.selectedTracks : store.tracks
-        let items = FilenameTagPatternParser.preview(
-            tracks: targets,
-            pattern: pattern,
-            overwriteExisting: overwriteExisting
-        )
+        let currentKey = PreviewKey(pattern: pattern, overwriteExisting: overwriteExisting, useSelected: useSelected)
+        let isPreviewCurrent = !isPreviewComputing && previewedKey == currentKey
         let matchedCount = items.filter(\.matched).count
         let actionableCount = items.filter(\.hasApplicableChanges).count
 
@@ -98,6 +105,10 @@ public struct FilenameToTagsSheet: View {
 
                 Spacer()
 
+                if isPreviewComputing {
+                    ProgressView().controlSize(.small)
+                }
+
                 Text(String(localized: "Matched \(matchedCount)/\(targets.count) · \(actionableCount) to update", comment: "Live parse match summary"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(matchedCount > 0 ? TC.accent : .secondary)
@@ -167,17 +178,52 @@ public struct FilenameToTagsSheet: View {
                 Button(String(localized: "Cancel", comment: "Button to dismiss sheet without applying")) { dismiss() }
                     .buttonStyle(PillButtonStyle(prominent: false))
                 Button(String(localized: "Stage Changes (\(actionableCount))", comment: "Primary button to stage parsed tags")) {
+                    guard isPreviewCurrent else { return }
                     store.applyFilenameTagPattern(pattern, overwrite: overwriteExisting, onlySelected: useSelected)
                     dismiss()
                 }
                 .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
-                .disabled(actionableCount == 0)
+                .disabled(!isPreviewCurrent || actionableCount == 0)
             }
         }
         .padding(18)
         .frame(minWidth: 680)
         .onAppear {
             onlySelected = !store.selectedIDs.isEmpty
+            schedulePreview(debounce: false)
+        }
+        .onChange(of: currentKey) { _, _ in
+            schedulePreview(debounce: true)
+        }
+        .onDisappear {
+            previewTask?.cancel()
+        }
+    }
+
+    private func schedulePreview(debounce: Bool) {
+        previewTask?.cancel()
+        let hasSelection = !store.selectedIDs.isEmpty
+        let useSelected = onlySelected && hasSelection
+        let targets = useSelected ? store.selectedTracks : store.tracks
+        let key = PreviewKey(pattern: pattern, overwriteExisting: overwriteExisting, useSelected: useSelected)
+        isPreviewComputing = true
+
+        previewTask = Task {
+            if debounce {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let computed = await Task.detached(priority: .userInitiated) {
+                FilenameTagPatternParser.preview(
+                    tracks: targets,
+                    pattern: key.pattern,
+                    overwriteExisting: key.overwriteExisting
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            items = computed
+            previewedKey = key
+            isPreviewComputing = false
         }
     }
 }
@@ -188,14 +234,30 @@ public struct FindReplaceSheet: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    private struct PreviewKey: Equatable {
+        let options: BatchFindReplaceOptions
+        let useSelected: Bool
+    }
+
     @State private var options = BatchFindReplaceOptions()
     @State private var onlySelected = true
+    @State private var preview = BatchFindReplacePreview(regexError: nil, totalMatches: 0, affectedTracks: [])
+    @State private var previewedOptions: BatchFindReplaceOptions? = nil
+    @State private var previewedUseSelected: Bool? = nil
+    @State private var isPreviewComputing = false
+    @State private var previewTask: Task<Void, Never>? = nil
 
     public var body: some View {
         let hasSelection = !store.selectedIDs.isEmpty
         let useSelected = onlySelected && hasSelection
         let targets = useSelected ? store.selectedTracks : store.tracks
-        let preview = BatchFindReplaceEngine.preview(tracks: targets, options: options)
+        let currentKey = PreviewKey(options: options, useSelected: useSelected)
+        let canStage = BatchFindReplaceEngine.canStagePreview(
+            currentOptions: options,
+            previewOptions: previewedOptions,
+            preview: preview,
+            isComputing: isPreviewComputing
+        ) && previewedUseSelected == useSelected
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -267,7 +329,7 @@ public struct FindReplaceSheet: View {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(TC.danger)
-                    Text(String(localized: "Invalid regex: \(regexErr)", comment: "Inline validation error for invalid regular expression"))
+                    Text(String(localized: "Regex error: \(regexErr)", comment: "Inline validation or timeout error for regular expression"))
                         .font(.system(size: 11.5))
                         .foregroundStyle(TC.danger)
                         .lineLimit(2)
@@ -314,6 +376,9 @@ public struct FindReplaceSheet: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if isPreviewComputing {
+                    ProgressView().controlSize(.small)
+                }
                 Text(String(localized: "\(preview.totalMatches) matches · \(preview.affectedTracks.count) of \(targets.count) tracks affected", comment: "Summary counter in Find & Replace sheet"))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(preview.affectedTracks.isEmpty ? Color.secondary : TC.accent)
@@ -379,17 +444,49 @@ public struct FindReplaceSheet: View {
                 Button(String(localized: "Cancel", comment: "Button to dismiss sheet without applying")) { dismiss() }
                     .buttonStyle(PillButtonStyle(prominent: false))
                 Button(String(localized: "Stage Changes (\(preview.affectedTracks.count))", comment: "Primary button to apply Find & Replace to staged diff")) {
-                    store.applyBatchFindReplace(options, onlySelected: useSelected)
+                    guard canStage else { return }
+                    store.applyBatchFindReplace(options, onlySelected: useSelected, precomputed: preview)
                     dismiss()
                 }
                 .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
-                .disabled(preview.regexError != nil || preview.affectedTracks.isEmpty)
+                .disabled(!canStage)
             }
         }
         .padding(18)
         .frame(minWidth: 700)
         .onAppear {
             onlySelected = !store.selectedIDs.isEmpty
+            schedulePreview(debounce: false)
+        }
+        .onChange(of: currentKey) { _, _ in
+            schedulePreview(debounce: true)
+        }
+        .onDisappear {
+            previewTask?.cancel()
+        }
+    }
+
+    private func schedulePreview(debounce: Bool) {
+        previewTask?.cancel()
+        let hasSelection = !store.selectedIDs.isEmpty
+        let useSelected = onlySelected && hasSelection
+        let targets = useSelected ? store.selectedTracks : store.tracks
+        let snapshotOptions = options
+        isPreviewComputing = true
+
+        previewTask = Task {
+            if debounce {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let computed = await Task.detached(priority: .userInitiated) {
+                BatchFindReplaceEngine.preview(tracks: targets, options: snapshotOptions)
+            }.value
+            guard !Task.isCancelled else { return }
+            preview = computed
+            previewedOptions = snapshotOptions
+            previewedUseSelected = useSelected
+            isPreviewComputing = false
         }
     }
 }
@@ -400,26 +497,34 @@ public struct OrganizeFilesSheet: View {
     @Bindable var store: AppStore
     @Environment(\.dismiss) private var dismiss
 
+    private struct PreviewKey: Equatable {
+        let destinationRoot: URL?
+        let template: String
+        let collisionPolicy: CollisionPolicy
+        let useSelected: Bool
+    }
+
     @State private var destinationRoot: URL? = nil
     @State private var template: String = "%albumartist%/%year% - %album%/%track% - %title%"
     @State private var mode: OrganizeMode = .move
     @State private var collisionPolicy: CollisionPolicy = .suffix
     @State private var removeEmptySourceFolders = false
     @State private var onlySelected = true
+    @State private var previewItems: [OrganizePreviewItem] = []
+    @State private var previewedKey: PreviewKey? = nil
+    @State private var isPreviewComputing = false
+    @State private var previewTask: Task<Void, Never>? = nil
 
     public var body: some View {
         let hasSelection = !store.selectedIDs.isEmpty
         let useSelected = onlySelected && hasSelection
-        let targets = useSelected ? store.selectedTracks : store.tracks
-        let previewItems: [OrganizePreviewItem] = {
-            guard let root = destinationRoot else { return [] }
-            return FileOrganizerEngine.preview(
-                tracks: targets,
-                destinationRoot: root,
-                template: template,
-                collisionPolicy: collisionPolicy
-            )
-        }()
+        let currentKey = PreviewKey(
+            destinationRoot: destinationRoot,
+            template: template,
+            collisionPolicy: collisionPolicy,
+            useSelected: useSelected
+        )
+        let isPreviewCurrent = !isPreviewComputing && previewedKey == currentKey
         let actionableCount = previewItems.filter { $0.status == .ready || $0.status == .collisionSuffix }.count
         let collisionCount = previewItems.filter { $0.status == .collisionSuffix || $0.status == .collisionSkip }.count
 
@@ -523,6 +628,9 @@ public struct OrganizeFilesSheet: View {
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if isPreviewComputing {
+                    ProgressView().controlSize(.small)
+                }
                 if destinationRoot != nil {
                     Text(String(localized: "\(actionableCount) to \(mode.rawValue) · \(collisionCount) collisions", comment: "Summary counter in Organize Files sheet"))
                         .font(.system(size: 11.5, weight: .semibold))
@@ -585,7 +693,7 @@ public struct OrganizeFilesSheet: View {
                     }
                 }
                 .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
-                .disabled(destinationRoot == nil || actionableCount == 0)
+                .disabled(destinationRoot == nil || !isPreviewCurrent || actionableCount == 0 || store.isFileOperationInProgress)
             }
         }
         .padding(18)
@@ -596,6 +704,52 @@ public struct OrganizeFilesSheet: View {
                 let firstURL = (store.selectedTracks.first ?? store.tracks.first)?.url
                 destinationRoot = firstURL?.deletingLastPathComponent()
             }
+            schedulePreview(debounce: false)
+        }
+        .onChange(of: currentKey) { _, _ in
+            schedulePreview(debounce: true)
+        }
+        .onDisappear {
+            previewTask?.cancel()
+        }
+    }
+
+    private func schedulePreview(debounce: Bool) {
+        previewTask?.cancel()
+        let hasSelection = !store.selectedIDs.isEmpty
+        let useSelected = onlySelected && hasSelection
+        let key = PreviewKey(
+            destinationRoot: destinationRoot,
+            template: template,
+            collisionPolicy: collisionPolicy,
+            useSelected: useSelected
+        )
+        guard let root = key.destinationRoot else {
+            previewItems = []
+            previewedKey = key
+            isPreviewComputing = false
+            return
+        }
+        let targets = useSelected ? store.selectedTracks : store.tracks
+        isPreviewComputing = true
+
+        previewTask = Task {
+            if debounce {
+                try? await Task.sleep(nanoseconds: 180_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            let computed = await Task.detached(priority: .userInitiated) {
+                FileOrganizerEngine.preview(
+                    tracks: targets,
+                    destinationRoot: root,
+                    template: key.template,
+                    collisionPolicy: key.collisionPolicy
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            previewItems = computed
+            previewedKey = key
+            isPreviewComputing = false
         }
     }
 
@@ -837,6 +991,7 @@ public struct RenameFilesSheet: View {
                     dismiss()
                 }
                 .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
+                .disabled(store.isFileOperationInProgress)
             }
         }
         .padding(18)

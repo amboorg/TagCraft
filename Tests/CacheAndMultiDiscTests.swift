@@ -74,6 +74,91 @@ final class CacheAndMultiDiscTests: XCTestCase {
         XCTAssertEqual(afterClear.entryCount, 0)
     }
 
+    func testCacheKeyVersionPrefixIgnoresLegacyUnversionedEntries() async {
+        let cache = LookupCache(directory: tempDir, ttl: 3600, maxEntries: 50)
+        let legacyKey = "deezer|track-search|daft punk|10"
+        let currentKey = LookupCache.makeKey(provider: "deezer", kind: "track-search", parts: ["daft punk", "10"])
+
+        XCTAssertTrue(currentKey.hasPrefix("v2|"), "Cache key must carry v2 version prefix: \(currentKey)")
+        XCTAssertNotEqual(currentKey, legacyKey)
+
+        // An error cached under the legacy v1 key must never be returned for a v2 lookup
+        let quotaError = Data(#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.utf8)
+        await cache.set(key: legacyKey, payload: quotaError)
+        let hit = await cache.get(key: currentKey)
+        XCTAssertNil(hit)
+    }
+
+    func testFetchCachedJSONCachesOnlyValid2xxNonErrorParsedPayloads() async {
+        struct SampleResp: Decodable, Equatable {
+            let data: [String]
+        }
+
+        let cache = LookupCache(directory: tempDir, ttl: 3600, maxEntries: 50)
+        let key = LookupCache.makeKey(provider: "deezer", kind: "track-search", parts: ["quota-test"])
+
+        // 1. Non-2xx HTTP status must not be cached
+        let r500: SampleResp? = await OnlineProviders.fetchCachedJSON(
+            key: key,
+            cache: cache,
+            decode: { try JSONDecoder().decode(SampleResp.self, from: $0) },
+            fetch: { (Data(#"{"data":["x"]}"#.utf8), 500) }
+        )
+        XCTAssertNil(r500)
+        let c1 = await cache.get(key: key)
+        XCTAssertNil(c1)
+
+        // 2. HTTP 200 Deezer quota error JSON must not be cached
+        let quota = Data(#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#.utf8)
+        XCTAssertTrue(OnlineProviders.hasAPIError(quota))
+        let rQuota: SampleResp? = await OnlineProviders.fetchCachedJSON(
+            key: key,
+            cache: cache,
+            decode: { try JSONDecoder().decode(SampleResp.self, from: $0) },
+            fetch: { (quota, 200) }
+        )
+        XCTAssertNil(rQuota)
+        let c2 = await cache.get(key: key)
+        XCTAssertNil(c2)
+
+        // 3. HTTP 200 unparseable / wrong-schema JSON must not be cached
+        let rBad: SampleResp? = await OnlineProviders.fetchCachedJSON(
+            key: key,
+            cache: cache,
+            decode: { try JSONDecoder().decode(SampleResp.self, from: $0) },
+            fetch: { (Data(#"{"unexpected":true}"#.utf8), 200) }
+        )
+        XCTAssertNil(rBad)
+        let c3 = await cache.get(key: key)
+        XCTAssertNil(c3)
+
+        // 4. Valid HTTP 200 parsed JSON must be cached and reused without re-fetching
+        var fetchCalls = 0
+        let rOk: SampleResp? = await OnlineProviders.fetchCachedJSON(
+            key: key,
+            cache: cache,
+            decode: { try JSONDecoder().decode(SampleResp.self, from: $0) },
+            fetch: {
+                fetchCalls += 1
+                return (Data(#"{"data":["One More Time"]}"#.utf8), 200)
+            }
+        )
+        XCTAssertEqual(rOk, SampleResp(data: ["One More Time"]))
+        XCTAssertEqual(fetchCalls, 1)
+
+        let rCached: SampleResp? = await OnlineProviders.fetchCachedJSON(
+            key: key,
+            cache: cache,
+            decode: { try JSONDecoder().decode(SampleResp.self, from: $0) },
+            fetch: {
+                fetchCalls += 1
+                return nil
+            }
+        )
+        XCTAssertEqual(rCached, SampleResp(data: ["One More Time"]))
+        XCTAssertEqual(fetchCalls, 1, "Second call must hit cache without re-fetching")
+    }
+
     func testLookupCacheTTLExpirationAndLRUEviction() async {
         let cache = LookupCache(directory: tempDir, ttl: 100, maxEntries: 2)
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)

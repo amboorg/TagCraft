@@ -3,10 +3,11 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use once_cell::sync::Lazy;
-use regex::{NoExpand, Regex, RegexBuilder};
+use regex::{Captures, NoExpand, Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
 use crate::audio;
+use crate::file_ops;
 use crate::models::{AudioMetadata, AudioProperties, TagField};
 
 // MARK: - Field Helpers
@@ -484,6 +485,12 @@ pub struct BatchFindReplacePreview {
 }
 
 static MULTI_SPACE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+static COMBINING_MARK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\p{M}$").unwrap());
+
+/// Accent stored as a separate character (decomposed Unicode, common in macOS file names)
+fn is_combining_mark(ch: char) -> bool {
+    !ch.is_ascii() && COMBINING_MARK_RE.is_match(ch.encode_utf8(&mut [0; 4]))
+}
 
 pub fn to_title_case(input: &str) -> String {
     let chars: Vec<char> = input.chars().collect();
@@ -495,8 +502,13 @@ pub fn to_title_case(input: &str) -> String {
 
     for i in 0..chars.len() {
         let ch = chars[i];
-        if ch.is_alphabetic() {
-            if start_of_word {
+        if is_combining_mark(ch) {
+            out.push(ch);
+        } else if ch.is_alphabetic() {
+            if i > 0 && chars[i - 1].is_numeric() {
+                // "2nd", "80s" and "2Pac" are all right as they are
+                out.push(ch);
+            } else if start_of_word {
                 for u in ch.to_uppercase() {
                     out.push(u);
                 }
@@ -509,7 +521,7 @@ pub fn to_title_case(input: &str) -> String {
         } else if (ch == '\'' || ch == '\u{2019}')
             && i > 0
             && i + 1 < chars.len()
-            && chars[i - 1].is_alphabetic()
+            && (chars[i - 1].is_alphabetic() || is_combining_mark(chars[i - 1]))
             && chars[i + 1].is_alphabetic()
         {
             out.push(ch);
@@ -610,6 +622,45 @@ fn compile_find_regex(options: &BatchFindReplaceOptions) -> Result<Option<Regex>
         .map_err(|e| e.to_string())
 }
 
+/// Expands `$0`, `$1`, `${1}` and `\$` the same way as the macOS version. The longest number that is
+/// an existing group counts, so with one group `$100` is group 1 followed by "00". A `$` that does
+/// not name a group stays as typed.
+pub fn expand_template(template: &str, captures: &Captures) -> String {
+    let chars: Vec<char> = template.chars().collect();
+    let digit = |i: usize| chars.get(i).and_then(|c| c.to_digit(10)).map(|d| d as usize);
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\\' && i + 1 < chars.len() {
+            out.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
+        if chars[i] == '$' {
+            let braced = chars.get(i + 1) == Some(&'{');
+            let mut end = i + 1 + usize::from(braced);
+            let mut group = None;
+            while let Some(d) = digit(end) {
+                let next = group.unwrap_or(0) * 10 + d;
+                if next >= captures.len() {
+                    break;
+                }
+                group = Some(next);
+                end += 1;
+            }
+            let closed = !braced || chars.get(end) == Some(&'}');
+            if let (Some(group), true) = (group, closed) {
+                out.push_str(captures.get(group).map_or("", |m| m.as_str()));
+                i = end + usize::from(braced);
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 pub fn preview_batch_find_replace(
     tracks: &[BatchTextTrackInput],
     options: &BatchFindReplaceOptions,
@@ -639,7 +690,8 @@ pub fn preview_batch_find_replace(
                 let count = re.find_iter(&current).count();
                 if count > 0 {
                     let replaced = if options.use_regex {
-                        re.replace_all(&current, options.replace.as_str()).into_owned()
+                        re.replace_all(&current, |c: &Captures| expand_template(&options.replace, c))
+                            .into_owned()
                     } else {
                         re.replace_all(&current, NoExpand(options.replace.as_str()))
                             .into_owned()
@@ -743,6 +795,9 @@ pub struct OrganizeRequest {
     pub mode: OrganizeMode,
     pub collision_policy: CollisionPolicy,
     pub remove_empty_source_folders: bool,
+    /// Folders the user opened: they are never removed
+    #[serde(default)]
+    pub opened_folders: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -850,10 +905,26 @@ pub fn sanitize_path_component(raw: &str) -> String {
         return String::new();
     }
 
-    if is_windows_reserved_name(&cleaned) {
-        cleaned.push('_');
+    escape_reserved_name(&cleaned)
+}
+
+/// Windows reserves these names with any extension: `CON.live` is as unusable as `CON`
+fn escape_reserved_name(name: &str) -> String {
+    let stem = name.split('.').next().unwrap_or_default();
+    if is_windows_reserved_name(stem.trim_end()) {
+        format!("{stem}_{}", &name[stem.len()..])
+    } else {
+        name.to_string()
     }
-    cleaned
+}
+
+/// Last check of a complete file name for "Rename Files from Tags"
+pub fn safe_file_name(name: &str) -> String {
+    let single_line: String = name
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '/' | '\\') { ' ' } else { c })
+        .collect();
+    escape_reserved_name(single_line.trim())
 }
 
 fn organize_token_value(token: &str, track: &OrganizeTrackInput) -> String {
@@ -1044,7 +1115,9 @@ pub fn preview_organize_files(
         }
 
         let initial_key = path_key(&dest_path);
-        if initial_key == src_key {
+        let is_case_rename = dest_path.file_name() != src_path.file_name()
+            && file_ops::is_case_rename(&src_path, &dest_path);
+        if initial_key == src_key && !is_case_rename {
             claimed.insert(initial_key);
             items.push(OrganizePreviewItem {
                 id: track.id.clone(),
@@ -1057,7 +1130,7 @@ pub fn preview_organize_files(
             continue;
         }
 
-        let collides_disk = dest_path.exists();
+        let collides_disk = dest_path.exists() && !is_case_rename;
         let collides_batch = claimed.contains(&initial_key);
 
         if collides_disk || collides_batch {
@@ -1083,6 +1156,7 @@ pub fn preview_organize_files(
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_default();
                     let mut suffix = 2usize;
+                    let mut keeps_name;
                     let resolved_dest = loop {
                         let candidate_name = if ext.is_empty() {
                             format!("{} ({})", stem, suffix)
@@ -1091,8 +1165,9 @@ pub fn preview_organize_files(
                         };
                         let candidate = normalize_lexical(&parent.join(candidate_name));
                         let cand_key = path_key(&candidate);
-                        if cand_key == src_key || (!claimed.contains(&cand_key) && !candidate.exists())
-                        {
+                        // The file already has the suffix from an earlier run
+                        keeps_name = cand_key == src_key;
+                        if keeps_name || (!claimed.contains(&cand_key) && !candidate.exists()) {
                             claimed.insert(cand_key);
                             break candidate;
                         }
@@ -1111,7 +1186,7 @@ pub fn preview_organize_files(
                         source_path: track.path.clone(),
                         destination_path: resolved_dest.to_string_lossy().to_string(),
                         relative_destination: updated_rel.join("/"),
-                        status: "collisionSuffix".into(),
+                        status: if keeps_name { "unchanged" } else { "collisionSuffix" }.into(),
                         error: None,
                     });
                 }
@@ -1161,8 +1236,16 @@ pub fn execute_organize_files(request: &OrganizeRequest) -> OrganizeExecutionSum
             continue;
         }
 
+        let is_case_rename = file_ops::is_case_rename(src, dest);
+        if is_case_rename && request.mode == OrganizeMode::Copy {
+            // Copying a file onto itself would destroy it
+            skipped += 1;
+            outcomes.push(make_outcome(&item, src, true, false, None));
+            continue;
+        }
+
         // Runtime guard: never silently overwrite an existing file
-        if dest.exists() {
+        if dest.exists() && !is_case_rename {
             if request.collision_policy == CollisionPolicy::Skip {
                 skipped += 1;
                 let mut skipped_item = item.clone();
@@ -1187,17 +1270,13 @@ pub fn execute_organize_files(request: &OrganizeRequest) -> OrganizeExecutionSum
             }
             match request.mode {
                 OrganizeMode::Move => {
-                    if fs::rename(src, dest).is_err() {
-                        // Cross-drive / cross-volume fallback
-                        fs::copy(src, dest).map_err(|e| e.to_string())?;
-                        fs::remove_file(src).map_err(|e| e.to_string())?;
-                    }
+                    file_ops::move_file(src, dest).map_err(|e| e.to_string())?;
                     if let Some(parent) = src.parent() {
                         source_parents.insert(normalize_lexical(parent));
                     }
                 }
                 OrganizeMode::Copy => {
-                    fs::copy(src, dest).map_err(|e| e.to_string())?;
+                    file_ops::copy_file(src, dest).map_err(|e| e.to_string())?;
                 }
             }
             Ok(())
@@ -1217,7 +1296,8 @@ pub fn execute_organize_files(request: &OrganizeRequest) -> OrganizeExecutionSum
 
     let removed_empty_folders =
         if request.mode == OrganizeMode::Move && request.remove_empty_source_folders {
-            prune_empty_directories(&source_parents, Path::new(&request.destination_root))
+            let opened: Vec<PathBuf> = request.opened_folders.iter().map(PathBuf::from).collect();
+            prune_empty_directories(&source_parents, Path::new(&request.destination_root), &opened)
         } else {
             0
         };
@@ -1266,43 +1346,37 @@ fn make_outcome(
     }
 }
 
-pub fn prune_empty_directories(directories: &HashSet<PathBuf>, protected_root: &Path) -> usize {
-    let protected_key = path_key(protected_root);
-    let mut sorted: Vec<PathBuf> = directories.iter().cloned().collect();
-    sorted.sort_by(|a, b| b.components().count().cmp(&a.components().count()));
+/// Removes source folders without user files. Inside a folder that the user opened, parents that
+/// became empty go too; the opened folder itself, everything above it and the destination stay.
+pub fn prune_empty_directories(
+    directories: &HashSet<PathBuf>,
+    destination_root: &Path,
+    opened_folders: &[PathBuf],
+) -> usize {
+    let mut protected: HashSet<String> = opened_folders.iter().map(|p| path_key(p)).collect();
+    protected.insert(path_key(destination_root));
+    let mut sorted: Vec<&PathBuf> = directories.iter().collect();
+    sorted.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
 
-    let mut visited: HashSet<String> = HashSet::new();
     let mut removed = 0usize;
-
     for start_dir in sorted {
-        let mut current = normalize_lexical(&start_dir);
-        while current.components().count() > 1 {
-            let key = path_key(&current);
-            if key == protected_key || visited.contains(&key) {
+        let start_dir = normalize_lexical(start_dir);
+        let is_inside_opened = opened_folders.iter().any(|root| {
+            Path::new(&path_key(&start_dir)).starts_with(path_key(root))
+        });
+        for folder in start_dir.ancestors() {
+            if folder.parent().is_none()
+                || protected.contains(&path_key(folder))
+                || !file_ops::remove_empty_folder(folder)
+            {
                 break;
             }
-            visited.insert(key);
-
-            let is_empty = match fs::read_dir(&current) {
-                Ok(mut entries) => entries.next().is_none(),
-                Err(_) => false,
-            };
-            if !is_empty {
-                break;
-            }
-
-            if fs::remove_dir(&current).is_ok() {
-                removed += 1;
-                match current.parent() {
-                    Some(p) => current = normalize_lexical(p),
-                    None => break,
-                }
-            } else {
+            removed += 1;
+            if !is_inside_opened {
                 break;
             }
         }
     }
-
     removed
 }
 
@@ -1333,6 +1407,17 @@ pub fn escape_csv_field(field: &str) -> String {
     } else {
         field.to_string()
     }
+}
+
+/// File content of an export. Excel needs the BOM to recognise UTF-8.
+pub fn export_file_content(tracks: &[ExportTrackInput], format: TracklistExportFormat) -> String {
+    let bom = if format == TracklistExportFormat::Csv { "\u{FEFF}" } else { "" };
+    format!("{bom}{}", export_tracklist(tracks, format))
+}
+
+/// M3U8 and TXT hold one entry per line, so a line break inside a tag must not start a new one
+fn single_line(text: &str) -> String {
+    text.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 fn format_duration_mmss(duration: f64) -> String {
@@ -1456,7 +1541,7 @@ pub fn export_m3u8(tracks: &[ExportTrackInput]) -> String {
         } else {
             format!("{} - {}", artist, title)
         };
-        lines.push(format!("#EXTINF:{},{}", secs, label));
+        lines.push(format!("#EXTINF:{},{}", secs, single_line(&label)));
         lines.push(track.path.clone());
     }
     format!("{}\n", lines.join("\n"))
@@ -1477,9 +1562,9 @@ pub fn export_txt(tracks: &[ExportTrackInput]) -> String {
             title_raw
         };
         if artist.is_empty() {
-            lines.push(format!("{}. {}", num, title));
+            lines.push(format!("{}. {}", num, single_line(title)));
         } else {
-            lines.push(format!("{}. {} - {}", num, artist, title));
+            lines.push(format!("{}. {} - {}", num, single_line(artist), single_line(title)));
         }
     }
     if lines.is_empty() {
@@ -1787,6 +1872,7 @@ mod tests {
             mode: OrganizeMode::Move,
             collision_policy: CollisionPolicy::Suffix,
             remove_empty_source_folders: true,
+            opened_folders: vec![],
         });
         assert_eq!(summary.succeeded_count, 3);
         assert_eq!(summary.failed_count, 0);
@@ -1876,5 +1962,95 @@ mod tests {
         let txt_lines: Vec<&str> = txt.lines().collect();
         assert_eq!(txt_lines[0], "01. Daft Punk - Hello, \"World\"");
         assert_eq!(txt_lines[1], "02. Nightcall");
+    }
+
+    fn organize(files: &[&Path], titles: &[&str], root: &Path, opened: Vec<String>) -> OrganizeExecutionSummary {
+        let tracks = files
+            .iter()
+            .zip(titles)
+            .map(|(file, title)| OrganizeTrackInput {
+                id: title.to_string(),
+                path: file.to_string_lossy().into(),
+                file_base_name: file.file_stem().unwrap().to_string_lossy().into(),
+                current: meta(title, "", ""),
+            })
+            .collect();
+        execute_organize_files(&OrganizeRequest {
+            tracks,
+            destination_root: root.to_string_lossy().into(),
+            template: "%title%".into(),
+            mode: OrganizeMode::Move,
+            collision_policy: CollisionPolicy::Suffix,
+            remove_empty_source_folders: true,
+            opened_folders: opened,
+        })
+    }
+
+    #[test]
+    fn organize_handles_case_rename_rerun_and_opened_folder() {
+        let base = std::env::temp_dir().join(format!("tagcraft-v142-{}", uuid::Uuid::new_v4()));
+        let make = |name: &str| {
+            let path = base.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, name).unwrap();
+            path
+        };
+        let names = |folder: &str| -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(base.join(folder))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into())
+                .collect();
+            names.sort();
+            names
+        };
+
+        let track = make("case/track.flac");
+        let summary = organize(&[&track], &["Track"], &base.join("case"), vec![]);
+        assert_eq!(summary.failed_count, 0);
+        assert_eq!(names("case"), ["Track.flac"]);
+
+        let (a, b) = (make("again/Song.flac"), make("again/Song (2).flac"));
+        let summary = organize(&[&a, &b], &["Song", "Song"], &base.join("again"), vec![]);
+        assert_eq!((summary.failed_count, summary.skipped_count), (0, 2));
+        assert_eq!(names("again"), ["Song (2).flac", "Song.flac"]);
+
+        let deep = make("opened/Artist/Album/x.flac");
+        let opened = vec![base.join("opened").to_string_lossy().into()];
+        assert_eq!(organize(&[&deep], &["x"], &base.join("dest"), opened).removed_empty_folders, 2);
+        assert!(base.join("opened").exists());
+
+        // Without an opened folder only the folder of the file itself goes
+        let single = make("parent/folder/y.flac");
+        assert_eq!(organize(&[&single], &["y"], &base.join("dest"), vec![]).removed_empty_folders, 1);
+        assert!(base.join("parent").exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn regex_template_names_case_and_export_details() {
+        for (find, text, template, expected) in [
+            (r"(\d+)", "12 x", "$1abc", "12abc x"),
+            (r"(\w+) (\w+)", "a b", "$1_$2", "a_b"),
+            (r"(\d+)", "12", "$100", "1200"),
+            (r"\d+", "12", "$100", "$100"),
+            (r"(\d+)", "12", r"\$5", "$5"),
+            (r"(\d+)", "12", "${1}0 $0", "120 12"),
+        ] {
+            let re = Regex::new(find).unwrap();
+            assert_eq!(re.replace_all(text, |c: &Captures| expand_template(template, c)), expected, "{template}");
+        }
+        for (input, expected) in [
+            ("2nd of the 80s", "2nd Of The 80s"),
+            ("don't STOP", "Don't Stop"),
+            ("bjo\u{308}rk", "Bjo\u{308}rk"),
+            ("вои\u{306}на", "Вои\u{306}на"),
+        ] {
+            assert_eq!(to_title_case(input), expected);
+        }
+        assert_eq!(sanitize_path_component("CON.live"), "CON_.live");
+        assert_eq!(safe_file_name("CON.flac"), "CON_.flac");
+        assert_eq!(safe_file_name("a\nb.flac"), "a b.flac");
+        assert_eq!(single_line("a\r\nb"), "a b");
+        assert!(export_file_content(&[], TracklistExportFormat::Csv).starts_with('\u{FEFF}'));
     }
 }

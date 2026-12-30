@@ -629,17 +629,26 @@ public enum FilenameParser {
         result = sanitizeFilenameComponent(result)
 
         if result.isEmpty {
-            result = track.fileBaseName
+            result = sanitizeFilenameComponent(track.fileBaseName)
         }
+        result = FileOrganizerEngine.escapeReservedName(result)
 
         let ext = track.url.pathExtension
         return ext.isEmpty ? result : "\(result).\(ext)"
     }
 
     public static func sanitizeFilenameComponent(_ name: String) -> String {
-        let illegal = CharacterSet(charactersIn: "/:\\?%*|\"<>")
-        let parts = name.components(separatedBy: illegal)
-        return parts.joined(separator: " ")
+        let illegal: Set<UnicodeScalar> = ["/", ":", "\\", "?", "%", "*", "|", "\"", "<", ">"]
+        var scalars = String.UnicodeScalarView()
+        scalars.reserveCapacity(name.unicodeScalars.count)
+        for scalar in name.unicodeScalars {
+            if scalar.value < 0x20 || scalar.value == 0x7F || illegal.contains(scalar) {
+                scalars.append(" ")
+            } else {
+                scalars.append(scalar)
+            }
+        }
+        return String(scalars)
             .replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

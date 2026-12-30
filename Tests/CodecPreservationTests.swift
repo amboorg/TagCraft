@@ -279,6 +279,247 @@ final class CodecPreservationTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["cut.wav"])
     }
 
+    // MARK: - Stage 2a Audit Fixes (#24, #25, #26, Repeated ID3 Frames)
+
+    func testID3TotalWithoutNumberWritesZeroSlashAndReadsEmptyNumber() throws {
+        // Unit assertions for #24
+        XCTAssertEqual(ID3Codec.joinSlashPair("", "12"), "0/12")
+        XCTAssertEqual(ID3Codec.joinSlashPair("3", "12"), "3/12")
+        XCTAssertEqual(ID3Codec.joinSlashPair("3", ""), "3")
+        XCTAssertEqual(ID3Codec.joinSlashPair("", ""), "")
+
+        let p1 = ID3Codec.splitSlashPair("0/12")
+        XCTAssertEqual(p1.0, "")
+        XCTAssertEqual(p1.1, "12")
+        let p2 = ID3Codec.splitSlashPair("00/12")
+        XCTAssertEqual(p2.0, "")
+        XCTAssertEqual(p2.1, "12")
+        let p3 = ID3Codec.splitSlashPair("0")
+        XCTAssertEqual(p3.0, "")
+        XCTAssertEqual(p3.1, "")
+        let p4 = ID3Codec.splitSlashPair("3/0")
+        XCTAssertEqual(p4.0, "3")
+        XCTAssertEqual(p4.1, "")
+
+        // Full MP3 round-trip checking audio stream and foreign frames byte-for-byte
+        let audio = mpegAudio()
+        let id3v1 = Data("TAG".utf8) + Data(count: 125)
+        let (tag, foreign) = id3Tag(major: 3)
+        let url = folder.appendingPathComponent("total-only.mp3")
+        try (tag + audio + id3v1).write(to: url)
+
+        var meta = try ID3Codec.read(from: url)
+        meta.trackNumber = ""
+        meta.trackTotal = "12"
+        meta.discNumber = ""
+        meta.discTotal = "2"
+
+        try AudioTagEngine.saveTrack(
+            metadata: meta,
+            changedFields: [.trackNumber, .trackTotal, .discNumber, .discTotal],
+            format: .mp3,
+            to: url
+        )
+
+        let output = try Data(contentsOf: url)
+        XCTAssertNotNil(output.range(of: id3Frame("TRCK", Data([0x00]) + Data("0/12".utf8), major: 3)))
+        XCTAssertNotNil(output.range(of: id3Frame("TPOS", Data([0x00]) + Data("0/2".utf8), major: 3)))
+
+        let reloaded = try ID3Codec.read(from: url)
+        XCTAssertEqual(reloaded.trackNumber, "")
+        XCTAssertEqual(reloaded.trackTotal, "12")
+        XCTAssertEqual(reloaded.discNumber, "")
+        XCTAssertEqual(reloaded.discTotal, "2")
+
+        for (name, bytes) in foreign {
+            XCTAssertNotNil(output.range(of: bytes), "\(name) was lost or altered")
+        }
+        XCTAssertEqual(output.suffix(from: id3Size(output)), audio + id3v1)
+    }
+
+    func testMP4LabelEditRemovesBothLabelAndPublisherAndPreservesForeignAtoms() throws {
+        let audio = noise(4000)
+        let title = atom("©nam", dataAtom(1, Data("Old Title".utf8)))
+        let artists = atom("©ART", dataAtom(1, Data("First Artist".utf8)) + dataAtom(1, Data("Second Artist".utf8)))
+        let smpb = freeform("iTunSMPB", " 00000000 00000840 000001C4")
+        let mbid = freeform("MusicBrainz Track Id", "6f9b1c2e-0000-4000-8000-000000000001")
+        let serato = freeform("serato_overview", "opaque")
+        let covers = atom("covr", dataAtom(13, picture(0x11)) + dataAtom(13, picture(0x22)))
+        let publisher = freeform("PUBLISHER", "Old Publisher")
+        let oldLabel = freeform("LABEL", "Old Label")
+
+        func buildM4A(extraAtoms: Data) -> Data {
+            let ilst = atom("ilst", title + artists + covers + smpb + mbid + serato + extraAtoms)
+            let hdlr = atom("hdlr", Data(count: 8) + Data("mdirappl".utf8) + Data(count: 9))
+            let udta = atom("udta", atom("meta", Data(count: 4) + hdlr + ilst))
+            func moov(chunkOffset: Int) -> Data {
+                let stco = atom("stco", Data(count: 4) + be32(1) + be32(chunkOffset))
+                let trak = atom("trak", atom("mdia", atom("minf", atom("stbl", stco))))
+                return atom("moov", atom("mvhd", Data(count: 100)) + trak + udta)
+            }
+            let ftyp = atom("ftyp", Data("M4A ".utf8) + Data(count: 4) + Data("M4A isom".utf8))
+            let chunkOffset = ftyp.count + moov(chunkOffset: 0).count + 8
+            return ftyp + moov(chunkOffset: chunkOffset) + atom("mdat", audio)
+        }
+
+        let foreign: [(String, Data)] = [
+            ("title", title), ("two artists", artists), ("covers", covers),
+            ("iTunSMPB", smpb), ("MusicBrainz ID", mbid), ("Serato data", serato)
+        ]
+
+        // Case A: file has PUBLISHER before LABEL -> editing Label must remove both and write LABEL
+        let urlA = folder.appendingPathComponent("pub-and-label.m4a")
+        try buildM4A(extraAtoms: publisher + oldLabel).write(to: urlA)
+
+        var metaA = try MP4Codec.read(from: urlA)
+        XCTAssertEqual(metaA.label, "Old Publisher")
+        metaA.label = "New Label"
+        try AudioTagEngine.saveTrack(metadata: metaA, changedFields: [.label], format: .m4a, to: urlA)
+
+        let outA = try Data(contentsOf: urlA)
+        XCTAssertEqual(try MP4Codec.read(from: urlA).label, "New Label")
+        XCTAssertNil(outA.range(of: Data("PUBLISHER".utf8)), "PUBLISHER atom must be removed when editing Label")
+        XCTAssertNil(outA.range(of: Data("Old Label".utf8)), "Old LABEL atom must be replaced")
+        for (name, bytes) in foreign {
+            XCTAssertNotNil(outA.range(of: bytes), "\(name) was lost or altered")
+        }
+        XCTAssertEqual(outA.suffix(audio.count + 8), atom("mdat", audio))
+
+        // Clearing Label on a PUBLISHER-only file must remove PUBLISHER cleanly
+        let urlB = folder.appendingPathComponent("pub-only.m4a")
+        try buildM4A(extraAtoms: publisher).write(to: urlB)
+
+        var metaB = try MP4Codec.read(from: urlB)
+        XCTAssertEqual(metaB.label, "Old Publisher")
+        metaB.label = ""
+        try AudioTagEngine.saveTrack(metadata: metaB, changedFields: [.label], format: .m4a, to: urlB)
+
+        let outB = try Data(contentsOf: urlB)
+        XCTAssertEqual(try MP4Codec.read(from: urlB).label, "")
+        XCTAssertNil(outB.range(of: Data("PUBLISHER".utf8)))
+        XCTAssertNil(outB.range(of: Data("LABEL".utf8)))
+        for (name, bytes) in foreign {
+            XCTAssertNotNil(outB.range(of: bytes), "\(name) was lost or altered")
+        }
+        XCTAssertEqual(outB.suffix(audio.count + 8), atom("mdat", audio))
+    }
+
+    func testID3FirstWriteMigratesVisibleID3v1ValuesIntoID3v2AndPreservesAudioAndForeignFrames() throws {
+        func padded(_ text: String, length: Int) -> Data {
+            var d = Data(text.utf8.prefix(length))
+            if d.count < length { d.append(Data(count: length - d.count)) }
+            return d
+        }
+
+        // Build valid ID3v1.1 block
+        var id3v1 = Data("TAG".utf8)
+        id3v1 += padded("V1 Title", length: 30)
+        id3v1 += padded("V1 Artist", length: 30)
+        id3v1 += padded("V1 Album", length: 30)
+        id3v1 += padded("1999", length: 4)
+        id3v1 += padded("V1 Comment", length: 28)
+        id3v1 += Data([0x00, 5, 17]) // track 5, genre 17 ("Rock")
+        XCTAssertEqual(id3v1.count, 128)
+
+        let audio = mpegAudio()
+        let priv = id3Frame("PRIV", Data("TRAKTOR4\0".utf8) + noise(64), major: 3)
+        let geob = id3Frame("GEOB", Data([0x00]) + Data("application/octet-stream\0\0Serato\0".utf8) + noise(64), major: 3)
+        let apic = id3Frame("APIC", Data([0x00]) + Data("image/jpeg".utf8) + Data([0, 3, 0]) + picture(0x33), major: 3)
+        let foreign: [(String, Data)] = [("PRIV", priv), ("GEOB", geob), ("APIC", apic)]
+
+        // Existing ID3v2 with empty title/artist/album (only foreign frames + cover art) + ID3v1 fallback
+        let frames = priv + geob + apic + Data(count: 128)
+        let v2Tag = Data("ID3".utf8) + Data([3, 0, 0]) + syncsafe(frames.count) + frames
+
+        let url = folder.appendingPathComponent("v1-fallback.mp3")
+        try (v2Tag + audio + id3v1).write(to: url)
+
+        var meta = try ID3Codec.read(from: url)
+        XCTAssertEqual(meta.title, "V1 Title")
+        XCTAssertEqual(meta.artist, "V1 Artist")
+        XCTAssertEqual(meta.album, "V1 Album")
+        XCTAssertEqual(meta.year, "1999")
+        XCTAssertEqual(meta.comment, "V1 Comment")
+        XCTAssertEqual(meta.trackNumber, "5")
+        XCTAssertEqual(meta.genre, "Rock")
+        XCTAssertNotNil(meta.artwork)
+
+        // User edits ONLY title; all other visible ID3v1 fields must be carried into ID3v2 instead of disappearing
+        meta.title = "Edited Title"
+        try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.title], format: .mp3, to: url)
+
+        let output = try Data(contentsOf: url)
+        let reloaded = try ID3Codec.read(from: url)
+        XCTAssertEqual(reloaded.title, "Edited Title")
+        XCTAssertEqual(reloaded.artist, "V1 Artist")
+        XCTAssertEqual(reloaded.album, "V1 Album")
+        XCTAssertEqual(reloaded.year, "1999")
+        XCTAssertEqual(reloaded.comment, "V1 Comment")
+        XCTAssertEqual(reloaded.trackNumber, "5")
+        XCTAssertEqual(reloaded.genre, "Rock")
+        XCTAssertEqual(reloaded.artwork?.data, picture(0x33))
+
+        let v2Only = try XCTUnwrap(ID3Codec.parseID3v2(from: output))
+        XCTAssertEqual(v2Only.artist, "V1 Artist")
+        XCTAssertEqual(v2Only.album, "V1 Album")
+        XCTAssertEqual(v2Only.year, "1999")
+        XCTAssertEqual(v2Only.comment, "V1 Comment")
+        XCTAssertEqual(v2Only.trackNumber, "5")
+        XCTAssertEqual(v2Only.genre, "Rock")
+
+        for (name, bytes) in foreign {
+            XCTAssertNotNil(output.range(of: bytes), "\(name) was lost or altered")
+        }
+        XCTAssertEqual(output.suffix(from: id3Size(output)), audio + id3v1)
+    }
+
+    func testID3RepeatedFramesReadJoinedPreserveWhenUntouchedAndWriteMultiValueOnEdit() throws {
+        func latin(_ text: String) -> Data { Data([0x00]) + Data(text.utf8) }
+        let tpe1A = id3Frame("TPE1", latin("Artist A"), major: 3)
+        let tpe1B = id3Frame("TPE1", latin("Artist B"), major: 3)
+        let tit2 = id3Frame("TIT2", latin("Old Title"), major: 3)
+        let geob = id3Frame("GEOB", latin("application/octet-stream") + Data("\0\0Serato\0".utf8) + noise(80), major: 3)
+        let priv = id3Frame("PRIV", Data("TRAKTOR4\0".utf8) + noise(64), major: 3)
+        let smpb = id3Frame("COMM", Data([0]) + Data("engiTunSMPB\0 00000000 00000840".utf8), major: 3)
+        let apic = id3Frame("APIC", latin("image/jpeg") + Data([0, 3, 0]) + picture(0x44), major: 3)
+
+        let body = tit2 + tpe1A + tpe1B + geob + priv + smpb + apic + Data(count: 128)
+        let tag = Data("ID3".utf8) + Data([3, 0, 0]) + syncsafe(body.count) + body
+        let audio = mpegAudio()
+        let url = folder.appendingPathComponent("repeated-tpe1.mp3")
+        try (tag + audio).write(to: url)
+
+        // 1. Reading must join repeated TPE1 frames as "Artist A; Artist B"
+        var meta = try ID3Codec.read(from: url)
+        XCTAssertEqual(meta.artist, "Artist A; Artist B")
+        XCTAssertEqual(meta.title, "Old Title")
+
+        // 2. Editing only title must preserve both TPE1 frames, foreign frames, and audio byte-for-byte
+        meta.title = "New Title"
+        try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.title], format: .mp3, to: url)
+
+        let afterTitle = try Data(contentsOf: url)
+        XCTAssertNotNil(afterTitle.range(of: tpe1A + tpe1B), "Untouched repeated TPE1 frames must stay byte-for-byte")
+        for (name, bytes) in [("GEOB", geob), ("PRIV", priv), ("iTunSMPB", smpb), ("APIC", apic)] {
+            XCTAssertNotNil(afterTitle.range(of: bytes), "\(name) was lost or altered")
+        }
+        XCTAssertEqual(afterTitle.suffix(from: id3Size(afterTitle)), audio)
+        XCTAssertEqual(try ID3Codec.read(from: url).artist, "Artist A; Artist B")
+
+        // 3. Editing artist must store multiple values (NUL-separated), preserving foreign frames and audio byte-for-byte
+        meta.artist = "Artist A; Artist C"
+        try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.artist], format: .mp3, to: url)
+
+        let afterArtist = try Data(contentsOf: url)
+        let expectedMultiFrame = id3Frame("TPE1", latin("Artist A\0Artist C"), major: 3)
+        XCTAssertNotNil(afterArtist.range(of: expectedMultiFrame), "Edited repeated TPE1 must be saved as multiple values")
+        XCTAssertEqual(try ID3Codec.read(from: url).artist, "Artist A; Artist C")
+        for (name, bytes) in [("GEOB", geob), ("PRIV", priv), ("iTunSMPB", smpb), ("APIC", apic)] {
+            XCTAssertNotNil(afterArtist.range(of: bytes), "\(name) was lost or altered")
+        }
+        XCTAssertEqual(afterArtist.suffix(from: id3Size(afterArtist)), audio)
+    }
+
     // MARK: - Shared checks
 
     private func check(

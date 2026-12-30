@@ -11,7 +11,8 @@ use tokio::sync::Mutex;
 
 use crate::audio::extract_year;
 use crate::lookup::{
-    extract_query, score_candidate, string_similarity, ParsedTrackQuery,
+    extract_query, fetch_cached_json, fetch_cached_json_with, fetch_text_with_retry,
+    response_has_api_error, score_candidate, string_similarity, ParsedTrackQuery,
 };
 use crate::models::{
     AlbumRelease, AlbumReleaseTrack, ArtworkPayload, AudioMetadata, AutoTagOptions, FpcalcStatus,
@@ -230,16 +231,18 @@ pub fn parse_discogs_position_with_default(
     (base_disc, fallback_index)
 }
 
+#[derive(Deserialize)]
+struct DiscogsSearchItemDTO {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct DiscogsSearchDTO {
+    results: Option<Vec<DiscogsSearchItemDTO>>,
+}
+
 pub fn parse_discogs_search_ids(raw: &str) -> Vec<i64> {
-    #[derive(Deserialize)]
-    struct SearchItem {
-        id: i64,
-    }
-    #[derive(Deserialize)]
-    struct SearchResp {
-        results: Option<Vec<SearchItem>>,
-    }
-    serde_json::from_str::<SearchResp>(raw)
+    serde_json::from_str::<DiscogsSearchDTO>(raw)
         .ok()
         .and_then(|r| r.results)
         .map(|items| items.into_iter().map(|i| i.id).collect())
@@ -398,22 +401,23 @@ pub fn parse_discogs_release_detail(raw: &str) -> Option<AlbumRelease> {
 
 async fn fetch_discogs_release_cached(id: i64, token: &str, bypass_cache: bool) -> Option<AlbumRelease> {
     let key = crate::cache::make_key("discogs", "release-detail", &[&id.to_string()]);
-    let raw = if !bypass_cache {
+    if !bypass_cache {
         if let Some(hit) = crate::cache::shared().get(&key) {
-            hit
-        } else {
-            let rel_url = format!("https://api.discogs.com/releases/{}", id);
-            let fetched = discogs_get(&rel_url, token).await.ok()?;
-            crate::cache::shared().set(&key, &fetched);
-            fetched
+            if !response_has_api_error(&hit) {
+                if let Some(parsed) = parse_discogs_release_detail(&hit) {
+                    return Some(parsed);
+                }
+            }
         }
-    } else {
-        let rel_url = format!("https://api.discogs.com/releases/{}", id);
-        let fetched = discogs_get(&rel_url, token).await.ok()?;
-        crate::cache::shared().set(&key, &fetched);
-        fetched
-    };
-    parse_discogs_release_detail(&raw)
+    }
+    let rel_url = format!("https://api.discogs.com/releases/{}", id);
+    let fetched = discogs_get(&rel_url, token).await.ok()?;
+    if response_has_api_error(&fetched) {
+        return None;
+    }
+    let parsed = parse_discogs_release_detail(&fetched)?;
+    crate::cache::shared().set(&key, &fetched);
+    Some(parsed)
 }
 
 pub async fn search_discogs_releases(
@@ -428,7 +432,7 @@ pub async fn search_discogs_releases(
     }
     let cache_key = crate::cache::make_key("discogs", "release-search", &[artist, album]);
     let body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&cache_key) {
+        if let Some(hit) = crate::cache::shared().get(&cache_key).filter(|h| !response_has_api_error(h)) {
             hit
         } else {
             let url = if !artist.is_empty() && !album.is_empty() {
@@ -455,7 +459,11 @@ pub async fn search_discogs_releases(
             let Ok(fetched) = discogs_get(&url, token).await else {
                 return Vec::new();
             };
-            crate::cache::shared().set(&cache_key, &fetched);
+            if !response_has_api_error(&fetched)
+                && serde_json::from_str::<DiscogsSearchDTO>(&fetched).is_ok()
+            {
+                crate::cache::shared().set(&cache_key, &fetched);
+            }
             fetched
         }
     } else {
@@ -483,7 +491,11 @@ pub async fn search_discogs_releases(
         let Ok(fetched) = discogs_get(&url, token).await else {
             return Vec::new();
         };
-        crate::cache::shared().set(&cache_key, &fetched);
+        if !response_has_api_error(&fetched)
+            && serde_json::from_str::<DiscogsSearchDTO>(&fetched).is_ok()
+        {
+            crate::cache::shared().set(&cache_key, &fetched);
+        }
         fetched
     };
 
@@ -539,7 +551,11 @@ pub async fn search_discogs_track(
             let Ok(fetched) = discogs_get(&url, token).await else {
                 return Vec::new();
             };
-            crate::cache::shared().set(&cache_key, &fetched);
+            if !response_has_api_error(&fetched)
+                && serde_json::from_str::<DiscogsSearchDTO>(&fetched).is_ok()
+            {
+                crate::cache::shared().set(&cache_key, &fetched);
+            }
             fetched
         }
     } else {
@@ -567,7 +583,11 @@ pub async fn search_discogs_track(
         let Ok(fetched) = discogs_get(&url, token).await else {
             return Vec::new();
         };
-        crate::cache::shared().set(&cache_key, &fetched);
+        if !response_has_api_error(&fetched)
+            && serde_json::from_str::<DiscogsSearchDTO>(&fetched).is_ok()
+        {
+            crate::cache::shared().set(&cache_key, &fetched);
+        }
         fetched
     };
     let ids = parse_discogs_search_ids(&body);
@@ -962,7 +982,12 @@ pub async fn lookup_acoustid_track(
             let Ok(text) = resp.text().await else {
                 return AcoustIdOutcome::Failed("Failed to read AcoustID response".into());
             };
-            crate::cache::shared().set(&cache_key, &text);
+            if !response_has_api_error(&text)
+                && serde_json::from_str::<AcoustIdRespDTO>(&text)
+                    .is_ok_and(|d| d.status == "ok")
+            {
+                crate::cache::shared().set(&cache_key, &text);
+            }
             text
         }
     } else {
@@ -991,7 +1016,12 @@ pub async fn lookup_acoustid_track(
         let Ok(text) = resp.text().await else {
             return AcoustIdOutcome::Failed("Failed to read AcoustID response".into());
         };
-        crate::cache::shared().set(&cache_key, &text);
+        if !response_has_api_error(&text)
+            && serde_json::from_str::<AcoustIdRespDTO>(&text)
+                .is_ok_and(|d| d.status == "ok")
+        {
+            crate::cache::shared().set(&cache_key, &text);
+        }
         text
     };
 
@@ -1390,38 +1420,14 @@ fn make_candidate_from_release(
 
 async fn fetch_itunes_releases(term: &str, track_count: usize, bypass_cache: bool) -> Vec<AlbumRelease> {
     let search_key = crate::cache::make_key("itunes", "album-search", &[term]);
-    let search_body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&search_key) {
-            hit
-        } else {
-            let url = format!(
-                "https://itunes.apple.com/search?term={}&media=music&entity=album&limit=6",
-                urlencoding::encode(term)
-            );
-            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-                return Vec::new();
-            };
-            let Ok(text) = resp.text().await else {
-                return Vec::new();
-            };
-            crate::cache::shared().set(&search_key, &text);
-            text
-        }
-    } else {
-        let url = format!(
-            "https://itunes.apple.com/search?term={}&media=music&entity=album&limit=6",
-            urlencoding::encode(term)
-        );
-        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-            return Vec::new();
-        };
-        let Ok(text) = resp.text().await else {
-            return Vec::new();
-        };
-        crate::cache::shared().set(&search_key, &text);
-        text
-    };
-    let Ok(decoded) = serde_json::from_str::<ITunesAlbumSearchDTO>(&search_body) else {
+    let url = format!(
+        "https://itunes.apple.com/search?term={}&media=music&entity=album&limit=6",
+        urlencoding::encode(term)
+    );
+    let Some(decoded) =
+        fetch_cached_json::<ITunesAlbumSearchDTO>(&PROVIDER_CLIENT, &url, &search_key, bypass_cache)
+            .await
+    else {
         return Vec::new();
     };
     let mut items: Vec<_> = decoded
@@ -1437,32 +1443,11 @@ async fn fetch_itunes_releases(term: &str, track_count: usize, bypass_cache: boo
     for item in items.into_iter().take(2) {
         let Some(cid) = item.collection_id else { continue };
         let lookup_key = crate::cache::make_key("itunes", "album-lookup", &[&cid.to_string()]);
-        let lbody = if !bypass_cache {
-            if let Some(hit) = crate::cache::shared().get(&lookup_key) {
-                hit
-            } else {
-                let lurl = format!("https://itunes.apple.com/lookup?id={}&entity=song", cid);
-                let Ok(lresp) = PROVIDER_CLIENT.get(&lurl).send().await else {
-                    continue;
-                };
-                let Ok(text) = lresp.text().await else {
-                    continue;
-                };
-                crate::cache::shared().set(&lookup_key, &text);
-                text
-            }
-        } else {
-            let lurl = format!("https://itunes.apple.com/lookup?id={}&entity=song", cid);
-            let Ok(lresp) = PROVIDER_CLIENT.get(&lurl).send().await else {
-                continue;
-            };
-            let Ok(text) = lresp.text().await else {
-                continue;
-            };
-            crate::cache::shared().set(&lookup_key, &text);
-            text
-        };
-        let Ok(ldec) = serde_json::from_str::<ITunesLookupDTO>(&lbody) else {
+        let lurl = format!("https://itunes.apple.com/lookup?id={}&entity=song", cid);
+        let Some(ldec) =
+            fetch_cached_json::<ITunesLookupDTO>(&PROVIDER_CLIENT, &lurl, &lookup_key, bypass_cache)
+                .await
+        else {
             continue;
         };
         let tracks: Vec<AlbumReleaseTrack> = ldec
@@ -1520,38 +1505,14 @@ async fn fetch_itunes_releases(term: &str, track_count: usize, bypass_cache: boo
 
 async fn fetch_deezer_releases(term: &str, track_count: usize, bypass_cache: bool) -> Vec<AlbumRelease> {
     let search_key = crate::cache::make_key("deezer", "album-search", &[term]);
-    let search_body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&search_key) {
-            hit
-        } else {
-            let url = format!(
-                "https://api.deezer.com/search/album?q={}&limit=6",
-                urlencoding::encode(term)
-            );
-            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-                return Vec::new();
-            };
-            let Ok(text) = resp.text().await else {
-                return Vec::new();
-            };
-            crate::cache::shared().set(&search_key, &text);
-            text
-        }
-    } else {
-        let url = format!(
-            "https://api.deezer.com/search/album?q={}&limit=6",
-            urlencoding::encode(term)
-        );
-        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-            return Vec::new();
-        };
-        let Ok(text) = resp.text().await else {
-            return Vec::new();
-        };
-        crate::cache::shared().set(&search_key, &text);
-        text
-    };
-    let Ok(decoded) = serde_json::from_str::<DeezerAlbumListDTO>(&search_body) else {
+    let url = format!(
+        "https://api.deezer.com/search/album?q={}&limit=6",
+        urlencoding::encode(term)
+    );
+    let Some(decoded) =
+        fetch_cached_json::<DeezerAlbumListDTO>(&PROVIDER_CLIENT, &url, &search_key, bypass_cache)
+            .await
+    else {
         return Vec::new();
     };
     let mut items = decoded.data;
@@ -1562,32 +1523,11 @@ async fn fetch_deezer_releases(term: &str, track_count: usize, bypass_cache: boo
     let mut releases = Vec::new();
     for item in items.into_iter().take(2) {
         let detail_key = crate::cache::make_key("deezer", "album-detail", &[&item.id.to_string()]);
-        let dbody = if !bypass_cache {
-            if let Some(hit) = crate::cache::shared().get(&detail_key) {
-                hit
-            } else {
-                let durl = format!("https://api.deezer.com/album/{}", item.id);
-                let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
-                    continue;
-                };
-                let Ok(text) = dresp.text().await else {
-                    continue;
-                };
-                crate::cache::shared().set(&detail_key, &text);
-                text
-            }
-        } else {
-            let durl = format!("https://api.deezer.com/album/{}", item.id);
-            let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
-                continue;
-            };
-            let Ok(text) = dresp.text().await else {
-                continue;
-            };
-            crate::cache::shared().set(&detail_key, &text);
-            text
-        };
-        let Ok(detail) = serde_json::from_str::<DeezerFullAlbumDTO>(&dbody) else {
+        let durl = format!("https://api.deezer.com/album/{}", item.id);
+        let Some(detail) =
+            fetch_cached_json::<DeezerFullAlbumDTO>(&PROVIDER_CLIENT, &durl, &detail_key, bypass_cache)
+                .await
+        else {
             continue;
         };
         let rel_artist = detail.artist.map(|a| a.name).unwrap_or_default();
@@ -1664,11 +1604,15 @@ async fn fetch_mb_releases(
     }
     let lucene = parts.join(" AND ");
     let search_key = crate::cache::make_key("musicbrainz", "release-search", &[&lucene]);
-
-    let search_body = if !bypass_cache {
-        if let Some(hit) = crate::cache::shared().get(&search_key) {
-            hit
-        } else {
+    let search_url = format!(
+        "https://musicbrainz.org/ws/2/release/?query={}&fmt=json&limit=6",
+        urlencoding::encode(&lucene)
+    );
+    let Some(mut sdec) = fetch_cached_json_with::<MBReleaseSearchDTO, _, _>(
+        crate::cache::shared(),
+        &search_key,
+        bypass_cache,
+        || async {
             {
                 let mut last = MB_REL_LAST_REQ.lock().await;
                 let elapsed = last.elapsed();
@@ -1678,44 +1622,11 @@ async fn fetch_mb_releases(
                 }
                 *last = Instant::now();
             }
-            let url = format!(
-                "https://musicbrainz.org/ws/2/release/?query={}&fmt=json&limit=6",
-                urlencoding::encode(&lucene)
-            );
-            let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-                return Vec::new();
-            };
-            let Ok(text) = resp.text().await else {
-                return Vec::new();
-            };
-            crate::cache::shared().set(&search_key, &text);
-            text
-        }
-    } else {
-        {
-            let mut last = MB_REL_LAST_REQ.lock().await;
-            let elapsed = last.elapsed();
-            let min_gap = Duration::from_millis(1050);
-            if elapsed < min_gap {
-                tokio::time::sleep(min_gap - elapsed).await;
-            }
-            *last = Instant::now();
-        }
-        let url = format!(
-            "https://musicbrainz.org/ws/2/release/?query={}&fmt=json&limit=6",
-            urlencoding::encode(&lucene)
-        );
-        let Ok(resp) = PROVIDER_CLIENT.get(&url).send().await else {
-            return Vec::new();
-        };
-        let Ok(text) = resp.text().await else {
-            return Vec::new();
-        };
-        crate::cache::shared().set(&search_key, &text);
-        text
-    };
-
-    let Ok(mut sdec) = serde_json::from_str::<MBReleaseSearchDTO>(&search_body) else {
+            fetch_text_with_retry(&PROVIDER_CLIENT, &search_url).await
+        },
+    )
+    .await
+    else {
         return Vec::new();
     };
     if sdec.releases.is_empty() {
@@ -1761,10 +1672,15 @@ async fn fetch_mb_releases(
     let mut results = Vec::new();
     for top in sdec.releases.into_iter().take(max_details) {
         let detail_key = crate::cache::make_key("musicbrainz", "release-detail", &[&top.id]);
-        let dbody = if !bypass_cache {
-            if let Some(hit) = crate::cache::shared().get(&detail_key) {
-                hit
-            } else {
+        let durl = format!(
+            "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels&fmt=json",
+            top.id
+        );
+        let Some(detail) = fetch_cached_json_with::<MBReleaseDetailDTO, _, _>(
+            crate::cache::shared(),
+            &detail_key,
+            bypass_cache,
+            || async {
                 {
                     let mut last = MB_REL_LAST_REQ.lock().await;
                     let elapsed = last.elapsed();
@@ -1774,43 +1690,11 @@ async fn fetch_mb_releases(
                     }
                     *last = Instant::now();
                 }
-                let durl = format!(
-                    "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels&fmt=json",
-                    top.id
-                );
-                let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
-                    continue;
-                };
-                let Ok(text) = dresp.text().await else {
-                    continue;
-                };
-                crate::cache::shared().set(&detail_key, &text);
-                text
-            }
-        } else {
-            {
-                let mut last = MB_REL_LAST_REQ.lock().await;
-                let elapsed = last.elapsed();
-                let min_gap = Duration::from_millis(1050);
-                if elapsed < min_gap {
-                    tokio::time::sleep(min_gap - elapsed).await;
-                }
-                *last = Instant::now();
-            }
-            let durl = format!(
-                "https://musicbrainz.org/ws/2/release/{}?inc=recordings+artist-credits+labels&fmt=json",
-                top.id
-            );
-            let Ok(dresp) = PROVIDER_CLIENT.get(&durl).send().await else {
-                continue;
-            };
-            let Ok(text) = dresp.text().await else {
-                continue;
-            };
-            crate::cache::shared().set(&detail_key, &text);
-            text
-        };
-        let Ok(detail) = serde_json::from_str::<MBReleaseDetailDTO>(&dbody) else {
+                fetch_text_with_retry(&PROVIDER_CLIENT, &durl).await
+            },
+        )
+        .await
+        else {
             continue;
         };
 

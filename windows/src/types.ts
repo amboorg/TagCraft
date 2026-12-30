@@ -204,6 +204,23 @@ export interface BatchFindReplacePreview {
 export type OrganizeMode = "move" | "copy";
 export type CollisionPolicy = "suffix" | "skip";
 
+export interface OrganizeTrackInput {
+  id: string;
+  path: string;
+  fileBaseName: string;
+  current: AudioMetadata;
+}
+
+export interface OrganizeRequest {
+  tracks: OrganizeTrackInput[];
+  destinationRoot: string;
+  template: string;
+  mode: OrganizeMode;
+  collisionPolicy: CollisionPolicy;
+  removeEmptySourceFolders: boolean;
+  openedFolders: string[];
+}
+
 export interface OrganizePreviewItem {
   id: string;
   sourcePath: string;
@@ -258,6 +275,10 @@ export interface TrackState {
   selectedCandidateId: string | null;
   lastSavedAt: number | null;
   saveError: string | null;
+  lookupSnapshot?: {
+    initial: AudioMetadata;
+    lastApplied: AudioMetadata;
+  } | null;
 }
 
 export type TrackFilter = "all" | "modified" | "missingArtwork" | "notFound";

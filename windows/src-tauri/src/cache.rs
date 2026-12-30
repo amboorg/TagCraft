@@ -254,8 +254,11 @@ fn shard_key(id: &str) -> [u8; 2] {
     }
 }
 
+pub const CACHE_KEY_VERSION: &str = "v2";
+
 pub fn make_key(provider: &str, kind: &str, parts: &[&str]) -> String {
-    let mut segments = Vec::with_capacity(parts.len() + 2);
+    let mut segments = Vec::with_capacity(parts.len() + 3);
+    segments.push(CACHE_KEY_VERSION.to_string());
     segments.push(provider.trim().to_lowercase());
     segments.push(kind.trim().to_lowercase());
     for part in parts {
@@ -779,6 +782,24 @@ mod tests {
 
         assert_eq!(cache.clear(), 1);
         assert_eq!(cache.stats().entry_count, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cache_key_version_prefix_ignores_legacy_unversioned_entries() {
+        let (dir, cache) = temp_cache(3600, 100);
+        let legacy_key = "deezer|track-search|daft punk|10";
+        let current_key = make_key("deezer", "track-search", &["daft punk", "10"]);
+
+        assert!(
+            current_key.starts_with("v2|"),
+            "Cache key must carry v2 version prefix: {current_key}"
+        );
+        assert_ne!(current_key, legacy_key);
+
+        let quota_error = r#"{"error":{"type":"Exception","message":"Quota limit exceeded","code":4}}"#;
+        cache.set_at(legacy_key, quota_error, 1000);
+        assert!(cache.get_at(&current_key, 1010).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 

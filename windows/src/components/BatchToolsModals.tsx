@@ -13,9 +13,11 @@ import {
   OrganizeExecutionSummary,
   OrganizeMode,
   OrganizePreviewItem,
+  OrganizeRequest,
   TracklistExportFormat,
   TrackState,
 } from "../types";
+import { canApplyPreview, PREVIEW_DEBOUNCE_MS } from "../stateLogic";
 
 const FILENAME_PRESETS = [
   "%track% - %artist% - %title%",
@@ -127,6 +129,7 @@ export function FilenameToTagsModal({
   const [overwriteExisting, setOverwriteExisting] = useState(false);
   const [onlySelected, setOnlySelected] = useState(selectedTracks.length > 0);
   const [items, setItems] = useState<FilenameParsePreviewItem[]>([]);
+  const [isPreviewStale, setIsPreviewStale] = useState(true);
 
   const targets = useMemo(
     () => (onlySelected && selectedTracks.length > 0 ? selectedTracks : tracks),
@@ -135,32 +138,44 @@ export function FilenameToTagsModal({
 
   useEffect(() => {
     let cancelled = false;
-    const payload = targets.map((t) => ({
-      id: t.id,
-      path: t.path,
-      fileName: t.fileName,
-      current: stripArtwork(t.draft),
-    }));
-    invoke<FilenameParsePreviewItem[]>("preview_filename_to_tags", {
-      tracks: payload,
-      pattern,
-      overwriteExisting,
-    })
-      .then((res) => {
-        if (!cancelled) setItems(res);
+    setIsPreviewStale(true);
+    const timer = window.setTimeout(() => {
+      const payload = targets.map((t) => ({
+        id: t.id,
+        path: t.path,
+        fileName: t.fileName,
+        current: stripArtwork(t.draft),
+      }));
+      invoke<FilenameParsePreviewItem[]>("preview_filename_to_tags", {
+        tracks: payload,
+        pattern,
+        overwriteExisting,
       })
-      .catch(() => {
-        if (!cancelled) setItems([]);
-      });
+        .then((res) => {
+          if (!cancelled) {
+            setItems(res);
+            setIsPreviewStale(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setItems([]);
+            setIsPreviewStale(false);
+          }
+        });
+    }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [targets, pattern, overwriteExisting]);
 
   const matchedCount = useMemo(() => items.filter((i) => i.matched).length, [items]);
   const actionableCount = useMemo(() => items.filter((i) => i.hasApplicableChanges).length, [items]);
+  const canStage = canApplyPreview(isPreviewStale, false, actionableCount);
 
   const handleApply = () => {
+    if (!canStage) return;
     const updates = new Map<string, AudioMetadata>();
     let unmatched = 0;
     for (const item of items) {
@@ -272,7 +287,7 @@ export function FilenameToTagsModal({
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={actionableCount === 0} onClick={handleApply}>
+          <button className="btn btn-primary" disabled={!canStage} onClick={handleApply}>
             Stage Changes ({actionableCount})
           </button>
         </div>
@@ -309,6 +324,7 @@ export function FindReplaceModal({
     totalMatches: 0,
     affectedTracks: [],
   });
+  const [isPreviewStale, setIsPreviewStale] = useState(true);
 
   const targets = useMemo(
     () => (onlySelected && selectedTracks.length > 0 ? selectedTracks : tracks),
@@ -317,30 +333,44 @@ export function FindReplaceModal({
 
   useEffect(() => {
     let cancelled = false;
-    const payload = targets.map((t) => ({
-      id: t.id,
-      fileName: t.fileName,
-      current: stripArtwork(t.draft),
-    }));
-    invoke<BatchFindReplacePreview>("preview_batch_find_replace", {
-      tracks: payload,
-      options,
-    })
-      .then((res) => {
-        if (!cancelled) setPreview(res);
+    setIsPreviewStale(true);
+    const timer = window.setTimeout(() => {
+      const payload = targets.map((t) => ({
+        id: t.id,
+        fileName: t.fileName,
+        current: stripArtwork(t.draft),
+      }));
+      invoke<BatchFindReplacePreview>("preview_batch_find_replace", {
+        tracks: payload,
+        options,
       })
-      .catch((err) => {
-        if (!cancelled) {
-          setPreview({ regexError: String(err), totalMatches: 0, affectedTracks: [] });
-        }
-      });
+        .then((res) => {
+          if (!cancelled) {
+            setPreview(res);
+            setIsPreviewStale(false);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPreview({ regexError: String(err), totalMatches: 0, affectedTracks: [] });
+            setIsPreviewStale(false);
+          }
+        });
+    }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [targets, options]);
 
+  const canStage = canApplyPreview(
+    isPreviewStale,
+    Boolean(preview.regexError),
+    preview.affectedTracks.length
+  );
+
   const handleApply = () => {
-    if (preview.regexError || preview.affectedTracks.length === 0) return;
+    if (!canStage) return;
     const updates = new Map<string, AudioMetadata>();
     for (const diff of preview.affectedTracks) {
       updates.set(diff.id, diff.resultingMetadata);
@@ -503,7 +533,7 @@ export function FindReplaceModal({
           <button className="btn" onClick={onClose}>Cancel</button>
           <button
             className="btn btn-primary"
-            disabled={Boolean(preview.regexError) || preview.affectedTracks.length === 0}
+            disabled={!canStage}
             onClick={handleApply}
           >
             Stage Changes ({preview.affectedTracks.length})
@@ -519,12 +549,20 @@ export function FindReplaceModal({
 export function OrganizeFilesModal({
   tracks,
   selectedTracks,
+  openedFolders,
+  isFileOpBusy,
+  onBeginOrganize,
+  onEndOrganize,
   onExecuted,
   onBeforeMove,
   onClose,
 }: {
   tracks: TrackState[];
   selectedTracks: TrackState[];
+  openedFolders: string[];
+  isFileOpBusy: boolean;
+  onBeginOrganize: () => boolean;
+  onEndOrganize: () => void;
   onBeforeMove: (movingIds: Set<string>) => void;
   onExecuted: (summary: OrganizeExecutionSummary, mode: OrganizeMode) => void;
   onClose: () => void;
@@ -539,6 +577,7 @@ export function OrganizeFilesModal({
   const [collisionPolicy, setCollisionPolicy] = useState<CollisionPolicy>("suffix");
   const [removeEmptySourceFolders, setRemoveEmptySourceFolders] = useState(false);
   const [previewItems, setPreviewItems] = useState<OrganizePreviewItem[]>([]);
+  const [isPreviewStale, setIsPreviewStale] = useState(true);
   const [isRunning, setIsRunning] = useState(false);
 
   const targets = useMemo(
@@ -549,29 +588,40 @@ export function OrganizeFilesModal({
   useEffect(() => {
     if (!destinationRoot.trim()) {
       setPreviewItems([]);
+      setIsPreviewStale(false);
       return;
     }
     let cancelled = false;
-    const payload = targets.map((t) => ({
-      id: t.id,
-      path: t.path,
-      fileBaseName: t.fileBaseName,
-      current: stripArtwork(t.draft),
-    }));
-    invoke<OrganizePreviewItem[]>("preview_organize_files", {
-      tracks: payload,
-      destinationRoot,
-      template,
-      collisionPolicy,
-    })
-      .then((res) => {
-        if (!cancelled) setPreviewItems(res);
+    setIsPreviewStale(true);
+    const timer = window.setTimeout(() => {
+      const payload = targets.map((t) => ({
+        id: t.id,
+        path: t.path,
+        fileBaseName: t.fileBaseName,
+        current: stripArtwork(t.draft),
+      }));
+      invoke<OrganizePreviewItem[]>("preview_organize_files", {
+        tracks: payload,
+        destinationRoot,
+        template,
+        collisionPolicy,
       })
-      .catch(() => {
-        if (!cancelled) setPreviewItems([]);
-      });
+        .then((res) => {
+          if (!cancelled) {
+            setPreviewItems(res);
+            setIsPreviewStale(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setPreviewItems([]);
+            setIsPreviewStale(false);
+          }
+        });
+    }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [targets, destinationRoot, template, collisionPolicy]);
 
@@ -579,6 +629,11 @@ export function OrganizeFilesModal({
     () => previewItems.filter((i) => i.status === "ready" || i.status === "collisionSuffix").length,
     [previewItems]
   );
+  const canRunOrganize =
+    Boolean(destinationRoot.trim()) &&
+    canApplyPreview(isPreviewStale, false, actionableCount) &&
+    !isRunning &&
+    !isFileOpBusy;
   const collisionCount = useMemo(
     () => previewItems.filter((i) => i.status === "collisionSuffix" || i.status === "collisionSkip").length,
     [previewItems]
@@ -594,36 +649,40 @@ export function OrganizeFilesModal({
   };
 
   const handleRun = async () => {
-    if (!destinationRoot.trim() || actionableCount === 0 || isRunning) return;
+    if (!canRunOrganize) return;
+    if (!onBeginOrganize()) return;
     setIsRunning(true);
     try {
       if (mode === "move") {
         onBeforeMove(new Set(targets.map((t) => t.id)));
       }
+      const request: OrganizeRequest = {
+        tracks: targets.map((t) => ({
+          id: t.id,
+          path: t.path,
+          fileBaseName: t.fileBaseName,
+          current: stripArtwork(t.draft),
+        })),
+        destinationRoot,
+        template,
+        mode,
+        collisionPolicy,
+        removeEmptySourceFolders: mode === "move" && removeEmptySourceFolders,
+        openedFolders,
+      };
       const summary = await invoke<OrganizeExecutionSummary>("execute_organize_files", {
-        request: {
-          tracks: targets.map((t) => ({
-            id: t.id,
-            path: t.path,
-            fileBaseName: t.fileBaseName,
-            current: stripArtwork(t.draft),
-          })),
-          destinationRoot,
-          template,
-          mode,
-          collisionPolicy,
-          removeEmptySourceFolders: mode === "move" && removeEmptySourceFolders,
-        },
+        request,
       });
       onExecuted(summary, mode);
       onClose();
     } finally {
+      onEndOrganize();
       setIsRunning(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={() => { if (!isRunning) onClose(); }}>
       <div className="modal-card" style={{ width: 780, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
@@ -764,7 +823,7 @@ export function OrganizeFilesModal({
           <button className="btn" onClick={onClose} disabled={isRunning}>Cancel</button>
           <button
             className="btn btn-primary"
-            disabled={!destinationRoot.trim() || actionableCount === 0 || isRunning}
+            disabled={!canRunOrganize}
             onClick={handleRun}
           >
             {mode === "move" ? `Move ${actionableCount} Files` : `Copy ${actionableCount} Files`}
@@ -812,18 +871,21 @@ export function ExportTracklistModal({
 
   useEffect(() => {
     let cancelled = false;
-    invoke<string>("render_tracklist_export", {
-      tracks: exportInputs.slice(0, 50),
-      format,
-    })
-      .then((res) => {
-        if (!cancelled) setPreviewText(res);
+    const timer = window.setTimeout(() => {
+      invoke<string>("render_tracklist_export", {
+        tracks: exportInputs.slice(0, 50),
+        format,
       })
-      .catch(() => {
-        if (!cancelled) setPreviewText("");
-      });
+        .then((res) => {
+          if (!cancelled) setPreviewText(res);
+        })
+        .catch(() => {
+          if (!cancelled) setPreviewText("");
+        });
+    }, PREVIEW_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [exportInputs, format]);
 

@@ -29,17 +29,19 @@ public enum AcoustIDLookupOutcome: Sendable {
 
 public actor AcoustIDRateLimiter {
     public static let shared = AcoustIDRateLimiter()
-    private var lastRequestDate: Date = .distantPast
+    private let minInterval: TimeInterval = 0.35 // <= 3 req/sec
+    private var nextAllowedDate: Date = .distantPast
 
     public func waitTurn() async throws {
+        try Task.checkCancellation()
         let now = Date()
-        let elapsed = now.timeIntervalSince(lastRequestDate)
-        let minInterval: TimeInterval = 0.35 // <= 3 req/sec
-        if elapsed < minInterval {
-            try await Task.sleep(nanoseconds: UInt64((minInterval - elapsed) * 1_000_000_000))
+        let slot = max(now, nextAllowedDate)
+        nextAllowedDate = slot.addingTimeInterval(minInterval)
+        let waitSec = slot.timeIntervalSince(now)
+        if waitSec > 0 {
+            try await Task.sleep(nanoseconds: UInt64(waitSec * 1_000_000_000))
         }
         try Task.checkCancellation()
-        lastRequestDate = Date()
     }
 }
 
@@ -193,7 +195,11 @@ public enum AcoustIDService {
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     return .failed("AcoustID service returned an error")
                 }
-                await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                if !OnlineProviders.hasAPIError(fetched),
+                   let decoded = try? JSONDecoder().decode(AcoustIDResponseDTO.self, from: fetched),
+                   decoded.status == "ok" {
+                    await LookupCache.shared.set(key: cacheKey, payload: fetched)
+                }
                 data = fetched
             }
 

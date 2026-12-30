@@ -52,6 +52,7 @@ public struct EmptyDropZoneView: View {
                             .padding(.horizontal, 4)
                     }
                     .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: true))
+                    .disabled(store.isFileOperationInProgress)
 
                     Button {
                         store.presentOpenPanel(foldersOnly: true)
@@ -60,6 +61,7 @@ public struct EmptyDropZoneView: View {
                             .padding(.horizontal, 4)
                     }
                     .buttonStyle(PillButtonStyle(prominent: false))
+                    .disabled(store.isFileOperationInProgress)
                 }
 
                 // Supported format badges

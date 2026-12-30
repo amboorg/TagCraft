@@ -62,26 +62,34 @@ public enum ID3Codec {
     public static func parseID3v2(from data: Data) -> AudioMetadata? {
         guard let tag = parseRawTag(from: data) else { return nil }
         var meta = AudioMetadata()
+        var titles: [String] = []
+        var artists: [String] = []
+        var albums: [String] = []
+        var albumArtists: [String] = []
+        var genres: [String] = []
+        var composers: [String] = []
+        var isrcs: [String] = []
+        var labels: [String] = []
 
         for frame in tag.frames {
             guard let body = decodedBody(of: frame, major: tag.major) else { continue }
             switch frame.id {
-            case "TIT2": meta.title = decodeTextFrame(body)
-            case "TPE1": meta.artist = decodeTextFrame(body)
-            case "TALB": meta.album = decodeTextFrame(body)
-            case "TPE2": meta.albumArtist = decodeTextFrame(body)
+            case "TIT2": titles.append(contentsOf: textValues(body))
+            case "TPE1": artists.append(contentsOf: textValues(body))
+            case "TALB": albums.append(contentsOf: textValues(body))
+            case "TPE2": albumArtists.append(contentsOf: textValues(body))
             case "TDRC", "TYER":
                 if meta.year.isEmpty || frame.id == "TDRC" {
                     meta.year = extractYear(decodeTextFrame(body))
                 }
             case "TCON":
-                meta.genre = textValues(body).map(decodeGenre).joined(separator: multiValueSeparator)
+                genres.append(contentsOf: textValues(body).map(decodeGenre))
             case "TRCK": (meta.trackNumber, meta.trackTotal) = splitSlashPair(decodeTextFrame(body))
             case "TPOS": (meta.discNumber, meta.discTotal) = splitSlashPair(decodeTextFrame(body))
             case "TBPM": meta.bpm = decodeTextFrame(body)
-            case "TCOM": meta.composer = decodeTextFrame(body)
-            case "TSRC": meta.isrc = decodeTextFrame(body)
-            case "TPUB": meta.label = decodeTextFrame(body)
+            case "TCOM": composers.append(contentsOf: textValues(body))
+            case "TSRC": isrcs.append(contentsOf: textValues(body))
+            case "TPUB": labels.append(contentsOf: textValues(body))
             case "TXXX":
                 if let (desc, val) = decodeTXXXFrame(body) {
                     let upper = desc.uppercased()
@@ -92,6 +100,15 @@ public enum ID3Codec {
             default: break
             }
         }
+
+        if !titles.isEmpty { meta.title = joinMultiValue(titles) }
+        if !artists.isEmpty { meta.artist = joinMultiValue(artists) }
+        if !albums.isEmpty { meta.album = joinMultiValue(albums) }
+        if !albumArtists.isEmpty { meta.albumArtist = joinMultiValue(albumArtists) }
+        if !genres.isEmpty { meta.genre = joinMultiValue(genres) }
+        if !composers.isEmpty { meta.composer = joinMultiValue(composers) }
+        if !isrcs.isEmpty { meta.isrc = joinMultiValue(isrcs) }
+        if !labels.isEmpty { meta.label = joinMultiValue(labels) }
 
         if let idx = displayedCommentIndex(in: tag), let body = decodedBody(of: tag.frames[idx], major: tag.major) {
             meta.comment = decodeCommentFrame(body)
@@ -287,15 +304,22 @@ public enum ID3Codec {
             tag.frames.insert(frame, at: min(position, tag.frames.count))
         }
 
+        func allTextValues(for ids: Set<String>) -> [String] {
+            tag.frames
+                .filter { ids.contains($0.id) }
+                .compactMap { decodedBody(of: $0, major: tag.major) }
+                .flatMap { textValues($0) }
+        }
+
         func setText(_ id: String, _ value: String, replacing ids: Set<String>? = nil) {
             let ids = ids ?? [id]
-            let old = tag.frames.first { ids.contains($0.id) }.flatMap { decodedBody(of: $0, major: tag.major) }
+            let oldCount = allTextValues(for: ids).count
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return replace(ids, with: id, body: nil) }
-            // A field that held several values is shown joined; store it as several values again
-            let wasMultiple = old.map { textValues($0).count > 1 } ?? false
-            let stored = wasMultiple ? splitMultiValue(trimmed).joined(separator: "\0") : trimmed
-            replace(ids, with: id, body: encodeTextPayload(stored, isV24: isV24))
+            // A field that held several values (across one or repeated frames) is shown joined; store it as several values again
+            let values = oldCount > 1 ? splitMultiValue(trimmed) : [trimmed]
+            guard !values.isEmpty else { return replace(ids, with: id, body: nil) }
+            replace(ids, with: id, body: encodeTextPayload(values.joined(separator: "\0"), isV24: isV24))
         }
 
         if fields.contains(.title) { setText("TIT2", metadata.title) }
@@ -413,7 +437,25 @@ public enum ID3Codec {
             throw AudioTagError.corruptedFile("No MPEG audio found after the ID3 tag, file left unchanged")
         }
 
-        let newTag = try updatedTag(existing: existingTag, metadata: metadata, changedFields: changedFields)
+        var effectiveMetadata = metadata
+        var effectiveChangedFields = changedFields
+        let v2Meta = existingTag.flatMap { parseID3v2(from: $0) }
+        let v1WasVisible = v2Meta == nil || (v2Meta!.title.isEmpty && v2Meta!.artist.isEmpty && v2Meta!.album.isEmpty)
+        if v1WasVisible, let v1 = parseID3v1(from: originalData) {
+            let id3v1Fields: [TagField] = [.title, .artist, .album, .year, .genre, .comment, .trackNumber]
+            for field in id3v1Fields {
+                let v2Value = v2Meta?.value(for: field) ?? ""
+                let v1Value = v1.value(for: field)
+                if v2Value.isEmpty && !v1Value.isEmpty {
+                    effectiveChangedFields.insert(field)
+                    if !changedFields.contains(field) && effectiveMetadata.value(for: field).isEmpty {
+                        effectiveMetadata.setValue(v1Value, for: field)
+                    }
+                }
+            }
+        }
+
+        let newTag = try updatedTag(existing: existingTag, metadata: effectiveMetadata, changedFields: effectiveChangedFields)
         var output = Data(capacity: newTag.count + originalData.count - audioStart)
         output.append(newTag)
         output.append(originalData.subdata(in: audioStart..<originalData.count))
@@ -771,7 +813,7 @@ public enum ID3Codec {
     }
 
     public static func splitSlashPair(_ raw: String) -> (String, String) {
-        let parts = raw.split(separator: "/", maxSplits: 1).map {
+        let parts = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map {
             String($0).trimmingCharacters(in: .whitespaces)
         }
         if parts.count == 2 {
@@ -783,12 +825,13 @@ public enum ID3Codec {
     public static func joinSlashPair(_ first: String, _ second: String) -> String {
         let a = first.trimmingCharacters(in: .whitespaces)
         let b = second.trimmingCharacters(in: .whitespaces)
-        if a.isEmpty { return "" }
+        if a.isEmpty && b.isEmpty { return "" }
+        if a.isEmpty { return "0/\(b)" }
         return b.isEmpty ? a : "\(a)/\(b)"
     }
 
     private static func stripLeadingZeros(_ s: String) -> String {
-        guard let n = Int(s), n > 0 else { return s }
-        return "\(n)"
+        guard let n = Int(s) else { return s }
+        return n > 0 ? "\(n)" : ""
     }
 }

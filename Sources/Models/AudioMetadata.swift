@@ -293,4 +293,46 @@ public struct AudioMetadata: Equatable, Sendable {
         }
         return result
     }
+
+    /// Merges incoming lookup/consensus metadata against `initial` while preserving
+    /// every field that the user manually changed compared to `lastApplied`.
+    public static func mergedPreservingUserEdits(
+        initial: AudioMetadata,
+        lastApplied: AudioMetadata,
+        current: AudioMetadata,
+        incoming: AudioMetadata,
+        overwriteExisting: Bool,
+        includeArtwork: Bool
+    ) -> (merged: AudioMetadata, nextLastApplied: AudioMetadata) {
+        let proposed = initial.merged(
+            with: incoming,
+            overwriteExisting: overwriteExisting,
+            includeArtwork: includeArtwork
+        )
+        var merged = current
+        var nextLastApplied = lastApplied
+
+        for field in TagField.allCases {
+            if field == .artwork {
+                if current.artwork != lastApplied.artwork {
+                    merged.artwork = current.artwork
+                } else {
+                    merged.artwork = proposed.artwork
+                    nextLastApplied.artwork = proposed.artwork
+                }
+            } else {
+                let currentVal = current.value(for: field)
+                let lastVal = lastApplied.value(for: field)
+                if currentVal != lastVal {
+                    merged.setValue(currentVal, for: field)
+                } else {
+                    let proposedVal = proposed.value(for: field)
+                    merged.setValue(proposedVal, for: field)
+                    nextLastApplied.setValue(proposedVal, for: field)
+                }
+            }
+        }
+
+        return (merged, nextLastApplied)
+    }
 }

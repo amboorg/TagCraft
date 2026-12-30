@@ -12,6 +12,7 @@
 		0D0D203E140A9A1032695928 /* AudioMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52810581799F5529E2D9FE04 /* AudioMetadata.swift */; };
 		100A155738C62ED0EADD5D00 /* FilenameParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D3A20D4BE34FDBDEE9E6085 /* FilenameParser.swift */; };
 		18E1B317B2224C62EAECF7E9 /* TopToolbarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAFF4D543F35AEB0821E4E27 /* TopToolbarView.swift */; };
+		215DFD86A9E6F086C8926BF9 /* BatchToolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C72F0443085CB965BA04AA3 /* BatchToolsTests.swift */; };
 		2C0467103AD2211517979697 /* TagCraftApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3072329D806D77C48DADCE4F /* TagCraftApp.swift */; };
 		3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */; };
 		395FF20E13D875726C6C450F /* SearchCandidate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71FFDD20545BF58FAD3DDBB /* SearchCandidate.swift */; };
@@ -24,6 +25,7 @@
 		745FA82B3B15C684EE553DA2 /* AcoustIDService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A27244C73B3857844B0EB1F /* AcoustIDService.swift */; };
 		7D07D48EBBCAA89001658C9C /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FBC42609870BE02B299A7E /* UpdateChecker.swift */; };
 		9C3739CEDF333F11F1983D19 /* MP4Codec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552F344DD89FCE71A0B116AF /* MP4Codec.swift */; };
+		A11DC78B48B963426C58F3AC /* BatchToolsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAFC31901A3AD223483EF7C /* BatchToolsEngine.swift */; };
 		A190AEADE17CEA13E4C5B3E4 /* AudioPlayerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */; };
 		A2301757CD2A621B1968A436 /* ReleaseFirstMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */; };
 		A4370E987C266647C3469EBC /* TrackListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF85D35A0F07F18816DE669A /* TrackListView.swift */; };
@@ -59,10 +61,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		0AAFC31901A3AD223483EF7C /* BatchToolsEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchToolsEngine.swift; sourceTree = "<group>"; };
 		0B699661F11C944E898A6AA1 /* EmptyDropZoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyDropZoneView.swift; sourceTree = "<group>"; };
 		0FF49EE15E19CDE9463A9C24 /* AudioTagEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTagEngine.swift; sourceTree = "<group>"; };
 		13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscogsProvider.swift; sourceTree = "<group>"; };
 		1A7161BC43D4C12D30BFCB00 /* RIFFCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RIFFCodec.swift; sourceTree = "<group>"; };
+		1C72F0443085CB965BA04AA3 /* BatchToolsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchToolsTests.swift; sourceTree = "<group>"; };
 		1C7C704EB798A9F4A286A039 /* BatchToolsSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BatchToolsSheets.swift; sourceTree = "<group>"; };
 		24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlineProviders.swift; sourceTree = "<group>"; };
 		2A27244C73B3857844B0EB1F /* AcoustIDService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcoustIDService.swift; sourceTree = "<group>"; };
@@ -118,6 +122,7 @@
 			children = (
 				4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */,
 				EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */,
+				0AAFC31901A3AD223483EF7C /* BatchToolsEngine.swift */,
 				92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */,
 				37FBC42609870BE02B299A7E /* UpdateChecker.swift */,
 				90271E77C0BF98AD8BD86F5D /* WaveformService.swift */,
@@ -206,6 +211,7 @@
 			isa = PBXGroup;
 			children = (
 				888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */,
+				1C72F0443085CB965BA04AA3 /* BatchToolsTests.swift */,
 				CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */,
 				D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */,
 				7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */,
@@ -324,6 +330,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BF1E34E0798F961AD59D4FAF /* AlbumConsensusTests.swift in Sources */,
+				215DFD86A9E6F086C8926BF9 /* BatchToolsTests.swift in Sources */,
 				41DB16D76A2C5392C50678CC /* CacheAndMultiDiscTests.swift in Sources */,
 				51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */,
 				3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */,
@@ -342,6 +349,7 @@
 				A89DBC67F3AC80639205B857 /* AudioTrack.swift in Sources */,
 				A9C2FD347CF072171ED2601A /* AutoTagSettingsView.swift in Sources */,
 				F4C5A58DD7B1377532C685C6 /* BatchAutoTagger.swift in Sources */,
+				A11DC78B48B963426C58F3AC /* BatchToolsEngine.swift in Sources */,
 				67982720992A09B31261C1EC /* BatchToolsSheets.swift in Sources */,
 				AE4819FA1CCC1C32FA5D737A /* CoverGallerySheet.swift in Sources */,
 				AEA9076DAD1C30A9BCEFE416 /* CredentialStore.swift in Sources */,
@@ -469,7 +477,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -489,7 +497,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.4.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -537,7 +545,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -551,7 +559,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.3.0;
+				MARKETING_VERSION = 1.4.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = TagCraft;

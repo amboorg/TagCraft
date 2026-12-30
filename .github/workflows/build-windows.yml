@@ -64,8 +64,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: windows
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}
-          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}"
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.0' }}
+          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.0' }}"
           releaseBody: ${{ needs.release-notes.outputs.body }}
           releaseDraft: false
           prerelease: false
@@ -75,7 +75,7 @@ jobs:
       - name: Package Windows portable zip
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.0' }}
         run: |
           $zip = ../scripts/package-portable.ps1 -Version ($env:TAG -replace '^v', '')
           Get-FileHash $zip -Algorithm SHA256
@@ -132,7 +132,7 @@ jobs:
 
       - name: Package macOS zip
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.3.0' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.0' }}
         run: |
           VERSION="${TAG#v}"
           ZIP_NAME="TagCraft-${VERSION}-macOS.zip"

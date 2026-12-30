@@ -8,7 +8,9 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  Download,
   ExternalLink,
+  FolderInput,
   FolderOpen,
   ImagePlus,
   ListOrdered,
@@ -20,6 +22,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Replace,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -47,7 +50,8 @@ import {
   getModifiedFields,
   LoadedTrack,
   mergeMetadata,
-  parseFilenameSimple,
+  OrganizeExecutionSummary,
+  OrganizeMode,
   RenameTrackOutcome,
   SaveTrackOutcome,
   SearchCandidate,
@@ -60,6 +64,12 @@ import {
 } from "./types";
 import appIconUrl from "./assets/app-icon.png";
 import { WaveformPlayerBar } from "./components/WaveformPlayerBar";
+import {
+  ExportTracklistModal,
+  FilenameToTagsModal,
+  FindReplaceModal,
+  OrganizeFilesModal,
+} from "./components/BatchToolsModals";
 
 const FORMATS = ["MP3", "FLAC", "M4A", "ALAC", "WAV", "AIFF", "OGG", "OPUS"];
 const AUTO_UPDATE_KEY = "tagcraft_auto_check_updates";
@@ -158,6 +168,9 @@ export default function App() {
   // Modals
   const [showCoverModal, setShowCoverModal] = useState(false);
   const [showFilenameModal, setShowFilenameModal] = useState(false);
+  const [showFindReplaceModal, setShowFindReplaceModal] = useState(false);
+  const [showOrganizeModal, setShowOrganizeModal] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [customQueryModal, setCustomQueryModal] = useState<{ id: string; query: string } | null>(null);
 
@@ -165,10 +178,6 @@ export default function App() {
   const [coverQuery, setCoverQuery] = useState("");
   const [coverResults, setCoverResults] = useState<CoverArtOption[]>([]);
   const [coverLoading, setCoverLoading] = useState(false);
-
-  // Filename -> Tags state
-  const [fnOverwrite, setFnOverwrite] = useState(false);
-  const [fnOnlySelected, setFnOnlySelected] = useState(false);
 
   // Rename files state
   const [renameTemplate, setRenameTemplate] = useState("{track} - {artist} - {title}");
@@ -749,6 +758,22 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !editing) {
         e.preventDefault();
         setSelectedIds(new Set(filteredTracks.map((t) => t.id)));
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p" && tracks.length > 0) {
+        e.preventDefault();
+        setShowFilenameModal(true);
+      } else if (
+        tracks.length > 0 &&
+        (((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f") ||
+          ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "h" && !editing))
+      ) {
+        e.preventDefault();
+        setShowFindReplaceModal(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m" && tracks.length > 0) {
+        e.preventDefault();
+        setShowOrganizeModal(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e" && tracks.length > 0) {
+        e.preventDefault();
+        setShowExportModal(true);
       } else if (e.key === " " && !editing) {
         const target = isPlaying
           ? tracks.find((t) => t.id === playingId) ?? playingTrack
@@ -1044,25 +1069,85 @@ export default function App() {
     }
   };
 
-  const applyFilenameToTags = () => {
-    const targetIds = fnOnlySelected && selectedIds.size > 0 ? selectedIds : new Set(tracks.map((t) => t.id));
+  const applyFilenameUpdates = (
+    updates: Map<string, AudioMetadata>,
+    updatedCount: number,
+    unmatchedCount: number
+  ) => {
     setTracks((prev) =>
       prev.map((t) => {
-        if (!targetIds.has(t.id)) return t;
-        const parsed = parseFilenameSimple(t.fileBaseName);
-        return {
-          ...t,
-          draft: {
-            ...t.draft,
-            trackNumber: fnOverwrite || !t.draft.trackNumber ? parsed.trackNumber || t.draft.trackNumber : t.draft.trackNumber,
-            artist: fnOverwrite || !t.draft.artist ? parsed.artist || t.draft.artist : t.draft.artist,
-            title: fnOverwrite || !t.draft.title ? parsed.title || t.draft.title : t.draft.title,
-          },
-        };
+        const nextMeta = updates.get(t.id);
+        if (!nextMeta) return t;
+        return { ...t, draft: { ...nextMeta, artwork: t.draft.artwork } };
       })
     );
-    setShowFilenameModal(false);
-    notify(`Extracted tags from filenames (${targetIds.size})`);
+    if (updatedCount > 0 && unmatchedCount > 0) {
+      notify(`Staged tags for ${updatedCount} tracks (${unmatchedCount} unmatched)`);
+    } else if (updatedCount > 0) {
+      notify(`Staged tags for ${updatedCount} tracks`);
+    } else if (unmatchedCount > 0) {
+      notify("No files matched the pattern", true);
+    } else {
+      notify("No fields changed");
+    }
+  };
+
+  const applyFindReplaceUpdates = (updates: Map<string, AudioMetadata>, totalMatches: number) => {
+    setTracks((prev) =>
+      prev.map((t) => {
+        const nextMeta = updates.get(t.id);
+        if (!nextMeta) return t;
+        return { ...t, draft: { ...nextMeta, artwork: t.draft.artwork } };
+      })
+    );
+    notify(`Updated ${updates.size} tracks (${totalMatches} matches staged)`);
+  };
+
+  const handleBeforeOrganizeMove = (movingIds: Set<string>) => {
+    if (playingId && movingIds.has(playingId)) {
+      const el = audioRef.current;
+      if (el) {
+        el.pause();
+        el.removeAttribute("src");
+        el.load();
+      }
+      setIsPlaying(false);
+      setPlayingId(null);
+      setCurrentTime(0);
+    }
+  };
+
+  const handleOrganizeExecuted = (summary: OrganizeExecutionSummary, mode: OrganizeMode) => {
+    if (mode === "move") {
+      const movedMap = new Map(
+        summary.outcomes.filter((o) => o.ok && o.movedOrCopied).map((o) => [o.id, o])
+      );
+      if (movedMap.size > 0) {
+        setTracks((prev) =>
+          prev.map((t) => {
+            const out = movedMap.get(t.id);
+            if (!out) return t;
+            return {
+              ...t,
+              path: out.destinationPath,
+              fileName: out.newFileName,
+              fileBaseName: out.newFileBaseName,
+              parentFolder: out.newParentFolder,
+            };
+          })
+        );
+      }
+    }
+    const verb = mode === "move" ? "Moved" : "Copied";
+    if (summary.failedCount > 0) {
+      notify(`${verb} ${summary.succeededCount}, skipped ${summary.skippedCount}, failed ${summary.failedCount}`, true);
+    } else if (summary.succeededCount > 0) {
+      const emptyNote =
+        summary.removedEmptyFolders > 0 ? ` · removed ${summary.removedEmptyFolders} empty folders` : "";
+      notify(`${verb} ${summary.succeededCount} files${emptyNote}`);
+    } else {
+      notify("All files are already organized or skipped");
+    }
   };
 
   const applyRenameFiles = async () => {
@@ -1138,12 +1223,26 @@ export default function App() {
                 <Wrench size={13} /> Tools <ChevronDown size={12} />
               </button>
               {showToolsMenu && (
-                <div className="popover-menu left">
+                <div className="popover-menu left" style={{ width: 255 }}>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowFilenameModal(true); }}>
-                    <Pencil size={14} /> Tags from Filename…
+                    <Pencil size={14} /> <span style={{ flex: 1 }}>Tags from Filename / Path…</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧P</span>
+                  </button>
+                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowFindReplaceModal(true); }}>
+                    <Replace size={14} /> <span style={{ flex: 1 }}>Find & Replace / Transform…</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧F</span>
+                  </button>
+                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowOrganizeModal(true); }}>
+                    <FolderInput size={14} /> <span style={{ flex: 1 }}>Organize / Move to Folders…</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧M</span>
                   </button>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowRenameModal(true); }}>
                     <FolderOpen size={14} /> Rename Files from Tags…
+                  </button>
+                  <div className="menu-sep" />
+                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowExportModal(true); }}>
+                    <Download size={14} /> <span style={{ flex: 1 }}>Export Tracklist…</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧E</span>
                   </button>
                   <div className="menu-sep" />
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); cleanJunkAll(); }}>
@@ -2041,27 +2140,45 @@ export default function App() {
         </div>
       )}
 
-      {/* Filename -> Tags Modal */}
+      {/* Filename / Path -> Tags Modal */}
       {showFilenameModal && (
-        <div className="modal-backdrop" onClick={() => setShowFilenameModal(false)}>
-          <div className="modal-card" style={{ width: 520, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Tags from Filename</div>
-            <label className="settings-row" style={{ padding: 0 }}>
-              <span>Overwrite existing fields</span>
-              <input type="checkbox" checked={fnOverwrite} onChange={(e) => setFnOverwrite(e.target.checked)} />
-            </label>
-            {selectedIds.size > 0 && (
-              <label className="settings-row" style={{ padding: 0 }}>
-                <span>Selected only ({selectedIds.size})</span>
-                <input type="checkbox" checked={fnOnlySelected} onChange={(e) => setFnOnlySelected(e.target.checked)} />
-              </label>
-            )}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
-              <button className="btn" onClick={() => setShowFilenameModal(false)}>Cancel</button>
-              <button className="btn btn-primary" onClick={applyFilenameToTags}>Apply</button>
-            </div>
-          </div>
-        </div>
+        <FilenameToTagsModal
+          tracks={tracks}
+          selectedTracks={selectedTracks}
+          onApply={applyFilenameUpdates}
+          onClose={() => setShowFilenameModal(false)}
+        />
+      )}
+
+      {/* Batch Find & Replace + Transform Modal */}
+      {showFindReplaceModal && (
+        <FindReplaceModal
+          tracks={tracks}
+          selectedTracks={selectedTracks}
+          onApply={applyFindReplaceUpdates}
+          onClose={() => setShowFindReplaceModal(false)}
+        />
+      )}
+
+      {/* Organize / Move to Folders Modal */}
+      {showOrganizeModal && (
+        <OrganizeFilesModal
+          tracks={tracks}
+          selectedTracks={selectedTracks}
+          onBeforeMove={handleBeforeOrganizeMove}
+          onExecuted={handleOrganizeExecuted}
+          onClose={() => setShowOrganizeModal(false)}
+        />
+      )}
+
+      {/* Export Tracklist Modal */}
+      {showExportModal && (
+        <ExportTracklistModal
+          tracks={tracks}
+          selectedTracks={selectedTracks}
+          onNotify={notify}
+          onClose={() => setShowExportModal(false)}
+        />
       )}
 
       {/* Rename Files Modal */}

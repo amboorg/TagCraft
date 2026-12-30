@@ -1,4 +1,5 @@
 mod audio;
+mod batch_tools;
 mod cache;
 mod credentials;
 mod lookup;
@@ -384,6 +385,66 @@ async fn rename_tracks(inputs: Vec<RenameTrackInput>) -> Result<Vec<RenameTrackO
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn preview_filename_to_tags(
+    tracks: Vec<batch_tools::FilenameParseTrackInput>,
+    pattern: String,
+    overwrite_existing: bool,
+) -> Vec<batch_tools::FilenameParsePreviewItem> {
+    batch_tools::preview_filename_to_tags(&tracks, &pattern, overwrite_existing)
+}
+
+#[tauri::command]
+fn preview_batch_find_replace(
+    tracks: Vec<batch_tools::BatchTextTrackInput>,
+    options: batch_tools::BatchFindReplaceOptions,
+) -> batch_tools::BatchFindReplacePreview {
+    batch_tools::preview_batch_find_replace(&tracks, &options)
+}
+
+#[tauri::command]
+fn preview_organize_files(
+    tracks: Vec<batch_tools::OrganizeTrackInput>,
+    destination_root: String,
+    template: String,
+    collision_policy: batch_tools::CollisionPolicy,
+) -> Vec<batch_tools::OrganizePreviewItem> {
+    batch_tools::preview_organize_files(&tracks, &destination_root, &template, collision_policy)
+}
+
+#[tauri::command]
+async fn execute_organize_files(
+    request: batch_tools::OrganizeRequest,
+) -> Result<batch_tools::OrganizeExecutionSummary, String> {
+    tokio::task::spawn_blocking(move || batch_tools::execute_organize_files(&request))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn render_tracklist_export(
+    tracks: Vec<batch_tools::ExportTrackInput>,
+    format: batch_tools::TracklistExportFormat,
+) -> String {
+    batch_tools::export_tracklist(&tracks, format)
+}
+
+#[tauri::command]
+async fn export_tracklist_to_file(
+    tracks: Vec<batch_tools::ExportTrackInput>,
+    format: batch_tools::TracklistExportFormat,
+    output_path: String,
+) -> Result<usize, String> {
+    let count = tracks.len();
+    tokio::task::spawn_blocking(move || {
+        let content = batch_tools::export_tracklist(&tracks, format);
+        std::fs::write(&output_path, content.as_bytes()).map_err(|e| e.to_string())?;
+        Ok(count)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_paths = match paths::init_process_env() {
@@ -426,6 +487,12 @@ pub fn run() {
             fetch_artwork_url,
             load_artwork_file,
             rename_tracks,
+            preview_filename_to_tags,
+            preview_batch_find_replace,
+            preview_organize_files,
+            execute_organize_files,
+            render_tracklist_export,
+            export_tracklist_to_file,
             get_credentials,
             save_credentials,
             test_discogs_token,

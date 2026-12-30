@@ -223,7 +223,7 @@ pub struct SaveTrackInput {
 }
 
 /// Mirrors the keys of `AudioMetadata` in `types.ts`
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TagField {
     Title,

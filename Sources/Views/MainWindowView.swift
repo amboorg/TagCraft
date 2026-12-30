@@ -79,6 +79,15 @@ public struct MainWindowView: View {
         .sheet(isPresented: $store.showFilenameToTagsSheet) {
             FilenameToTagsSheet(store: store)
         }
+        .sheet(isPresented: $store.showFindReplaceSheet) {
+            FindReplaceSheet(store: store)
+        }
+        .sheet(isPresented: $store.showOrganizeFilesSheet) {
+            OrganizeFilesSheet(store: store)
+        }
+        .sheet(isPresented: $store.showExportTracklistSheet) {
+            ExportTracklistSheet(store: store)
+        }
         .sheet(isPresented: $store.showRenameFilesSheet) {
             RenameFilesSheet(store: store)
         }

@@ -251,7 +251,7 @@ public struct MiniPlayerBar: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
-        .frame(maxWidth: 240, alignment: .trailing)
+        .frame(maxWidth: 340, alignment: .trailing)
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(

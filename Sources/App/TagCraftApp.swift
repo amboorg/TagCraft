@@ -115,14 +115,33 @@ struct TagCraftApp: App {
 
                 Divider()
 
-                Button(String(localized: "Tags from Filename…", comment: "Menu item to extract tags from filenames")) {
+                Button(String(localized: "Tags from Filename / Path…", comment: "Menu item to extract tags from filenames and paths")) {
                     store.showFilenameToTagsSheet = true
                 }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .disabled(store.tracks.isEmpty)
+
+                Button(String(localized: "Find & Replace / Transform…", comment: "Menu item for batch find, replace, and case transforms")) {
+                    store.showFindReplaceSheet = true
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+                .disabled(store.tracks.isEmpty)
+
+                Button(String(localized: "Organize / Move to Folders…", comment: "Menu item to organize audio files into folders by template")) {
+                    store.showOrganizeFilesSheet = true
+                }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
                 .disabled(store.tracks.isEmpty)
 
                 Button(String(localized: "Rename Files from Tags…", comment: "Menu item to rename audio files using tags")) {
                     store.showRenameFilesSheet = true
                 }
+                .disabled(store.tracks.isEmpty)
+
+                Button(String(localized: "Export Tracklist…", comment: "Menu item to export tracklist as CSV, M3U8, or TXT")) {
+                    store.showExportTracklistSheet = true
+                }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(store.tracks.isEmpty)
 
                 Button(String(localized: "Clean Junk from Tags", comment: "Menu item to strip junk text and URLs from tags")) {

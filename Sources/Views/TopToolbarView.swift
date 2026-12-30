@@ -22,13 +22,33 @@ public struct TopToolbarView: View {
                             Button {
                                 store.showFilenameToTagsSheet = true
                             } label: {
-                                Label(String(localized: "Tags from Filename…", comment: "Tools menu item to parse tags from filenames"), systemImage: "text.badge.plus")
+                                Label(String(localized: "Tags from Filename / Path…", comment: "Tools menu item to parse tags from filenames and folder paths"), systemImage: "text.badge.plus")
+                            }
+
+                            Button {
+                                store.showFindReplaceSheet = true
+                            } label: {
+                                Label(String(localized: "Find & Replace / Transform…", comment: "Tools menu item for batch find, replace, and case transforms"), systemImage: "magnifyingglass.circle")
+                            }
+
+                            Button {
+                                store.showOrganizeFilesSheet = true
+                            } label: {
+                                Label(String(localized: "Organize / Move to Folders…", comment: "Tools menu item to organize audio files into folders by template"), systemImage: "folder.badge.gearshape")
                             }
 
                             Button {
                                 store.showRenameFilesSheet = true
                             } label: {
                                 Label(String(localized: "Rename Files from Tags…", comment: "Tools menu item to rename files from tags"), systemImage: "pencil.and.outline")
+                            }
+
+                            Divider()
+
+                            Button {
+                                store.showExportTracklistSheet = true
+                            } label: {
+                                Label(String(localized: "Export Tracklist…", comment: "Tools menu item to export tracklist as CSV, M3U8, or TXT"), systemImage: "square.and.arrow.up")
                             }
 
                             Divider()

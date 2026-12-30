@@ -134,6 +134,108 @@ export interface RenameTrackOutcome {
   error: string | null;
 }
 
+export interface FilenameFieldChange {
+  field: keyof AudioMetadata;
+  fieldLabel: string;
+  parsedValue: string;
+  currentValue: string;
+  willApply: boolean;
+}
+
+export interface FilenameParsePreviewItem {
+  id: string;
+  fileName: string;
+  relativeDisplayPath: string;
+  matched: boolean;
+  changes: FilenameFieldChange[];
+  hasApplicableChanges: boolean;
+  resultingMetadata: AudioMetadata;
+}
+
+export type BatchTextFieldScope =
+  | "allText"
+  | "title"
+  | "artist"
+  | "album"
+  | "albumArtist"
+  | "genre"
+  | "comment";
+
+export type BatchTextTransform =
+  | "none"
+  | "titleCase"
+  | "sentenceCase"
+  | "uppercase"
+  | "lowercase"
+  | "trimCollapse"
+  | "swapArtistTitle";
+
+export interface BatchFindReplaceOptions {
+  scope: BatchTextFieldScope;
+  find: string;
+  replace: string;
+  caseSensitive: boolean;
+  useRegex: boolean;
+  wholeWord: boolean;
+  transform: BatchTextTransform;
+}
+
+export interface BatchFieldDiff {
+  field: keyof AudioMetadata;
+  fieldLabel: string;
+  before: string;
+  after: string;
+  matchCount: number;
+}
+
+export interface BatchTrackDiff {
+  id: string;
+  fileName: string;
+  fieldDiffs: BatchFieldDiff[];
+  resultingMetadata: AudioMetadata;
+}
+
+export interface BatchFindReplacePreview {
+  regexError: string | null;
+  totalMatches: number;
+  affectedTracks: BatchTrackDiff[];
+}
+
+export type OrganizeMode = "move" | "copy";
+export type CollisionPolicy = "suffix" | "skip";
+
+export interface OrganizePreviewItem {
+  id: string;
+  sourcePath: string;
+  destinationPath: string;
+  relativeDestination: string;
+  status: "ready" | "unchanged" | "collisionSuffix" | "collisionSkip" | "invalid";
+  error: string | null;
+}
+
+export interface OrganizeExecutionOutcome {
+  id: string;
+  sourcePath: string;
+  destinationPath: string;
+  newFileName: string;
+  newFileBaseName: string;
+  newParentFolder: string;
+  status: string;
+  ok: boolean;
+  movedOrCopied: boolean;
+  error: string | null;
+}
+
+export interface OrganizeExecutionSummary {
+  outcomes: OrganizeExecutionOutcome[];
+  succeededCount: number;
+  skippedCount: number;
+  failedCount: number;
+  removedEmptyFolders: number;
+}
+
+export type TracklistExportFormat = "csv" | "m3u8" | "txt";
+
 export type TrackStatus =
   | { kind: "idle" }
   | { kind: "searching" }

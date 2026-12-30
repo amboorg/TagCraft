@@ -60,6 +60,9 @@ public final class AppStore {
     public var showCoverGallery: Bool = false
     public var showFilenameToTagsSheet: Bool = false
     public var showRenameFilesSheet: Bool = false
+    public var showFindReplaceSheet: Bool = false
+    public var showOrganizeFilesSheet: Bool = false
+    public var showExportTracklistSheet: Bool = false
     public var showSearchOptionsPopover: Bool = false
 
     public let player = AudioPlayerService()
@@ -731,6 +734,161 @@ public final class AppStore {
             tracks[idx].draft = FilenameParser.applyPattern(pattern, to: tracks[idx], overwrite: overwrite)
         }
         showToast(String(localized: "Extracted tags from \(targets.count) filenames", comment: "Toast after parsing tags from filenames"))
+    }
+
+    public func applyFilenameTagPattern(_ pattern: String, overwrite: Bool, onlySelected: Bool) {
+        let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
+        let items = FilenameTagPatternParser.preview(
+            tracks: targetTracks,
+            pattern: pattern,
+            overwriteExisting: overwrite
+        )
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        var updated = 0
+        var unmatched = 0
+
+        for idx in tracks.indices {
+            guard let item = byID[tracks[idx].id] else { continue }
+            if !item.matched {
+                unmatched += 1
+                continue
+            }
+            if item.hasApplicableChanges {
+                tracks[idx].draft = item.resultingMetadata
+                updated += 1
+            }
+        }
+
+        if updated > 0 && unmatched > 0 {
+            showToast(String(localized: "Staged tags for \(updated) tracks (\(unmatched) unmatched)", comment: "Toast after parsing tags from filename/path with some unmatched files"))
+        } else if updated > 0 {
+            showToast(String(localized: "Staged tags for \(updated) tracks", comment: "Toast after parsing tags from filename/path"))
+        } else if unmatched > 0 {
+            showToast(String(localized: "No files matched the pattern", comment: "Toast when no files matched filename pattern"), isError: true)
+        } else {
+            showToast(String(localized: "No fields changed", comment: "Toast when filename pattern produced no tag changes"))
+        }
+    }
+
+    public func applyBatchFindReplace(_ options: BatchFindReplaceOptions, onlySelected: Bool) {
+        let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
+        let preview = BatchFindReplaceEngine.preview(tracks: targetTracks, options: options)
+        if let regexErr = preview.regexError {
+            showToast(regexErr, isError: true)
+            return
+        }
+
+        let byID = Dictionary(uniqueKeysWithValues: preview.affectedTracks.map { ($0.id, $0) })
+        var updatedTracks = 0
+        for idx in tracks.indices {
+            guard let diff = byID[tracks[idx].id] else { continue }
+            tracks[idx].draft = diff.resultingMetadata
+            updatedTracks += 1
+        }
+
+        if updatedTracks > 0 {
+            showToast(String(localized: "Updated \(updatedTracks) tracks (\(preview.totalMatches) matches staged)", comment: "Toast after staging batch find and replace edits"))
+        } else {
+            showToast(String(localized: "No matching fields found", comment: "Toast when batch find and replace matched nothing"))
+        }
+    }
+
+    public func organizeFiles(
+        destinationRoot: URL,
+        template: String,
+        mode: OrganizeMode,
+        collisionPolicy: CollisionPolicy,
+        removeEmptySourceFolders: Bool,
+        onlySelected: Bool
+    ) {
+        let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
+        guard !targetTracks.isEmpty else { return }
+
+        if mode == .move, let playingID = player.currentTrackID,
+           targetTracks.contains(where: { $0.id == playingID }) {
+            player.stop()
+        }
+
+        Task {
+            let summary = await Task.detached(priority: .userInitiated) {
+                FileOrganizerEngine.execute(
+                    tracks: targetTracks,
+                    destinationRoot: destinationRoot,
+                    template: template,
+                    mode: mode,
+                    collisionPolicy: collisionPolicy,
+                    removeEmptySourceFolders: removeEmptySourceFolders
+                )
+            }.value
+
+            await MainActor.run {
+                if mode == .move {
+                    let movedByID = Dictionary(
+                        uniqueKeysWithValues: summary.outcomes
+                            .filter { $0.ok && $0.movedOrCopied }
+                            .map { ($0.id, $0.destinationURL) }
+                    )
+                    for idx in self.tracks.indices {
+                        if let newURL = movedByID[self.tracks[idx].id] {
+                            self.tracks[idx].url = newURL
+                        }
+                    }
+                }
+
+                let actionWord = mode == .move
+                    ? String(localized: "Moved", comment: "Past tense verb for moved files")
+                    : String(localized: "Copied", comment: "Past tense verb for copied files")
+                if summary.failedCount > 0 {
+                    self.showToast(
+                        String(localized: "\(actionWord) \(summary.succeededCount), skipped \(summary.skippedCount), failed \(summary.failedCount)", comment: "Toast after organizing files with some failures"),
+                        isError: true
+                    )
+                } else if summary.succeededCount > 0 {
+                    if summary.removedEmptyFolders > 0 {
+                        self.showToast(
+                            String(localized: "\(actionWord) \(summary.succeededCount) files · removed \(summary.removedEmptyFolders) empty folders", comment: "Toast after organizing files and pruning empty folders")
+                        )
+                    } else {
+                        self.showToast(
+                            String(localized: "\(actionWord) \(summary.succeededCount) files", comment: "Toast after organizing files into folders")
+                        )
+                    }
+                } else {
+                    self.showToast(String(localized: "All files are already organized or skipped", comment: "Toast when file organize had nothing to move or copy"))
+                }
+            }
+        }
+    }
+
+    public func presentExportTracklistPanel(format: TracklistExportFormat, onlySelected: Bool) {
+        let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
+        guard !targetTracks.isEmpty else { return }
+
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = format.defaultFileName
+        panel.canCreateDirectories = true
+        if let utType = UTType(filenameExtension: format.fileExtension) {
+            panel.allowedContentTypes = [utType]
+        }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            let content = TracklistExporter.export(tracks: targetTracks, format: format)
+            do {
+                try content.write(to: url, atomically: true, encoding: .utf8)
+                showToast(String(localized: "Exported \(targetTracks.count) tracks to \(url.lastPathComponent)", comment: "Toast after exporting tracklist file"))
+            } catch {
+                showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    public func copyTracklistToClipboard(format: TracklistExportFormat, onlySelected: Bool) {
+        let targetTracks = onlySelected && !selectedIDs.isEmpty ? selectedTracks : tracks
+        guard !targetTracks.isEmpty else { return }
+        let content = TracklistExporter.export(tracks: targetTracks, format: format)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(content, forType: .string)
+        showToast(String(localized: "Copied \(targetTracks.count) tracks (\(format.fileExtension.uppercased()))", comment: "Toast after copying tracklist to clipboard"))
     }
 
     public func renameFiles(template: String, onlySelected: Bool) {

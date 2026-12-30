@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TagCraft — Fast Batch Audio Tagger &amp; HD Cover Art Editor for macOS</title>
-  <meta name="description" content="Native macOS batch audio tagger and HD cover art editor. Auto-tag 100+ tracks in seconds across MP3, FLAC, M4A, ALAC, WAV, AIFF, OGG, and Opus with zero subscriptions.">
+  <title>TagCraft — Fast Batch Audio Tagger &amp; HD Cover Art Editor (macOS &amp; Windows)</title>
+  <meta name="description" content="Native macOS &amp; Windows batch audio tagger and HD cover art editor. Auto-tag 100+ tracks across MP3, FLAC, M4A, ALAC, WAV, AIFF, OGG, and Opus with 5-source lookup, batch tools, and a 20k-entry cache.">
   <meta name="theme-color" content="#0B0C0F">
 
   <!-- OpenGraph -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TagCraft">
-  <meta property="og:title" content="TagCraft — Fast Batch Audio Tagger for macOS">
-  <meta property="og:description" content="Drop 100+ tracks, match accurate metadata and 1000×1000 cover art from iTunes, Deezer &amp; MusicBrainz, review every diff, and save losslessly. Free &amp; open source.">
+  <meta property="og:title" content="TagCraft — Batch Audio Tagger for macOS &amp; Windows">
+  <meta property="og:description" content="Drop 100+ tracks, match tags and 1000×1000 cover art from iTunes, Deezer, Discogs, MusicBrainz &amp; AcoustID, use batch power tools, review every diff, and save losslessly.">
   <meta property="og:url" content="https://amboorg.github.io/TagCraft/">
   <meta property="og:image" content="https://amboorg.github.io/TagCraft/assets/app-icon.png">
   <meta property="og:image:width" content="1024">
@@ -19,8 +19,8 @@
 
   <!-- Twitter -->
   <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="TagCraft — Fast Batch Audio Tagger for macOS">
-  <meta name="twitter:description" content="Native SwiftUI batch audio tagger for MP3, FLAC, M4A, WAV, AIFF, OGG &amp; Opus. Auto-tag 100+ tracks with HD cover art. Free, no telemetry.">
+  <meta name="twitter:title" content="TagCraft — Batch Audio Tagger for macOS &amp; Windows">
+  <meta name="twitter:description" content="Pure SwiftUI (macOS) &amp; Tauri/Rust (Windows) batch audio tagger for MP3, FLAC, M4A, WAV, AIFF, OGG &amp; Opus. Free, open source, zero telemetry.">
   <meta name="twitter:image" content="https://amboorg.github.io/TagCraft/assets/app-icon.png">
 
   <link rel="icon" type="image/png" href="assets/favicon.png">
@@ -40,6 +40,7 @@
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#whats-new" data-i18n="nav.whatsNew">What's New</a>
         <a href="#install" data-i18n="nav.install">Install</a>
         <a href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
@@ -78,13 +79,13 @@
           <span class="pill-dot"></span>
           <span id="release-version">v1.4.1</span>
           <span class="pill-divider">·</span>
-          <span data-i18n="hero.platform">macOS 14+ · Apple Silicon &amp; Intel</span>
+          <span data-i18n="hero.platform">macOS 14+ &amp; Windows 10/11 (x64)</span>
         </a>
 
         <h1 class="hero-title" data-i18n="hero.title">Fast lookup &amp; batch tagging for up to 100+ tracks.</h1>
 
         <p class="hero-subtitle" data-i18n="hero.subtitle">
-          Drop entire albums or folders, automatically match accurate tags and 1000×1000 cover art in seconds, inspect every field diff before saving, and write lossless spec-compliant metadata directly to your files.
+          Drop entire albums, multi-disc box sets, or folders — match tags and 1000×1000 cover art across 5 sources, run batch power tools, review every diff before saving, and write lossless metadata directly to your files.
         </p>
 
         <div class="hero-actions">
@@ -96,6 +97,14 @@
             </svg>
             <span data-i18n="hero.download">Download for macOS</span>
             <span class="btn-meta" id="download-meta">ZIP</span>
+          </a>
+
+          <a class="btn btn-secondary" id="download-win-btn" href="https://github.com/amboorg/TagCraft/releases/latest">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801"/>
+            </svg>
+            <span data-i18n="hero.downloadWin">Windows</span>
+            <span class="btn-meta" id="download-win-meta">EXE</span>
           </a>
 
           <a class="btn btn-secondary" href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer">
@@ -124,14 +133,15 @@
     <section class="showcase" aria-labelledby="showcase-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="showcase-heading" data-i18n="showcase.title">Native macOS workspace built for speed</h2>
-          <p data-i18n="showcase.subtitle">Switch views to explore batch auto-tagging, field-level diff inspection, and the HD cover art gallery.</p>
+          <h2 id="showcase-heading" data-i18n="showcase.title">Native workspace built for speed (v1.4.1)</h2>
+          <p data-i18n="showcase.subtitle">Interactive preview of the workspace, multi-source diff inspector, HD cover gallery, and batch power tools.</p>
         </div>
 
         <div class="showcase-tabs" role="tablist" aria-label="Interface preview tabs">
           <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="workspace" data-i18n="showcase.tabWorkspace">Batch Workspace</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="inspector" data-i18n="showcase.tabInspector">Candidates &amp; Diffs</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="covers" data-i18n="showcase.tabCovers">HD Cover Gallery</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tools" data-i18n="showcase.tabTools">Batch Power Tools</button>
         </div>
 
         <div class="mac-window" id="showcase-window">
@@ -144,9 +154,10 @@
             <div class="window-title">
               <img src="assets/favicon.png" alt="" width="16" height="16">
               <span>TagCraft</span>
-              <span class="window-pill">100 tracks · 94 matched</span>
+              <span class="window-pill">100 tracks · Disc 1/2 · 20k cache</span>
             </div>
             <div class="window-actions">
+              <span class="mini-chip">Tools ▾</span>
               <span class="mini-chip accent">Auto-Tag All</span>
               <span class="mini-chip success">Save ⌘S</span>
             </div>
@@ -175,25 +186,25 @@
                   <span class="cell-title">Instant Crush (feat. Julian Casablancas) <em class="diff-dot"></em></span>
                   <span>Daft Punk</span>
                   <span class="fmt aiff">AIFF</span>
-                  <span class="status matched">96% · Deezer</span>
+                  <span class="status matched">97% · Discogs</span>
                 </div>
                 <div class="table-row">
                   <span class="mono">03</span>
                   <span class="cell-title">Nightcall <em class="diff-dot"></em></span>
                   <span>Kavinsky</span>
                   <span class="fmt mp3">MP3</span>
-                  <span class="status matched">99% · iTunes</span>
+                  <span class="status matched">99% · Deezer</span>
                 </div>
                 <div class="table-row">
                   <span class="mono">04</span>
                   <span class="cell-title">Resonance <em class="diff-dot"></em></span>
                   <span>HOME</span>
                   <span class="fmt wav">WAV</span>
-                  <span class="status matched">91% · MusicBrainz</span>
+                  <span class="status matched">93% · AcoustID</span>
                 </div>
                 <div class="table-row">
                   <span class="mono">05</span>
-                  <span class="cell-title">A Real Hero</span>
+                  <span class="cell-title">A Real Hero (Disc 2)</span>
                   <span>College &amp; Electric Youth</span>
                   <span class="fmt m4a">ALAC</span>
                   <span class="status saved">Saved</span>
@@ -203,7 +214,7 @@
                   <span class="cell-title">Sunset</span>
                   <span>The Midnight</span>
                   <span class="fmt opus">OPUS</span>
-                  <span class="status searching">Matching…</span>
+                  <span class="status matched">95% · MusicBrainz</span>
                 </div>
               </div>
 
@@ -227,12 +238,12 @@
                   </div>
                   <div class="field-row-2">
                     <div class="field-item is-changed">
-                      <label>Year</label>
-                      <div class="field-val mono">2011</div>
+                      <label>Disc / Year</label>
+                      <div class="field-val mono">1/2 · 2011</div>
                     </div>
                     <div class="field-item is-changed">
-                      <label>BPM</label>
-                      <div class="field-val mono">105</div>
+                      <label>Label / Cat#</label>
+                      <div class="field-val mono">Naïve · NV82221</div>
                     </div>
                   </div>
                   <div class="field-item">
@@ -245,8 +256,10 @@
             <div class="mini-player">
               <span class="play-btn" aria-hidden="true">▶</span>
               <span class="player-track">M83 — Midnight City</span>
-              <div class="player-bar"><span style="width: 38%"></span></div>
-              <span class="mono muted">1:32 / 4:03</span>
+              <div class="waveform-bars" aria-hidden="true">
+                <i class="played" style="height:28%"></i><i class="played" style="height:54%"></i><i class="played" style="height:76%"></i><i class="played" style="height:48%"></i><i class="played" style="height:90%"></i><i class="played" style="height:64%"></i><i class="played" style="height:82%"></i><i class="played" style="height:42%"></i><i class="played" style="height:94%"></i><i class="played" style="height:68%"></i><i class="played" style="height:52%"></i><i class="played" style="height:86%"></i><i class="played" style="height:72%"></i><i class="played" style="height:40%"></i><i style="height:88%"></i><i style="height:62%"></i><i style="height:96%"></i><i style="height:58%"></i><i style="height:78%"></i><i style="height:44%"></i><i style="height:92%"></i><i style="height:70%"></i><i style="height:50%"></i><i style="height:84%"></i><i style="height:66%"></i><i style="height:38%"></i><i style="height:74%"></i><i style="height:56%"></i><i style="height:80%"></i><i style="height:46%"></i><i style="height:60%"></i><i style="height:32%"></i>
+              </div>
+              <span class="mono muted">1:32 / -2:31</span>
             </div>
           </div>
 
@@ -265,9 +278,9 @@
                 <div class="cand-card">
                   <div>
                     <strong>Midnight City — M83</strong>
-                    <span>Midnight City (Single) · 2011 · 4:03</span>
+                    <span>Hurry Up, We're Dreaming (2×LP) · NV82221</span>
                   </div>
-                  <span class="status matched">94% · Deezer</span>
+                  <span class="status matched">96% · Discogs</span>
                 </div>
                 <div class="cand-card">
                   <div>
@@ -330,6 +343,43 @@
               </div>
             </div>
           </div>
+          <!-- Tab 4: Batch Power Tools (v1.4.0) -->
+          <div class="window-panel" data-panel="tools">
+            <div class="tools-layout">
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <strong>Tags from Filename / Path</strong>
+                  <span class="tool-kbd">⌘⇧P / Ctrl+Shift+P</span>
+                </div>
+                <div class="tool-tpl">%artist%/%album%/CD%disc%/%track%. %title%</div>
+                <div class="tool-preview">Live preview → <span>Disc 1 · 01 · M83 — Midnight City</span></div>
+              </div>
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <strong>Find &amp; Replace + Transform</strong>
+                  <span class="tool-kbd">⌘⇧F / Ctrl+Shift+F</span>
+                </div>
+                <div class="tool-tpl">Regex: \s*\[320kbps\]$ → "" · Title Case</div>
+                <div class="tool-preview">Safe regex validation, whole word, <span>Swap Artist ↔ Title</span></div>
+              </div>
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <strong>Organize / Move to Folders</strong>
+                  <span class="tool-kbd">⌘⇧M / Ctrl+Shift+M</span>
+                </div>
+                <div class="tool-tpl">%albumartist%/%year% - %album%/%track% - %title%</div>
+                <div class="tool-preview">Collision preview (<span>suffix (2) / skip</span>), cleanup empty dirs</div>
+              </div>
+              <div class="tool-card">
+                <div class="tool-card-head">
+                  <strong>Export Tracklist</strong>
+                  <span class="tool-kbd">⌘⇧E / Ctrl+Shift+E</span>
+                </div>
+                <div class="tool-tpl">CSV (RFC 4180) · M3U8 (#EXTINF) · TXT</div>
+                <div class="tool-preview">Live preview, selected or all tracks, <span>Copy to Clipboard</span></div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -339,26 +389,26 @@
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="features.title">Everything you need for a clean music library</h2>
-          <p data-i18n="features.subtitle">Engineered in pure Swift &amp; SwiftUI with zero third-party dependencies.</p>
+          <p data-i18n="features.subtitle">Pure Swift &amp; SwiftUI on macOS (zero dependencies) and Tauri + Rust on Windows.</p>
         </div>
 
         <div class="bento-grid">
           <article class="bento-card bento-wide">
             <div class="card-icon">⚡</div>
-            <h3 data-i18n="features.batchTitle">Batch tagging for up to 100+ tracks at once</h3>
-            <p data-i18n="features.batchDesc">Drop folders or hundreds of tracks and run parallel lookups (up to 10 concurrent requests). Album artwork is cached per release so whole albums finish in seconds.</p>
+            <h3 data-i18n="features.batchTitle">Batch tagging + 20,000-entry sharded cache (v1.4.1)</h3>
+            <p data-i18n="features.batchDesc">Drop folders or hundreds of tracks and run parallel lookups. A 256-way sharded release cache (20,000 entries / 500 MB, 14-day TTL) with O(log N) LRU pruning handles ~100,000-track libraries in milliseconds.</p>
           </article>
 
           <article class="bento-card">
             <div class="card-icon">🎯</div>
-            <h3 data-i18n="features.lookupTitle">Smart multi-source lookup</h3>
-            <p data-i18n="features.lookupDesc">Release-First album matching across iTunes / Apple Music, Deezer, Discogs, MusicBrainz + Cover Art Archive, and AcoustID — preserving live volumes, Deluxe editions, and smart filename cleanup (e.g. 005. R_I - The Wave.flac).</p>
+            <h3 data-i18n="features.lookupTitle">5-source &amp; multi-disc lookup</h3>
+            <p data-i18n="features.lookupDesc">Release-First matching across iTunes / Apple Music, Deezer, Discogs (Label &amp; Cat#), MusicBrainz + Cover Art Archive, and optional AcoustID — with box-set multi-disc grouping and Deluxe/Remastered tracking.</p>
           </article>
 
           <article class="bento-card">
             <div class="card-icon">🎛️</div>
-            <h3 data-i18n="features.formatsTitle">Lossless pure-Swift codecs</h3>
-            <p data-i18n="features.formatsDesc">Reads and writes spec-compliant tags with atomic file replacement and zero audio re-encoding.</p>
+            <h3 data-i18n="features.formatsTitle">Lossless native codecs</h3>
+            <p data-i18n="features.formatsDesc">Reads and writes spec-compliant tags with atomic file replacement and byte-exact audio stream preservation.</p>
             <div class="format-tags">
               <span>FLAC</span><span>AIFF</span><span>WAV</span><span>MP3</span><span>M4A / ALAC</span><span>OGG</span><span>OPUS</span>
             </div>
@@ -372,14 +422,62 @@
 
           <article class="bento-card">
             <div class="card-icon">🛠️</div>
-            <h3 data-i18n="features.toolsTitle">Batch tools &amp; live preview</h3>
-            <p data-i18n="features.toolsDesc">Parse tags from filenames, rename files from tags with live preview, clean junk brackets, auto-number tracks, and audition with the waveform Audition Bar (Space) in Light &amp; Dark Mode.</p>
+            <h3 data-i18n="features.toolsTitle">Power-user batch tools (v1.4.0)</h3>
+            <p data-i18n="features.toolsDesc">Parse tags from paths (⌘⇧P), batch Find &amp; Replace with regex/transforms (⌘⇧F), Organize/Move to folders (⌘⇧M), Export CSV/M3U8/TXT (⌘⇧E), plus waveform Audition Bar (Space) and custom accent colors.</p>
           </article>
 
           <article class="bento-card bento-wide">
             <div class="card-icon">🔒</div>
-            <h3 data-i18n="features.nativeTitle">Native macOS UI — free, open source, zero telemetry</h3>
-            <p data-i18n="features.nativeDesc">Built with SwiftUI for macOS 14+. No Electron, no accounts, no subscriptions, and no analytics. Every change is staged and highlighted until you press ⌘S.</p>
+            <h3 data-i18n="features.nativeTitle">macOS &amp; Windows — free, open source, zero telemetry</h3>
+            <p data-i18n="features.nativeDesc">Native SwiftUI (macOS 14+) and Tauri + Rust (Windows 10/11 installer &amp; portable .zip). No accounts, no subscriptions, no analytics. Every change is staged and highlighted until you save (⌘S / Ctrl+S).</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- What's New -->
+    <section class="changelog" id="whats-new">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="changelog.title">What's new in recent releases</h2>
+          <p data-i18n="changelog.subtitle">Highlights from v1.2.0 through v1.4.1 across macOS and Windows.</p>
+        </div>
+
+        <div class="changelog-grid">
+          <article class="changelog-card">
+            <div class="changelog-head">
+              <span class="changelog-ver latest">v1.4.1</span>
+              <span class="changelog-date">Dec 30, 2026</span>
+            </div>
+            <h3 data-i18n="changelog.v141Title">Scalable 20k release cache</h3>
+            <p data-i18n="changelog.v141Desc">Limits raised to 20,000 entries / 500 MB (14-day TTL), 256-way sharded directory layout, compact _index.v1, and O(log N) LRU pruning (~8–10 ms on 20k entries).</p>
+          </article>
+
+          <article class="changelog-card">
+            <div class="changelog-head">
+              <span class="changelog-ver">v1.4.0</span>
+              <span class="changelog-date">Dec 30, 2026</span>
+            </div>
+            <h3 data-i18n="changelog.v140Title">Batch power-user tools</h3>
+            <p data-i18n="changelog.v140Desc">Tags from Filename/Path (⌘⇧P), Find &amp; Replace + Transform (⌘⇧F), Organize/Move to Folders (⌘⇧M), and Export Tracklist to CSV, M3U8, or TXT (⌘⇧E).</p>
+          </article>
+
+          <article class="changelog-card">
+            <div class="changelog-head">
+              <span class="changelog-ver">v1.3.0</span>
+              <span class="changelog-date">Dec 30, 2026</span>
+            </div>
+            <h3 data-i18n="changelog.v130Title">Windows portable build</h3>
+            <p data-i18n="changelog.v130Desc">Standalone portable .zip for Windows 10/11 (x64) with self-contained data folder next to TagCraft.exe and clear read-only folder diagnostics.</p>
+          </article>
+
+          <article class="changelog-card">
+            <div class="changelog-head">
+              <span class="changelog-ver">v1.2.0</span>
+              <span class="changelog-date">Dec 29, 2026</span>
+            </div>
+            <h3 data-i18n="changelog.v120Title">Multi-disc box sets &amp; cache</h3>
+            <p data-i18n="changelog.v120Desc">Multi-disc box set grouping and matching, local release cache with full macOS/Windows parity, and improved Discogs / AcoustID matching.</p>
           </article>
         </div>
       </div>
@@ -424,7 +522,14 @@
               <code id="install-xattr">xattr -dr com.apple.quarantine /Applications/TagCraft.app</code>
               <button type="button" class="copy-btn" data-copy-target="install-xattr" data-i18n="common.copy">Copy</button>
             </div>
-            <p class="win-note" data-i18n="install.winNote">Looking for Windows? A native Windows 10/11 (x64) installer and portable .zip are also available in GitHub Releases.</p>
+            <div class="win-card">
+              <h4 data-i18n="install.winTitle">Windows 10 / 11 (x64)</h4>
+              <p data-i18n="install.winNote">Install without admin privileges (per-user NSIS setup) or extract the portable .zip with settings stored in a local data/ folder.</p>
+              <div class="win-links">
+                <a class="win-link" id="win-setup-link" href="https://github.com/amboorg/TagCraft/releases/latest">Installer (.exe)</a>
+                <a class="win-link" id="win-portable-link" href="https://github.com/amboorg/TagCraft/releases/latest">Portable (.zip)</a>
+              </div>
+            </div>
           </div>
 
           <div class="faq-list">
@@ -442,7 +547,7 @@
 
             <details>
               <summary data-i18n="faq.q3">Which audio formats are supported?</summary>
-              <p data-i18n="faq.a3">MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis, and Opus — all handled by native pure-Swift codecs.</p>
+              <p data-i18n="faq.a3">MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis, and Opus — native pure-Swift codecs on macOS and Lofty (Rust) on Windows.</p>
             </details>
 
             <details>

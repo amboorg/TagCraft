@@ -6,97 +6,125 @@
   const translations = {
     en: {
       'nav.features': 'Features',
+      'nav.whatsNew': "What's New",
       'nav.install': 'Install',
-      'hero.platform': 'macOS 14+ · Apple Silicon & Intel',
+      'hero.platform': 'macOS 14+ & Windows 10/11 (x64)',
       'hero.title': 'Fast lookup & batch tagging for up to 100+ tracks.',
-      'hero.subtitle': 'Drop entire albums or folders, automatically match accurate tags and 1000×1000 cover art in seconds, inspect every field diff before saving, and write lossless spec-compliant metadata directly to your files.',
+      'hero.subtitle': 'Drop entire albums, multi-disc box sets, or folders — match tags and 1000×1000 cover art across 5 sources, run batch power tools, review every diff before saving, and write lossless metadata directly to your files.',
       'hero.download': 'Download for macOS',
+      'hero.downloadWin': 'Windows',
       'hero.adHocBadge': 'Ad-hoc signed build',
       'hero.adHocHint': 'If macOS Gatekeeper warns on first launch, run in Terminal:',
       'common.copy': 'Copy',
       'common.copied': 'Copied!',
-      'showcase.title': 'Native macOS workspace built for speed',
-      'showcase.subtitle': 'Switch views to explore batch auto-tagging, field-level diff inspection, and the HD cover art gallery.',
+      'showcase.title': 'Native workspace built for speed (v1.4.1)',
+      'showcase.subtitle': 'Interactive preview of the workspace, multi-source diff inspector, HD cover gallery, and batch power tools.',
       'showcase.tabWorkspace': 'Batch Workspace',
       'showcase.tabInspector': 'Candidates & Diffs',
       'showcase.tabCovers': 'HD Cover Gallery',
+      'showcase.tabTools': 'Batch Power Tools',
       'features.title': 'Everything you need for a clean music library',
-      'features.subtitle': 'Engineered in pure Swift & SwiftUI with zero third-party dependencies.',
-      'features.batchTitle': 'Batch tagging for up to 100+ tracks at once',
-      'features.batchDesc': 'Drop folders or hundreds of tracks and run parallel lookups (up to 10 concurrent requests). Album artwork is cached per release so whole albums finish in seconds.',
-      'features.lookupTitle': 'Smart multi-source lookup',
-      'features.lookupDesc': 'Release-First album matching across iTunes / Apple Music, Deezer, Discogs, MusicBrainz + Cover Art Archive, and AcoustID — preserving live volumes, Deluxe editions, and smart filename cleanup (e.g. 005. R_I - The Wave.flac).',
-      'features.formatsTitle': 'Lossless pure-Swift codecs',
-      'features.formatsDesc': 'Reads and writes spec-compliant tags with atomic file replacement and zero audio re-encoding.',
+      'features.subtitle': 'Pure Swift & SwiftUI on macOS (zero dependencies) and Tauri + Rust on Windows.',
+      'features.batchTitle': 'Batch tagging + 20,000-entry sharded cache (v1.4.1)',
+      'features.batchDesc': 'Drop folders or hundreds of tracks and run parallel lookups. A 256-way sharded release cache (20,000 entries / 500 MB, 14-day TTL) with O(log N) LRU pruning handles ~100,000-track libraries in milliseconds.',
+      'features.lookupTitle': '5-source & multi-disc lookup',
+      'features.lookupDesc': 'Release-First matching across iTunes / Apple Music, Deezer, Discogs (Label & Cat#), MusicBrainz + Cover Art Archive, and optional AcoustID — with box-set multi-disc grouping and Deluxe/Remastered tracking.',
+      'features.formatsTitle': 'Lossless native codecs',
+      'features.formatsDesc': 'Reads and writes spec-compliant tags with atomic file replacement and byte-exact audio stream preservation.',
       'features.coverTitle': 'HD 1000×1000 Cover Gallery',
       'features.coverDesc': 'Browse high-resolution artwork candidates, apply one cover to an entire album in a click, or drop your own PNG/JPEG image.',
-      'features.toolsTitle': 'Batch tools & live preview',
-      'features.toolsDesc': 'Parse tags from filenames, rename files from tags with live preview, clean junk brackets, auto-number tracks, and audition with the waveform Audition Bar (Space) in Light & Dark Mode.',
-      'features.nativeTitle': 'Native macOS UI — free, open source, zero telemetry',
-      'features.nativeDesc': 'Built with SwiftUI for macOS 14+. No Electron, no accounts, no subscriptions, and no analytics. Every change is staged and highlighted until you press ⌘S.',
+      'features.toolsTitle': 'Power-user batch tools (v1.4.0)',
+      'features.toolsDesc': 'Parse tags from paths (⌘⇧P), batch Find & Replace with regex/transforms (⌘⇧F), Organize/Move to folders (⌘⇧M), Export CSV/M3U8/TXT (⌘⇧E), plus waveform Audition Bar (Space) and custom accent colors.',
+      'features.nativeTitle': 'macOS & Windows — free, open source, zero telemetry',
+      'features.nativeDesc': 'Native SwiftUI (macOS 14+) and Tauri + Rust (Windows 10/11 installer & portable .zip). No accounts, no subscriptions, no analytics. Every change is staged and highlighted until you save (⌘S / Ctrl+S).',
+      'changelog.title': "What's new in recent releases",
+      'changelog.subtitle': 'Highlights from v1.2.0 through v1.4.1 across macOS and Windows.',
+      'changelog.v141Title': 'Scalable 20k release cache',
+      'changelog.v141Desc': 'Limits raised to 20,000 entries / 500 MB (14-day TTL), 256-way sharded directory layout, compact _index.v1, and O(log N) LRU pruning (~8–10 ms on 20k entries).',
+      'changelog.v140Title': 'Batch power-user tools',
+      'changelog.v140Desc': 'Tags from Filename/Path (⌘⇧P), Find & Replace + Transform (⌘⇧F), Organize/Move to Folders (⌘⇧M), and Export Tracklist to CSV, M3U8, or TXT (⌘⇧E).',
+      'changelog.v130Title': 'Windows portable build',
+      'changelog.v130Desc': 'Standalone portable .zip for Windows 10/11 (x64) with self-contained data folder next to TagCraft.exe and clear read-only folder diagnostics.',
+      'changelog.v120Title': 'Multi-disc box sets & cache',
+      'changelog.v120Desc': 'Multi-disc box set grouping and matching, local release cache with full macOS/Windows parity, and improved Discogs / AcoustID matching.',
       'install.title': 'Quick Install & FAQ',
-      'install.subtitle': 'Up and running on macOS 14+ in under a minute.',
+      'install.subtitle': 'Up and running on macOS 14+ or Windows 10/11 in under a minute.',
       'install.stepsTitle': 'Install on macOS',
       'install.step1': 'Download the latest <code>TagCraft-*-macOS.zip</code> from GitHub Releases and unzip it.',
       'install.step2': 'Drag <strong>TagCraft.app</strong> into your <strong>Applications</strong> folder.',
       'install.step3': 'On first launch, right-click <strong>TagCraft.app → Open</strong>, or clear the quarantine attribute in Terminal:',
-      'install.winNote': 'Looking for Windows? A native Windows 10/11 (x64) installer and portable .zip are also available in GitHub Releases.',
+      'install.winTitle': 'Windows 10 / 11 (x64)',
+      'install.winNote': 'Install without admin privileges (per-user NSIS setup) or extract the portable .zip with settings stored in a local data/ folder.',
       'faq.title': 'Frequently Asked Questions',
       'faq.q1': 'Does TagCraft re-encode or alter my audio streams?',
       'faq.a1': 'Never. TagCraft only updates metadata containers (ID3v2, Vorbis Comments, MP4 ilst, RIFF INFO) using atomic file writes, keeping your audio data bit-for-bit intact.',
       'faq.q2': 'Why does macOS show an unidentified developer warning?',
       'faq.a2': 'TagCraft is free, open-source software signed ad-hoc without a paid Apple Developer ID certificate. You can inspect the source code, build it yourself with Xcode, or clear quarantine with the xattr command.',
       'faq.q3': 'Which audio formats are supported?',
-      'faq.a3': 'MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis, and Opus — all handled by native pure-Swift codecs.',
+      'faq.a3': 'MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis, and Opus — native pure-Swift codecs on macOS and Lofty (Rust) on Windows.',
       'faq.q4': 'Are changes written automatically during auto-tag?',
-      'faq.a4': 'No. Auto-tag only fills staged drafts and highlights modified fields so you can review candidates or edit tags before pressing Save (⌘S).'
+      'faq.a4': 'No. Auto-tag only fills staged drafts and highlights modified fields so you can review candidates or edit tags before pressing Save (⌘S / Ctrl+S).'
     },
     ru: {
       'nav.features': 'Возможности',
+      'nav.whatsNew': 'Новое',
       'nav.install': 'Установка',
-      'hero.platform': 'macOS 14+ · Apple Silicon и Intel',
+      'hero.platform': 'macOS 14+ и Windows 10/11 (x64)',
       'hero.title': 'Быстрый поиск и пакетное тегирование до 100+ треков.',
-      'hero.subtitle': 'Перетащите альбомы или папки, автоматически подберите точные теги и обложки 1000×1000 за секунды, проверьте каждое изменение перед сохранением и запишите метаданные без перекодирования аудио.',
+      'hero.subtitle': 'Перетащите альбомы, мультидисковые бокс-сеты или папки — подберите теги и обложки 1000×1000 по 5 источникам, используйте пакетные инструменты, проверьте каждый дифф и сохраните метаданные без перекодирования.',
       'hero.download': 'Скачать для macOS',
+      'hero.downloadWin': 'Windows',
       'hero.adHocBadge': 'Локальная подпись (ad-hoc)',
       'hero.adHocHint': 'Если macOS Gatekeeper предупреждает при первом запуске, выполните в Терминале:',
       'common.copy': 'Копировать',
       'common.copied': 'Скопировано',
-      'showcase.title': 'Нативный интерфейс macOS, созданный для скорости',
-      'showcase.subtitle': 'Переключайте вкладки, чтобы посмотреть пакетный режим, сравнение кандидатов и галерею HD-обложек.',
+      'showcase.title': 'Нативный интерфейс для скорости (v1.4.1)',
+      'showcase.subtitle': 'Интерактивное превью рабочей области, сравнения кандидатов, галереи HD-обложек и пакетных инструментов.',
       'showcase.tabWorkspace': 'Пакетная работа',
       'showcase.tabInspector': 'Кандидаты и диффы',
       'showcase.tabCovers': 'Галерея HD-обложек',
+      'showcase.tabTools': 'Пакетные утилиты',
       'features.title': 'Всё для идеального порядка в медиатеке',
-      'features.subtitle': 'Написано на чистом Swift и SwiftUI без единой сторонней зависимости.',
-      'features.batchTitle': 'Пакетная обработка до 100+ треков за раз',
-      'features.batchDesc': 'Добавляйте целые папки и запускайте параллельный поиск (до 10 потоков). Обложки кэшируются на весь альбом, поэтому обработка занимает секунды.',
-      'features.lookupTitle': 'Умный поиск по трём базам',
-      'features.lookupDesc': 'Release-First подбор альбомов по iTunes / Apple Music, Deezer, Discogs, MusicBrainz + Cover Art Archive и AcoustID — с учётом номеров томов/дисков, Deluxe/Anniversary изданий и умной очистки имён файлов (в т.ч. 005. R_I - The Wave.flac).',
+      'features.subtitle': 'Чистый Swift и SwiftUI на macOS (ноль зависимостей) и Tauri + Rust на Windows.',
+      'features.batchTitle': 'Пакетная обработка и кэш на 20 000 релизов (v1.4.1)',
+      'features.batchDesc': 'Добавляйте целые папки для параллельного поиска. 256-шардовый кэш релизов (20 000 записей / 500 МБ, TTL 14 дней) с O(log N) LRU рассчитан на библиотеки ~100 000 треков.',
+      'features.lookupTitle': 'Поиск по 5 базам и мультидискам',
+      'features.lookupDesc': 'Release-First подбор по iTunes / Apple Music, Deezer, Discogs (Label и Cat#), MusicBrainz + Cover Art Archive и AcoustID — с группировкой бокс-сетов (Disc 1/2) и учётом Deluxe/Remastered изданий.',
       'features.formatsTitle': 'Нативные кодеки без потерь',
-      'features.formatsDesc': 'Чтение и запись строго по спецификациям с атомарной заменой файлов и без перекодирования аудиопотока.',
+      'features.formatsDesc': 'Чтение и запись строго по спецификациям с атомарной заменой файлов и сохранением аудиопотока байт-в-байт.',
       'features.coverTitle': 'Галерея HD-обложек 1000×1000',
       'features.coverDesc': 'Выбирайте лучшие обложки высокого разрешения, применяйте на весь альбом в один клик или перетаскивайте свои PNG/JPEG.',
-      'features.toolsTitle': 'Пакетные инструменты и мини-плеер',
-      'features.toolsDesc': 'Теги из имени файла по шаблону, переименование файлов из тегов с превью, очистка мусора, автонумерация и новый Audition Bar с интерактивным waveform (Space) в Light и Dark Mode.',
-      'features.nativeTitle': 'Нативный macOS UI — бесплатно, открыто, без телеметрии',
-      'features.nativeDesc': 'Чистый SwiftUI для macOS 14+. Без Electron, аккаунтов, подписок и аналитики. Все изменения подсвечиваются и записываются только по ⌘S.',
+      'features.toolsTitle': 'Пакетные инструменты v1.4.0',
+      'features.toolsDesc': 'Теги из имени/пути (⌘⇧P), пакетный Поиск и замена с regex (⌘⇧F), Организация по папкам (⌘⇧M), Экспорт в CSV/M3U8/TXT (⌘⇧E), плюс waveform Audition Bar (Space) и кастомные акценты.',
+      'features.nativeTitle': 'macOS и Windows — бесплатно, открыто, без телеметрии',
+      'features.nativeDesc': 'SwiftUI (macOS 14+) и Tauri + Rust (Windows 10/11 инсталлятор и portable .zip). Без аккаунтов, подписок и аналитики. Изменения подсвечиваются до нажатия «Сохранить» (⌘S / Ctrl+S).',
+      'changelog.title': 'Что нового в последних релизах',
+      'changelog.subtitle': 'Главные изменения с v1.2.0 по v1.4.1 для macOS и Windows.',
+      'changelog.v141Title': 'Масштабируемый кэш на 20k релизов',
+      'changelog.v141Desc': 'Лимиты подняты до 20 000 записей / 500 МБ (TTL 14 дней), 256-шардовая структура, компактный индекс _index.v1 и очистка LRU за ~8–10 мс.',
+      'changelog.v140Title': 'Пакетные инструменты для медиатеки',
+      'changelog.v140Desc': 'Теги из пути (⌘⇧P), Поиск и замена + преобразования (⌘⇧F), Раскладка по папкам (⌘⇧M) и Экспорт треклиста в CSV, M3U8 и TXT (⌘⇧E).',
+      'changelog.v130Title': 'Portable-версия для Windows',
+      'changelog.v130Desc': 'Отдельный portable .zip для Windows 10/11 (x64): настройки, токены и кэш лежат в папке data рядом с TagCraft.exe.',
+      'changelog.v120Title': 'Бокс-сеты и локальный кэш',
+      'changelog.v120Desc': 'Группировка и подбор мультидисковых изданий, локальный кэш релизов с паритетом macOS/Windows и улучшенный матчинг Discogs / AcoustID.',
       'install.title': 'Быстрая установка и FAQ',
-      'install.subtitle': 'Готово к работе на macOS 14+ меньше чем за минуту.',
+      'install.subtitle': 'Готово к работе на macOS 14+ и Windows 10/11 меньше чем за минуту.',
       'install.stepsTitle': 'Установка на macOS',
       'install.step1': 'Скачайте последний архив <code>TagCraft-*-macOS.zip</code> из GitHub Releases и распакуйте его.',
       'install.step2': 'Перетащите <strong>TagCraft.app</strong> в папку <strong>Программы (Applications)</strong>.',
       'install.step3': 'При первом запуске нажмите правой кнопкой <strong>TagCraft.app → Открыть</strong> или снимите карантин в Терминале:',
-      'install.winNote': 'Нужна версия для Windows? Установщик и portable .zip для Windows 10/11 (x64) также доступны в GitHub Releases.',
+      'install.winTitle': 'Windows 10 / 11 (x64)',
+      'install.winNote': 'Установка без прав администратора (user-scope NSIS) или portable .zip с хранением настроек в локальной папке data/.',
       'faq.title': 'Частые вопросы',
       'faq.q1': 'Перекодирует ли TagCraft мои аудиофайлы?',
       'faq.a1': 'Никогда. TagCraft обновляет только контейнеры метаданных (ID3v2, Vorbis Comments, MP4 ilst, RIFF INFO) с атомарной записью — аудиопоток остаётся бит-в-бит неизменным.',
       'faq.q2': 'Почему macOS предупреждает о неизвестном разработчике?',
       'faq.a2': 'TagCraft — бесплатное приложение с открытым исходным кодом и ad-hoc подписью без платного сертификата Apple Developer ID. Вы можете проверить код, собрать его в Xcode или снять карантин командой xattr.',
       'faq.q3': 'Какие аудиоформаты поддерживаются?',
-      'faq.a3': 'MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis и Opus — все реализованы нативными pure-Swift кодеками.',
+      'faq.a3': 'MP3, FLAC, M4A / MP4 / ALAC, WAV, AIFF, OGG Vorbis и Opus — нативные pure-Swift кодеки на macOS и Lofty (Rust) на Windows.',
       'faq.q4': 'Записываются ли теги сразу при автопоиске?',
-      'faq.a4': 'Нет. Автопоиск заполняет черновики и подсвечивает изменённые поля — на диск изменения попадают только после нажатия «Сохранить» (⌘S).'
+      'faq.a4': 'Нет. Автопоиск заполняет черновики и подсвечивает изменённые поля — на диск изменения попадают только после нажатия «Сохранить» (⌘S / Ctrl+S).'
     },
     uk: {
       'nav.features': 'Можливості',
@@ -696,8 +724,9 @@
     const dict = translations[currentLang] || translations.en;
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const key = el.getAttribute('data-i18n');
-      if (dict[key]) {
-        el.innerHTML = dict[key];
+      const value = dict[key] || translations.en[key];
+      if (value) {
+        el.innerHTML = value;
       }
     });
 
@@ -765,6 +794,12 @@
     const badgeEl = document.getElementById('release-badge');
     const downloadBtn = document.getElementById('download-btn');
     const downloadMeta = document.getElementById('download-meta');
+    const winBtn = document.getElementById('download-win-btn');
+    const winMeta = document.getElementById('download-win-meta');
+    const winSetupLink = document.getElementById('win-setup-link');
+    const winPortableLink = document.getElementById('win-portable-link');
+
+    const fmtMb = (size) => (typeof size === 'number' && size > 0 ? `${(size / (1024 * 1024)).toFixed(1)} MB` : '');
 
     try {
       const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
@@ -783,16 +818,32 @@
       const assets = Array.isArray(data.assets) ? data.assets : [];
       const macAsset = assets.find((a) =>
         /mac/i.test(a.name || '') && /\.(zip|dmg)$/i.test(a.name || '')
-      ) || assets.find((a) => /\.(zip|dmg)$/i.test(a.name || ''));
+      ) || assets.find((a) => /\.(zip|dmg)$/i.test(a.name || '') && !/portable/i.test(a.name || ''));
+      const winSetupAsset = assets.find((a) => /setup\.exe$/i.test(a.name || ''));
+      const winPortableAsset = assets.find((a) => /portable\.zip$/i.test(a.name || ''));
 
       if (macAsset && macAsset.browser_download_url && downloadBtn) {
         downloadBtn.href = macAsset.browser_download_url;
-        if (downloadMeta && typeof macAsset.size === 'number' && macAsset.size > 0) {
-          const mb = (macAsset.size / (1024 * 1024)).toFixed(1);
-          downloadMeta.textContent = `${mb} MB`;
-        }
+        const sizeText = fmtMb(macAsset.size);
+        if (downloadMeta && sizeText) downloadMeta.textContent = sizeText;
       } else if (downloadBtn) {
         downloadBtn.href = FALLBACK_RELEASE_URL;
+      }
+
+      if (winSetupAsset && winSetupAsset.browser_download_url) {
+        const sizeText = fmtMb(winSetupAsset.size);
+        if (winBtn) winBtn.href = winSetupAsset.browser_download_url;
+        if (winMeta && sizeText) winMeta.textContent = sizeText;
+        if (winSetupLink) {
+          winSetupLink.href = winSetupAsset.browser_download_url;
+          winSetupLink.textContent = sizeText ? `Installer (.exe · ${sizeText})` : 'Installer (.exe)';
+        }
+      }
+
+      if (winPortableAsset && winPortableAsset.browser_download_url && winPortableLink) {
+        const sizeText = fmtMb(winPortableAsset.size);
+        winPortableLink.href = winPortableAsset.browser_download_url;
+        winPortableLink.textContent = sizeText ? `Portable (.zip · ${sizeText})` : 'Portable (.zip)';
       }
     } catch (_) {
       if (downloadBtn) downloadBtn.href = FALLBACK_RELEASE_URL;

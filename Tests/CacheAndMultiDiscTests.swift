@@ -131,6 +131,112 @@ final class CacheAndMultiDiscTests: XCTestCase {
         XCTAssertFalse(files.contains(where: { $0.pathExtension == "tmp" }), "No stray .tmp files should remain")
     }
 
+    func testLookupCacheDefaultLimitsSupport100kTracks() {
+        XCTAssertEqual(LookupCache.defaultMaxEntries, 20_000)
+        XCTAssertEqual(LookupCache.defaultMaxBytes, 500 * 1024 * 1024)
+    }
+
+    func testLookupCacheByteBudgetAndPersistedIndexReload() async {
+        let cache = LookupCache(directory: tempDir, ttl: 3600, maxEntries: 100, maxBytes: 1_500)
+        let payload = Data(repeating: 0x78, count: 320) // ~430B base64 inside JSON envelope
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        for i in 0..<6 {
+            let key = LookupCache.makeKey(provider: "deezer", kind: "album", parts: ["\(i)"])
+            await cache.set(key: key, payload: payload, now: t0.addingTimeInterval(Double(i * 10)))
+        }
+
+        let stats = await cache.stats()
+        XCTAssertLessThanOrEqual(stats.totalBytes, 1_500)
+        XCTAssertGreaterThanOrEqual(stats.entryCount, 2)
+        await cache.flushIndex()
+
+        // Reload in a brand-new LookupCache instance -> reads _index.v1 directly
+        let reloaded = LookupCache(directory: tempDir, ttl: 3600, maxEntries: 100, maxBytes: 1_500)
+        let reloadedStats = await reloaded.stats()
+        XCTAssertEqual(reloadedStats, stats)
+        let newest = LookupCache.makeKey(provider: "deezer", kind: "album", parts: ["5"])
+        let hit = await reloaded.get(key: newest, now: t0.addingTimeInterval(100))
+        XCTAssertEqual(hit, payload)
+    }
+
+    func testLookupCacheLegacyFlatFileFallbackAndClear() async throws {
+        let key = LookupCache.makeKey(provider: "itunes", kind: "album", parts: ["legacy"])
+        let legacyFile = tempDir.appendingPathComponent(LookupCache.fileName(forKey: key))
+        let payload = Data(#"{"legacy":true}"#.utf8)
+        let legacyJSON: [String: Any] = [
+            "key": key,
+            "createdAt": 1_700_000_000.0,
+            "lastAccessedAt": 1_700_000_000.0,
+            "payload": payload.base64EncodedString()
+        ]
+        let raw = try JSONSerialization.data(withJSONObject: legacyJSON)
+        try raw.write(to: legacyFile)
+
+        let cache = LookupCache(directory: tempDir, ttl: 3600, maxEntries: 100)
+        let t = Date(timeIntervalSince1970: 1_700_000_020)
+        let hit = await cache.get(key: key, now: t)
+        XCTAssertEqual(hit, payload)
+        let stats = await cache.stats()
+        XCTAssertEqual(stats.entryCount, 1)
+
+        let removed = await cache.clear()
+        XCTAssertEqual(removed, 1)
+        let after = await cache.stats()
+        XCTAssertEqual(after.entryCount, 0)
+    }
+
+    func testLookupCacheBenchmark20kEntriesScaleAndPruneSpeed() async {
+        let cache = LookupCache(
+            directory: tempDir,
+            ttl: LookupCache.defaultTTL,
+            maxEntries: LookupCache.defaultMaxEntries,
+            maxBytes: LookupCache.defaultMaxBytes
+        )
+        let payload = Data(#"{"release":"Benchmark Album","tracks":10,"year":"2024"}"#.utf8)
+        let baseTs: TimeInterval = 1_700_000_000
+
+        // 1. Write 20,200 entries -> 200 O(log N) LRU evictions
+        let tWrite = CFAbsoluteTimeGetCurrent()
+        for i in 0..<20_200 {
+            await cache.set(key: "mb|rel|\(i)", payload: payload, now: Date(timeIntervalSince1970: baseTs + Double(i)))
+        }
+        await cache.flushIndex()
+        let writeMs = Int((CFAbsoluteTimeGetCurrent() - tWrite) * 1000)
+
+        let stats = await cache.stats()
+        XCTAssertEqual(stats.entryCount, 20_000)
+
+        let checkDate = Date(timeIntervalSince1970: baseTs + 30_000)
+        let evicted0 = await cache.get(key: "mb|rel|0", now: checkDate)
+        let evicted199 = await cache.get(key: "mb|rel|199", now: checkDate)
+        let kept200 = await cache.get(key: "mb|rel|200", now: checkDate)
+        XCTAssertNil(evicted0)
+        XCTAssertNil(evicted199)
+        XCTAssertEqual(kept200, payload)
+
+        // 2. Measure prune() on full 20,000-entry cache (in-memory index -> zero JSON reads)
+        let tPrune = CFAbsoluteTimeGetCurrent()
+        await cache.prune(now: checkDate)
+        let pruneMs = Int((CFAbsoluteTimeGetCurrent() - tPrune) * 1000)
+
+        // 3. Measure cold restart index load on 20,000 entries
+        let tReload = CFAbsoluteTimeGetCurrent()
+        let reloaded = LookupCache(
+            directory: tempDir,
+            ttl: LookupCache.defaultTTL,
+            maxEntries: LookupCache.defaultMaxEntries,
+            maxBytes: LookupCache.defaultMaxBytes
+        )
+        let reloadedStats = await reloaded.stats()
+        let reloadMs = Int((CFAbsoluteTimeGetCurrent() - tReload) * 1000)
+
+        XCTAssertEqual(reloadedStats.entryCount, 20_000)
+        XCTAssertLessThan(pruneMs, 500, "prune() on 20,000 entries took \(pruneMs)ms")
+        XCTAssertLessThan(reloadMs, 1000, "cold index reload on 20,000 entries took \(reloadMs)ms")
+        print("[SWIFT BENCH 20k] write+200evict=\(writeMs)ms | prune=\(pruneMs)ms | cold_reload=\(reloadMs)ms | bytes=\(reloadedStats.totalBytes)")
+    }
+
     // MARK: - 2. Multi-Disc Box Set Grouping, Parsing & Matching
 
     func testMultiDiscSubfoldersAndFlatFilenamesGroupAndExtractDiscNumber() {

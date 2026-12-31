@@ -133,7 +133,7 @@
     <section class="showcase" aria-labelledby="showcase-heading">
       <div class="container">
         <div class="section-head">
-          <h2 id="showcase-heading" data-i18n="showcase.title">Real screenshots of TagCraft v1.4.1</h2>
+          <h2 id="showcase-heading" data-i18n="showcase.title">Real screenshots of TagCraft</h2>
           <p data-i18n="showcase.subtitle">Native macOS workspace, staged diffs, Tools menu, and all four v1.4 batch power-user sheets.</p>
         </div>
 
@@ -236,14 +236,23 @@
       <div class="container">
         <div class="section-head">
           <h2 data-i18n="changelog.title">What's new in recent releases</h2>
-          <p data-i18n="changelog.subtitle">Highlights from v1.2.0 through v1.4.1 across macOS and Windows.</p>
+          <p data-i18n="changelog.subtitle">Highlights from v1.2.0 through v1.4.2 across macOS and Windows.</p>
         </div>
 
         <div class="changelog-grid">
           <article class="changelog-card">
             <div class="changelog-head">
-              <span class="changelog-ver latest">v1.4.1</span>
-              <span class="changelog-date">Dec 30, 2026</span>
+              <span class="changelog-ver latest">v1.4.2</span>
+              <time class="changelog-date" datetime="2026-12-31">Dec 31, 2026</time>
+            </div>
+            <h3 data-i18n="changelog.v142Title">Safer files, 14 languages on Windows</h3>
+            <p data-i18n="changelog.v142Desc">The Windows app now speaks 14 languages. Safer saving, tag writing and file operations, smoother large libraries, and readable menus in the light theme.</p>
+          </article>
+
+          <article class="changelog-card">
+            <div class="changelog-head">
+              <span class="changelog-ver">v1.4.1</span>
+              <time class="changelog-date" datetime="2026-12-30">Dec 30, 2026</time>
             </div>
             <h3 data-i18n="changelog.v141Title">Scalable 20k release cache</h3>
             <p data-i18n="changelog.v141Desc">Limits raised to 20,000 entries / 500 MB (14-day TTL), 256-way sharded directory layout, compact _index.v1, and O(log N) LRU pruning (~8–10 ms on 20k entries).</p>
@@ -252,7 +261,7 @@
           <article class="changelog-card">
             <div class="changelog-head">
               <span class="changelog-ver">v1.4.0</span>
-              <span class="changelog-date">Dec 30, 2026</span>
+              <time class="changelog-date" datetime="2026-12-30">Dec 30, 2026</time>
             </div>
             <h3 data-i18n="changelog.v140Title">Batch power-user tools</h3>
             <p data-i18n="changelog.v140Desc">Tags from Filename/Path (⌘⇧P), Find &amp; Replace + Transform (⌘⇧F), Organize/Move to Folders (⌘⇧M), and Export Tracklist to CSV, M3U8, or TXT (⌘⇧E).</p>
@@ -261,7 +270,7 @@
           <article class="changelog-card">
             <div class="changelog-head">
               <span class="changelog-ver">v1.3.0</span>
-              <span class="changelog-date">Dec 30, 2026</span>
+              <time class="changelog-date" datetime="2026-12-30">Dec 30, 2026</time>
             </div>
             <h3 data-i18n="changelog.v130Title">Windows portable build</h3>
             <p data-i18n="changelog.v130Desc">Standalone portable .zip for Windows 10/11 (x64) with self-contained data folder next to TagCraft.exe and clear read-only folder diagnostics.</p>
@@ -270,7 +279,7 @@
           <article class="changelog-card">
             <div class="changelog-head">
               <span class="changelog-ver">v1.2.0</span>
-              <span class="changelog-date">Dec 29, 2026</span>
+              <time class="changelog-date" datetime="2026-12-29">Dec 29, 2026</time>
             </div>
             <h3 data-i18n="changelog.v120Title">Multi-disc box sets &amp; cache</h3>
             <p data-i18n="changelog.v120Desc">Multi-disc box set grouping and matching, local release cache with full macOS/Windows parity, and improved Discogs / AcoustID matching.</p>
@@ -293,7 +302,7 @@
             <div class="brew-card">
               <div class="brew-header">
                 <span class="brew-badge">Homebrew</span>
-                <span class="brew-hint">Install via Homebrew</span>
+                <span class="brew-hint" data-i18n="install.brewHint">Install via Homebrew</span>
               </div>
               <div class="code-line">
                 <code id="install-brew">brew install --cask amboorg/tap/tagcraft</code>
@@ -363,9 +372,9 @@
         <span>TagCraft by <strong>amboorg</strong> · GPL-3.0 License</span>
       </div>
       <div class="footer-links">
-        <a href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer">Repository</a>
-        <a href="https://github.com/amboorg/TagCraft/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-        <a href="https://github.com/amboorg/TagCraft/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href="https://github.com/amboorg/TagCraft" target="_blank" rel="noopener noreferrer" data-i18n="footer.repo">Repository</a>
+        <a href="https://github.com/amboorg/TagCraft/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">Releases</a>
+        <a href="https://github.com/amboorg/TagCraft/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">Issues</a>
       </div>
     </div>
   </footer>

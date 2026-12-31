@@ -33,6 +33,9 @@ pub struct AudioMetadata {
     pub label: String,
     #[serde(default)]
     pub catalog_number: String,
+    /// Plain text or LRC with `[mm:ss.xx]` timestamps
+    #[serde(default)]
+    pub lyrics: String,
     pub artwork: Option<ArtworkPayload>,
 }
 
@@ -257,6 +260,7 @@ pub enum TagField {
     Isrc,
     Label,
     CatalogNumber,
+    Lyrics,
     Artwork,
 }
 

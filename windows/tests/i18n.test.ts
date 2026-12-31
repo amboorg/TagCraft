@@ -41,7 +41,7 @@ describe("translations", () => {
   });
 
   it("keeps all placeholders in the Windows texts and has no unused ones", () => {
-    const rust = ["batch_tools", "tag_writer", "providers", "lib"].map((f) => read(`../src-tauri/src/${f}.rs`)).join("\n");
+    const rust = ["batch_tools", "tag_writer", "providers", "lyrics", "lib"].map((f) => read(`../src-tauri/src/${f}.rs`)).join("\n");
     for (const [key, texts] of Object.entries<Record<string, string>>(windows)) {
       assert.equal(Object.keys(texts).length, LANGUAGES.length - 1, key);
       for (const text of Object.values(texts)) assert.equal(placeholders(text), placeholders(key), text);

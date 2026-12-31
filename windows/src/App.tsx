@@ -17,6 +17,7 @@ import {
   ImagePlus,
   ListOrdered,
   Loader2,
+  MicVocal,
   Music2,
   PanelRight,
   Pause,
@@ -97,6 +98,8 @@ import {
   FindReplaceModal,
   OrganizeFilesModal,
 } from "./components/BatchToolsModals";
+import { FetchLyricsModal } from "./components/FetchLyricsModal";
+import { type LyricsRow, stageLyrics } from "./lyricsLogic";
 
 const FORMATS = ["MP3", "FLAC", "M4A", "ALAC", "WAV", "AIFF", "OGG", "OPUS"];
 const AUTO_UPDATE_KEY = "tagcraft_auto_check_updates";
@@ -226,6 +229,7 @@ export default function App() {
   const [showFindReplaceModal, setShowFindReplaceModal] = useState(false);
   const [showOrganizeModal, setShowOrganizeModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showLyricsModal, setShowLyricsModal] = useState(false);
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [customQueryModal, setCustomQueryModal] = useState<{ id: string; query: string } | null>(null);
 
@@ -845,6 +849,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e" && tracks.length > 0) {
         e.preventDefault();
         setShowExportModal(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "l" && tracks.length > 0) {
+        e.preventDefault();
+        setShowLyricsModal(true);
       } else if (e.key === " " && !editing) {
         const target = isPlaying
           ? tracks.find((t) => t.id === playingId) ?? playingTrack
@@ -1178,6 +1185,12 @@ export default function App() {
     notify(tr("Updated tracks: %lld, matches: %lld", updates.size, totalMatches));
   };
 
+  const applyLyrics = (rows: LyricsRow[], overwrite: boolean) => {
+    const { staged } = stageLyrics(tracksRef.current, rows, overwrite);
+    setTracks((prev) => stageLyrics(prev, rows, overwrite).tracks);
+    notify(tr("Tracks with staged lyrics: %lld", staged));
+  };
+
   const stopAndUnloadPlayer = useCallback(() => {
     const el = audioRef.current;
     if (el) {
@@ -1385,6 +1398,10 @@ export default function App() {
                     <FolderOpen size={14} /> {tr("Rename Files from Tags…")}
                   </button>
                   <div className="menu-sep" />
+                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowLyricsModal(true); }}>
+                    <MicVocal size={14} /> <span style={{ flex: 1 }}>{tr("Fetch Lyrics…")}</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧L</span>
+                  </button>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowExportModal(true); }}>
                     <Download size={14} /> <span style={{ flex: 1 }}>{tr("Export Tracklist")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧E</span>
@@ -2045,6 +2062,7 @@ export default function App() {
 
                         <FieldInput label={tr("Composer")} value={singleSelected.draft.composer} modified={diff.has("composer")} onChange={(v) => updateSingleField(singleSelected.id, "composer", v)} />
                         <FieldInput label={tr("Comment")} value={singleSelected.draft.comment} modified={diff.has("comment")} onChange={(v) => updateSingleField(singleSelected.id, "comment", v)} />
+                        <LyricsField value={singleSelected.draft.lyrics || ""} modified={diff.has("lyrics")} onChange={(v) => updateSingleField(singleSelected.id, "lyrics", v)} />
 
                         <div style={{ borderTop: "1px solid var(--hairline)", paddingTop: 10, fontSize: 11, color: "var(--text-ter)" }}>
                           <div style={{ color: "var(--text-sec)", fontWeight: 500, wordBreak: "break-all" }}>{singleSelected.fileName}</div>
@@ -2090,6 +2108,7 @@ export default function App() {
                     <BatchField label={tr("Genre")} field="genre" tracks={selectedTracks} onChange={updateBatchField} />
                   </div>
                   <BatchField label={tr("Comment")} field="comment" tracks={selectedTracks} onChange={updateBatchField} />
+                  <BatchLyrics tracks={selectedTracks} onClear={() => updateBatchField("lyrics", "")} />
                 </>
               ) : (
                 <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, color: "var(--text-ter)", textAlign: "center" }}>
@@ -2230,6 +2249,20 @@ export default function App() {
           onBeforeMove={handleBeforeOrganizeMove}
           onExecuted={handleOrganizeExecuted}
           onClose={() => setShowOrganizeModal(false)}
+        />
+      )}
+
+      {/* Fetch Lyrics Modal */}
+      {showLyricsModal && (
+        <FetchLyricsModal
+          tracks={tracks}
+          selectedTracks={selectedTracks}
+          isFileOpBusy={isFileOpBusy}
+          onNotify={notify}
+          onStage={applyLyrics}
+          onBeginSave={() => tryBeginFileOp("savingLyrics")}
+          onEndSave={() => endFileOp("savingLyrics")}
+          onClose={() => setShowLyricsModal(false)}
         />
       )}
 
@@ -2427,6 +2460,48 @@ function FieldInput({
         {modified && <span style={{ width: 5, height: 5, borderRadius: 99, background: "var(--accent)" }} />}
       </div>
       <input className={`field-input ${modified ? "modified" : ""}`} value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+function LyricsField({
+  value,
+  modified,
+  onChange,
+}: {
+  value: string;
+  modified: boolean;
+  onChange: (val: string) => void;
+}) {
+  return (
+    <div className="field-group">
+      <div className={`field-label ${modified ? "modified" : ""}`}>
+        <span>{tr("Lyrics")}</span>
+        {modified && <span style={{ width: 5, height: 5, borderRadius: 99, background: "var(--accent)" }} />}
+        {value && (
+          <button type="button" className="link-btn" onClick={() => onChange("")}>{tr("Clear Lyrics")}</button>
+        )}
+      </div>
+      <textarea
+        className={`field-input lyrics-input ${modified ? "modified" : ""}`}
+        aria-label={tr("Lyrics")}
+        rows={value ? 9 : 2}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+/** One text for several songs makes no sense, so lyrics can only be cleared here */
+function BatchLyrics({ tracks, onClear }: { tracks: TrackState[]; onClear: () => void }) {
+  const count = tracks.filter((t) => t.draft.lyrics).length;
+  return (
+    <div className="field-label">
+      <span>{tr("Tracks with lyrics: %lld of %lld", count, tracks.length)}</span>
+      {count > 0 && (
+        <button type="button" className="link-btn" onClick={onClear}>{tr("Clear Lyrics")}</button>
+      )}
     </div>
   );
 }

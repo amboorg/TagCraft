@@ -113,6 +113,9 @@ public enum ID3Codec {
         if let idx = displayedCommentIndex(in: tag), let body = decodedBody(of: tag.frames[idx], major: tag.major) {
             meta.comment = decodeCommentFrame(body)
         }
+        if let idx = displayedLyricsIndex(in: tag), let body = decodedBody(of: tag.frames[idx], major: tag.major) {
+            meta.lyrics = decodeCommentFrame(body) // USLT has the layout of COMM
+        }
         if let idx = displayedPictureIndex(in: tag), let body = decodedBody(of: tag.frames[idx], major: tag.major) {
             meta.artwork = decodeAPICFrame(body)?.1
         }
@@ -261,6 +264,17 @@ public enum ID3Codec {
         return fallback
     }
 
+    /// The lyrics shown in the UI: a frame without a description first, otherwise the first one with text
+    private static func displayedLyricsIndex(in tag: RawTag) -> Int? {
+        var fallback: Int?
+        for (i, frame) in tag.frames.enumerated() where frame.id == "USLT" {
+            guard let body = decodedBody(of: frame, major: tag.major), !decodeCommentFrame(body).isEmpty else { continue }
+            if commentDescription(body).isEmpty { return i }
+            fallback = fallback ?? i
+        }
+        return fallback
+    }
+
     /// The picture shown in the UI: front cover first, then "other", then anything else
     private static func displayedPictureIndex(in tag: RawTag) -> Int? {
         var best: (index: Int, priority: Int)?
@@ -377,9 +391,28 @@ public enum ID3Codec {
             }
             if let index { tag.frames.remove(at: index) }
             if !trimmed.isEmpty {
-                let body = encodeCommentPayload(trimmed, language: language, isV24: isV24)
+                let body = encodeCommentPayload(
+                    trimmed, language: language, encoding: textEncoding(for: trimmed, isV24: isV24)
+                )
                 let frame = RawFrame(id: "COMM", idBytes: Array("COMM".utf8), flags: (0, 0), body: body)
                 tag.frames.insert(frame, at: index ?? tag.frames.count)
+            }
+        }
+
+        if fields.contains(.lyrics) {
+            let trimmed = metadata.lyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                tag.frames.removeAll { $0.id == "USLT" }
+            } else {
+                // Lyrics in other languages stay; only the displayed ones are replaced
+                let index = displayedLyricsIndex(in: tag)
+                var language = Data("eng".utf8)
+                if let index, let body = decodedBody(of: tag.frames[index], major: tag.major) {
+                    language = body.subdata(in: 1..<4)
+                }
+                let body = encodeCommentPayload(trimmed, language: language, encoding: isV24 ? 0x03 : 0x01)
+                let frame = RawFrame(id: "USLT", idBytes: Array("USLT".utf8), flags: (0, 0), body: body)
+                if let index { tag.frames[index] = frame } else { tag.frames.append(frame) }
             }
         }
 
@@ -538,8 +571,7 @@ public enum ID3Codec {
         return Data([encoding]) + encodeText(text, encoding: encoding)
     }
 
-    private static func encodeCommentPayload(_ comment: String, language: Data, isV24: Bool) -> Data {
-        let encoding = textEncoding(for: comment, isV24: isV24)
+    private static func encodeCommentPayload(_ comment: String, language: Data, encoding: UInt8) -> Data {
         var payload = Data([encoding])
         payload.append(language)
         payload.append(contentsOf: encoding == 0x01 ? [0xFF, 0xFE, 0x00, 0x00] : [0x00]) // empty description

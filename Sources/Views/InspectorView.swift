@@ -237,6 +237,8 @@ public struct InspectorView: View {
                         original: track.original.comment,
                         isModified: diff.contains(.comment)
                     )
+
+                    lyricsEditor(for: track, isModified: diff.contains(.lyrics))
                 }
 
                 // Technical File Metadata Footer
@@ -349,6 +351,7 @@ public struct InspectorView: View {
                     }
                     batchField(label: String(localized: "Composer", comment: "Tag field label for composer"), field: .composer, tracks: tracks)
                     batchField(label: String(localized: "Comment", comment: "Tag field label for comment"), field: .comment, tracks: tracks)
+                    batchLyrics(tracks: tracks)
                 }
             }
             .padding(16)
@@ -597,6 +600,64 @@ public struct InspectorView: View {
                         .stroke(TC.hairline, lineWidth: 1)
                 )
         }
+    }
+
+    private func lyricsEditor(for track: AudioTrack, isModified: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(TagField.lyrics.label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isModified ? TC.accent : .secondary)
+                if isModified {
+                    Circle()
+                        .fill(TC.accent)
+                        .frame(width: 5, height: 5)
+                }
+                Spacer()
+                if !track.draft.lyrics.isEmpty {
+                    clearLyricsButton { store.updateField(.lyrics, value: "", for: track.id) }
+                }
+            }
+
+            TextEditor(text: binding(for: track.id, field: .lyrics))
+                .font(.system(size: 11.5))
+                .scrollContentBackground(.hidden)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+                .frame(height: track.draft.lyrics.isEmpty ? 46 : 150)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.75))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(isModified ? TC.accent.opacity(0.45) : TC.hairline, lineWidth: 1)
+                )
+                .accessibilityLabel(TagField.lyrics.label)
+        }
+    }
+
+    /// One text for several songs makes no sense, so lyrics can only be cleared here
+    private func batchLyrics(tracks: [AudioTrack]) -> some View {
+        let count = tracks.reduce(0) { $0 + ($1.draft.lyrics.isEmpty ? 0 : 1) }
+        return HStack {
+            Text("Tracks with lyrics: \(count) of \(tracks.count)", comment: "Batch inspector line with the number of selected tracks that have lyrics")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+            Spacer()
+            if count > 0 {
+                clearLyricsButton { store.updateFieldForSelected(.lyrics, value: "") }
+            }
+        }
+    }
+
+    private func clearLyricsButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("Clear Lyrics", comment: "Inspector button to remove the lyrics of a track")
+                .font(.system(size: 11))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(TC.accent)
     }
 
     private func binding(for trackID: UUID, field: TagField) -> Binding<String> {

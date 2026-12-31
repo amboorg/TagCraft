@@ -49,6 +49,12 @@ public struct TopToolbarView: View {
                             Divider()
 
                             Button {
+                                store.showFetchLyricsSheet = true
+                            } label: {
+                                Label(String(localized: "Fetch Lyrics…", comment: "Menu item to find lyrics for tracks"), systemImage: "quote.bubble")
+                            }
+
+                            Button {
                                 store.showExportTracklistSheet = true
                             } label: {
                                 Label(String(localized: "Export Tracklist…", comment: "Tools menu item to export tracklist as CSV, M3U8, or TXT"), systemImage: "square.and.arrow.up")

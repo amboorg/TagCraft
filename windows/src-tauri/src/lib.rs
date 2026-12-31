@@ -6,6 +6,7 @@ mod file_ops;
 mod id3_raw;
 mod jobs;
 mod lookup;
+mod lyrics;
 mod models;
 mod paths;
 mod providers;
@@ -362,6 +363,71 @@ fn cancel_batch_lookup(runs: State<'_, jobs::LookupRuns>, run_id: String) {
     runs.cancel(&run_id);
 }
 
+/// Its own list of runs: looking for lyrics does not stop Auto-Tag
+#[derive(Default)]
+struct LyricsRuns(jobs::LookupRuns);
+
+/// Lyrics requests at the same time; `RequestGate` keeps them below the limit of the service
+const LYRICS_JOBS: usize = 4;
+
+/// Sends a `lyrics-result` event when the search for a track starts and when it ends. Changes nothing.
+#[tauri::command]
+async fn fetch_lyrics(
+    app: AppHandle,
+    runs: State<'_, LyricsRuns>,
+    run_id: String,
+    inputs: Vec<LookupTrackInput>,
+    options: lyrics::LyricsOptions,
+) -> Result<(), String> {
+    let cancel = runs.0.begin(&run_id);
+    let providers = Arc::new(lyrics::providers());
+    let slots = Arc::new(Semaphore::new(LYRICS_JOBS));
+    let mut handles = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let (app, run_id, cancel) = (app.clone(), run_id.clone(), cancel.clone());
+        let (providers, slots) = (providers.clone(), slots.clone());
+        handles.push(tokio::spawn(async move {
+            let emit = |payload: lyrics::LyricsTrackResult| {
+                let _ = app.emit("lyrics-result", RunEvent { run_id: run_id.clone(), payload });
+            };
+            let work = async {
+                let _slot = slots.acquire().await;
+                lyrics::fetch_for_track(&providers, &input, options, emit).await
+            };
+            if let Some(result) = cancel.guard(work).await {
+                emit(result);
+            }
+        }));
+    }
+    for handle in handles {
+        handle.await.map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_lyrics(runs: State<'_, LyricsRuns>, run_id: String) {
+    runs.0.cancel(&run_id);
+}
+
+/// Everything the lyrics services have for a track, to pick another version by hand
+#[tauri::command]
+async fn search_lyrics(input: LookupTrackInput) -> Result<Vec<lyrics::LyricsCandidate>, String> {
+    lyrics::alternatives(&lyrics::providers(), &lyrics::LyricsQuery::from_track(&input))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn save_lyrics_files(
+    inputs: Vec<lyrics::LyricsFileInput>,
+    overwrite: bool,
+) -> Result<Vec<lyrics::LyricsFileOutcome>, String> {
+    tokio::task::spawn_blocking(move || lyrics::save_files(inputs, overwrite))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn enrich_candidate(
     candidate: SearchCandidate,
@@ -502,6 +568,7 @@ pub fn run() {
             Ok(())
         })
         .manage(jobs::LookupRuns::default())
+        .manage(LyricsRuns::default())
         .invoke_handler(tauri::generate_handler![
             scan_audio_paths,
             load_tracks,
@@ -510,6 +577,10 @@ pub fn run() {
             lookup_fingerprint_track,
             lookup_batch_tracks,
             cancel_batch_lookup,
+            fetch_lyrics,
+            cancel_lyrics,
+            search_lyrics,
+            save_lyrics_files,
             enrich_candidate,
             search_covers,
             fetch_artwork_url,

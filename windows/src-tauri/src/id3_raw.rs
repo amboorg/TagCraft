@@ -544,6 +544,54 @@ impl RawTag {
         self.replace(|tag, f| old.is_some() && tag.plain_comment_language(f) == old, b"COMM", body);
     }
 
+    /// The lyrics shown in the UI: a frame without a description first, otherwise the first one with
+    /// text. Returns its position, language and text.
+    fn displayed_lyrics(&self) -> Option<(usize, [u8; 3], String)> {
+        let mut fallback = None;
+        for (index, frame) in self.frames.iter().enumerate().filter(|(_, f)| &f.id == b"USLT") {
+            let Some(body) = self.decoded(frame) else { continue };
+            let Some(rest) = body.get(4..) else { continue };
+            let (description, text) = split_terminated(rest, body[0]);
+            let text = decode_text(text, body[0]);
+            let text = text.trim_matches(|c: char| c == '\0' || c == '\u{FEFF}' || c.is_whitespace());
+            if text.is_empty() {
+                continue;
+            }
+            let found = (index, [body[1], body[2], body[3]], text.to_string());
+            if decode_text(description, body[0]).trim().is_empty() {
+                return Some(found);
+            }
+            fallback = fallback.or(Some(found));
+        }
+        fallback
+    }
+
+    pub fn lyrics(&self) -> String {
+        self.displayed_lyrics().map(|(_, _, text)| text).unwrap_or_default()
+    }
+
+    /// Replaces the displayed lyrics and keeps those in other languages; empty text removes all
+    pub fn set_lyrics(&mut self, text: &str) {
+        if text.is_empty() {
+            self.frames.retain(|f| &f.id != b"USLT");
+            return;
+        }
+        let displayed = self.displayed_lyrics();
+        let language = displayed.as_ref().map_or(*b"eng", |(_, language, _)| *language);
+        // Always Unicode: players expect it, and one format per tag version is easier to check
+        let body = if self.is_v24() {
+            [&[3][..], &language, &[0], text.as_bytes()].concat()
+        } else {
+            let text: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            [&[1][..], &language, &[0xFF, 0xFE, 0, 0, 0xFF, 0xFE], &text].concat()
+        };
+        let frame = RawFrame { id: *b"USLT", flags: [0, 0], body };
+        match displayed {
+            Some((index, ..)) => self.frames[index] = frame,
+            None => self.frames.push(frame),
+        }
+    }
+
     fn picture_type(&self, frame: &RawFrame) -> Option<u8> {
         if &frame.id != b"APIC" {
             return None;

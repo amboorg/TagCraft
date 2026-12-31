@@ -220,16 +220,19 @@ public enum FLACCodec {
             return String(data: entry.subdata(in: entry.startIndex..<eq), encoding: .ascii)?.uppercased()
         }
 
+        /// Trimmed value of an entry with this key; nil when it is empty or has another key
+        private static func value(of entry: Data, key: String) -> String? {
+            guard Self.key(of: entry) == key, let eq = entry.firstIndex(of: 0x3D) else { return nil }
+            let raw = entry.subdata(in: (eq + 1)..<entry.endIndex)
+            let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) ?? ""
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
         /// Non-empty values of the first of `keys` that has any
         func values(_ keys: [String]) -> [String] {
             for key in keys {
-                let found = entries.compactMap { entry -> String? in
-                    guard Self.key(of: entry) == key, let eq = entry.firstIndex(of: 0x3D) else { return nil }
-                    let raw = entry.subdata(in: (eq + 1)..<entry.endIndex)
-                    let text = String(data: raw, encoding: .utf8) ?? String(data: raw, encoding: .isoLatin1) ?? ""
-                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    return trimmed.isEmpty ? nil : trimmed
-                }
+                let found = entries.compactMap { Self.value(of: $0, key: key) }
                 if !found.isEmpty { return found }
             }
             return []
@@ -277,6 +280,7 @@ public enum FLACCodec {
                 let key = values(["COMMENT"]).isEmpty && !values(["DESCRIPTION"]).isEmpty ? "DESCRIPTION" : "COMMENT"
                 set(key, [trimmed(metadata.comment)], replacing: [key])
             }
+            if changedFields.contains(.lyrics) { setLyrics(trimmed(metadata.lyrics)) }
             // "3/12" may live in one entry, so number and total are always rewritten together
             if !changedFields.isDisjoint(with: [.trackNumber, .trackTotal]) {
                 set("TRACKNUMBER", [trimmed(metadata.trackNumber)], replacing: ["TRACKNUMBER"])
@@ -287,6 +291,22 @@ public enum FLACCodec {
                 set("DISCTOTAL", [trimmed(metadata.discTotal)], replacing: ["DISCTOTAL", "TOTALDISCS"])
             }
         }
+
+        /// Replaces the displayed lyrics and keeps further LYRICS entries, e.g. translations; empty removes all.
+        /// UNSYNCEDLYRICS is only shown, and therefore only replaced, when there is no LYRICS.
+        private mutating func setLyrics(_ text: String) {
+            guard !text.isEmpty else { return removeAll(Self.lyricsKeys) }
+            let entry = Data("LYRICS=\(text)".utf8)
+            for key in Self.lyricsKeys {
+                if let index = entries.firstIndex(where: { Self.value(of: $0, key: key) != nil }) {
+                    entries[index] = entry
+                    return
+                }
+            }
+            set("LYRICS", [text], replacing: ["LYRICS"])
+        }
+
+        static let lyricsKeys = ["LYRICS", "UNSYNCEDLYRICS"]
 
         /// Position and content of the embedded picture shown in the UI (Ogg only)
         func displayedPicture() -> (index: Int, artwork: ArtworkData)? {
@@ -326,6 +346,7 @@ public enum FLACCodec {
         meta.genre = text("GENRE")
         meta.bpm = first("BPM")
         meta.comment = first("COMMENT", "DESCRIPTION")
+        meta.lyrics = block.values(VorbisCommentBlock.lyricsKeys).first ?? ""
         meta.composer = text("COMPOSER")
         meta.isrc = text("ISRC")
         meta.label = text("PUBLISHER", "ORGANIZATION", "LABEL")

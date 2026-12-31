@@ -53,14 +53,19 @@ public enum RIFFCodec {
 
         var (chunks, trailer) = try splitChunks(data, audioChunkID: "data") { FLACCodec.readLE32(data, at: $0) }
 
-        let infoIndex = chunks.firstIndex { $0.id == Data("LIST".utf8) && $0.payload.starts(with: Data("INFO".utf8)) }
-        let info = try updatedInfoList(
-            infoIndex.map { chunks[$0].payload }, metadata: metadata, changedFields: changedFields
-        )
-        if let infoIndex {
-            if let info { chunks[infoIndex].payload = info } else { chunks.remove(at: infoIndex) }
-        } else if let info {
-            chunks.append(Chunk(id: Data("LIST".utf8), payload: info))
+        // INFO has no entry for lyrics, so they leave the list alone
+        if changedFields != [.lyrics] {
+            let infoIndex = chunks.firstIndex {
+                $0.id == Data("LIST".utf8) && $0.payload.starts(with: Data("INFO".utf8))
+            }
+            let info = try updatedInfoList(
+                infoIndex.map { chunks[$0].payload }, metadata: metadata, changedFields: changedFields
+            )
+            if let infoIndex {
+                if let info { chunks[infoIndex].payload = info } else { chunks.remove(at: infoIndex) }
+            } else if let info {
+                chunks.append(Chunk(id: Data("LIST".utf8), payload: info))
+            }
         }
         try updateID3Chunk(in: &chunks, newChunkID: "id3 ", metadata: metadata, changedFields: changedFields)
 

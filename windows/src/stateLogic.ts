@@ -10,7 +10,7 @@ import type {
   TrackState,
 } from "./types.ts";
 
-export type FileOperationKind = "importing" | "saving" | "organizing" | "renaming";
+export type FileOperationKind = "importing" | "saving" | "organizing" | "renaming" | "savingLyrics";
 
 export interface FileOperationLock {
   current(): FileOperationKind | null;
@@ -221,6 +221,7 @@ const ALL_TEXT_FIELDS: EditableField[] = [
   "isrc",
   "label",
   "catalogNumber",
+  "lyrics",
 ];
 
 /**
@@ -270,7 +271,7 @@ export function evaluateCloseGuard(
   modifiedCount: number,
   activeFileOp: FileOperationKind | null
 ): CloseGuardDecision {
-  if (activeFileOp === "saving" || activeFileOp === "organizing" || activeFileOp === "renaming") {
+  if (activeFileOp !== null && activeFileOp !== "importing") {
     return "blockBusy";
   }
   if (modifiedCount > 0) return "promptUnsaved";

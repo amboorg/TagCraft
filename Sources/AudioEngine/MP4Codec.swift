@@ -105,6 +105,8 @@ public enum MP4Codec {
                 meta.comment = joinedText(children, in: data)
             case [0xA9, 0x77, 0x72, 0x74]: // ©wrt
                 meta.composer = joinedText(children, in: data)
+            case [0xA9, 0x6C, 0x79, 0x72]: // ©lyr
+                meta.lyrics = decodeUTF8(valueData)
             case [0x63, 0x6F, 0x76, 0x72]: // covr
                 if valueData.count > 32 {
                     let mime = (typeIndicator == 14) ? "image/png" : ArtworkData.detectMimeType(valueData)
@@ -242,6 +244,14 @@ public enum MP4Codec {
         setText(.genre, metadata.genre, [[0xA9, 0x67, 0x65, 0x6E], Array("gnre".utf8)]) // ©gen
         setText(.comment, metadata.comment, [[0xA9, 0x63, 0x6D, 0x74]]) // ©cmt
         setText(.composer, metadata.composer, [[0xA9, 0x77, 0x72, 0x74]]) // ©wrt
+
+        if changedFields.contains(.lyrics) {
+            // Not `setText`: lyrics may contain ";", which separates the values of other fields
+            let lyr: [UInt8] = [0xA9, 0x6C, 0x79, 0x72] // ©lyr
+            let trimmed = metadata.lyrics.trimmingCharacters(in: .whitespacesAndNewlines)
+            let atom = buildDataAtom(typeIndicator: 1, value: Data(trimmed.utf8))
+            replace([lyr], with: trimmed.isEmpty ? nil : wrapAtom(type: lyr, payload: atom))
+        }
 
         func setPair(_ type: String, _ first: Int, _ total: Int, trailingZeros: Int) {
             var bytes: [UInt8] = [

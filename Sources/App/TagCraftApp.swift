@@ -218,6 +218,12 @@ struct TagCraftApp: App {
                 }
                 .disabled(store.tracks.isEmpty || store.isFileOperationInProgress)
 
+                Button(String(localized: "Fetch Lyrics…", comment: "Menu item to find lyrics for tracks")) {
+                    store.showFetchLyricsSheet = true
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(store.tracks.isEmpty)
+
                 Button(String(localized: "Export Tracklist…", comment: "Menu item to export tracklist as CSV, M3U8, or TXT")) {
                     store.showExportTracklistSheet = true
                 }

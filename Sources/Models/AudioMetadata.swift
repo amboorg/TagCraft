@@ -20,6 +20,7 @@ public enum TagField: String, CaseIterable, Hashable, Sendable {
     case isrc
     case label
     case catalogNumber
+    case lyrics
     case artwork
 
     public var label: String {
@@ -40,6 +41,7 @@ public enum TagField: String, CaseIterable, Hashable, Sendable {
         case .isrc: return String(localized: "ISRC")
         case .label: return String(localized: "Label")
         case .catalogNumber: return String(localized: "Catalog #")
+        case .lyrics: return String(localized: "Lyrics")
         case .artwork: return String(localized: "Artwork")
         }
     }
@@ -177,6 +179,8 @@ public struct AudioMetadata: Equatable, Sendable {
     public var isrc: String = ""
     public var label: String = ""
     public var catalogNumber: String = ""
+    /// Plain text or LRC with `[mm:ss.xx]` timestamps, always with "\n" line ends when set by the app
+    public var lyrics: String = ""
     public var artwork: ArtworkData? = nil
 
     public init() {}
@@ -210,6 +214,7 @@ public struct AudioMetadata: Equatable, Sendable {
         if isrc != baseline.isrc { diff.insert(.isrc) }
         if label != baseline.label { diff.insert(.label) }
         if catalogNumber != baseline.catalogNumber { diff.insert(.catalogNumber) }
+        if lyrics != baseline.lyrics { diff.insert(.lyrics) }
         if artwork != baseline.artwork { diff.insert(.artwork) }
         return diff
     }
@@ -232,6 +237,7 @@ public struct AudioMetadata: Equatable, Sendable {
         case .isrc: return isrc
         case .label: return label
         case .catalogNumber: return catalogNumber
+        case .lyrics: return lyrics
         case .artwork: return artwork?.resolutionText ?? ""
         }
     }
@@ -254,6 +260,7 @@ public struct AudioMetadata: Equatable, Sendable {
         case .isrc: isrc = value
         case .label: label = value
         case .catalogNumber: catalogNumber = value
+        case .lyrics: lyrics = value
         case .artwork: break
         }
     }

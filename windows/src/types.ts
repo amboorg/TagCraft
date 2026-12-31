@@ -24,6 +24,7 @@ export interface AudioMetadata {
   isrc: string;
   label: string;
   catalogNumber: string;
+  lyrics: string;
   artwork: ArtworkPayload | null;
 }
 
@@ -311,6 +312,7 @@ export function emptyMetadata(): AudioMetadata {
     isrc: "",
     label: "",
     catalogNumber: "",
+    lyrics: "",
     artwork: null,
   };
 }
@@ -334,6 +336,7 @@ export function getModifiedFields(draft: AudioMetadata, original: AudioMetadata)
     "isrc",
     "label",
     "catalogNumber",
+    "lyrics",
   ];
   for (const k of textKeys) {
     if ((draft[k] || "") !== (original[k] || "")) diff.add(k);

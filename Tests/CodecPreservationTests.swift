@@ -520,6 +520,82 @@ final class CodecPreservationTests: XCTestCase {
         XCTAssertEqual(afterArtist.suffix(from: id3Size(afterArtist)), audio)
     }
 
+    // MARK: - Lyrics
+
+    func testLyricsFrameHasNoDescriptionAndTheEncodingOfTheTagVersion() throws {
+        let text = "[00:01.00]Привет\n[00:02.00]мир"
+        let utf16 = Data([0xFF, 0xFE]) + text.data(using: .utf16LittleEndian)!
+        let bodies: [(Int, Data)] = [
+            (3, Data([1]) + Data("eng".utf8) + Data([0xFF, 0xFE, 0, 0]) + utf16),
+            (4, Data([3]) + Data("eng".utf8) + Data([0]) + Data(text.utf8))
+        ]
+        for (major, body) in bodies {
+            let url = folder.appendingPathComponent("v2\(major).mp3")
+            try (id3Tag(major: major).tag + mpegAudio()).write(to: url)
+            var meta = try ID3Codec.read(from: url)
+            meta.lyrics = text
+            try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.lyrics], format: .mp3, to: url)
+            XCTAssertNotNil(
+                try Data(contentsOf: url).range(of: id3Frame("USLT", body, major: major)), "wrong USLT in v2.\(major)"
+            )
+        }
+    }
+
+    func testOnlyTheDisplayedLyricsFrameIsReplaced() throws {
+        func uslt(_ language: String, _ description: String, _ text: String) -> Data {
+            id3Frame("USLT", Data([0]) + Data("\(language)\(description)\0\(text)".utf8), major: 3)
+        }
+        let translation = uslt("deu", "Translation", "Zeile")
+        let frames = translation + uslt("fra", "", "Ligne") + id3Frame("TIT2", Data("\0Title".utf8), major: 3)
+        let url = folder.appendingPathComponent("languages.mp3")
+        try (Data("ID3".utf8) + Data([3, 0, 0]) + syncsafe(frames.count) + frames + mpegAudio()).write(to: url)
+
+        var meta = try ID3Codec.read(from: url)
+        XCTAssertEqual(meta.lyrics, "Ligne")
+        meta.lyrics = "New"
+        try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.lyrics], format: .mp3, to: url)
+
+        let output = try Data(contentsOf: url)
+        XCTAssertNotNil(output.range(of: translation))
+        XCTAssertNil(output.range(of: Data("Ligne".utf8)))
+        XCTAssertNotNil(output.range(of: Data([1]) + Data("fra".utf8)), "the language must be kept")
+        XCTAssertEqual(try ID3Codec.read(from: url).lyrics, "New")
+    }
+
+    func testVorbisLyricsKeepOtherEntriesAndReplaceUnsyncedOnes() throws {
+        func saved(_ entries: [String], lyrics: String) throws -> [String] {
+            var block = try XCTUnwrap(FLACCodec.VorbisCommentBlock(rawVorbisCommentBlock(entries: entries)))
+            var meta = AudioMetadata()
+            meta.lyrics = lyrics
+            block.update(metadata: meta, changedFields: [.lyrics])
+            return block.entries.map { String(decoding: $0, as: UTF8.self) }
+        }
+
+        XCTAssertEqual(
+            try saved(["LYRICS=one", "ARTIST=A", "lyrics=two", "ARTIST=B", "UNSYNCEDLYRICS=three"], lyrics: "x;\ny"),
+            ["LYRICS=x;\ny", "ARTIST=A", "lyrics=two", "ARTIST=B", "UNSYNCEDLYRICS=three"]
+        )
+        XCTAssertEqual(try saved(["UNSYNCEDLYRICS=old", "ARTIST=A"], lyrics: "new"), ["LYRICS=new", "ARTIST=A"])
+        XCTAssertEqual(try saved(["ARTIST=A", "ARTIST=B"], lyrics: "new"), ["ARTIST=A", "ARTIST=B", "LYRICS=new"])
+        XCTAssertEqual(try saved(["LYRICS=a", "ARTIST=A", "UNSYNCEDLYRICS=b"], lyrics: ""), ["ARTIST=A"])
+    }
+
+    func testWAVWithoutInfoListGetsNoneFromSavingLyrics() throws {
+        let format = riffChunk("fmt ", Data([1, 0, 2, 0]) + le32(44100) + le32(176_400) + Data([4, 0, 16, 0]))
+        let body = Data("WAVE".utf8) + format + riffChunk("data", noise(400))
+        let original = Data("RIFF".utf8) + le32(body.count) + body
+        let url = folder.appendingPathComponent("plain.wav")
+        try original.write(to: url)
+        var meta = AudioMetadata()
+        meta.title = "Unsaved"
+        meta.lyrics = "Text"
+        try AudioTagEngine.saveTrack(metadata: meta, changedFields: [.lyrics], format: .wav, to: url)
+        let output = try Data(contentsOf: url)
+        XCTAssertNil(output.range(of: Data("LIST".utf8)))
+        XCTAssertEqual(output.subdata(in: 8..<original.count), original.suffix(from: 8))
+        XCTAssertEqual(try RIFFCodec.readWAV(from: url).lyrics, "Text")
+    }
+
     // MARK: - Shared checks
 
     private func check(
@@ -548,8 +624,22 @@ final class CodecPreservationTests: XCTestCase {
             XCTAssertNotNil(output.range(of: bytes), "\(name) was lost or altered")
         }
         verifyAudio(output)
+
+        // Lyrics: added, replaced by a longer text, removed. ";" separates values in other fields only.
+        for lyrics in [Self.syncedLyrics, "Плейн; text\n\n" + Self.syncedLyrics + "\nおわり 🎵", ""] {
+            expected.lyrics = lyrics
+            try AudioTagEngine.saveTrack(metadata: expected, changedFields: [.lyrics], format: format, to: url)
+            let output = try Data(contentsOf: url)
+            XCTAssertEqual(try read(url), expected, "a field other than the lyrics changed")
+            for (name, bytes) in foreign {
+                XCTAssertNotNil(output.range(of: bytes), "\(name) was lost or altered by saving lyrics")
+            }
+            verifyAudio(output)
+        }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [file])
     }
+
+    private static let syncedLyrics = "[ar:Кино]\n[00:12.34]Группа крови — на рукаве\n[00:17.05]\n[01:02.00]It's; a line"
 
     private func checkOgg(file: String, format: AudioFormat, headers: Data, foreign: [(String, Data)]) throws {
         let audio = oggPage([noise(3000)], sequence: 2, granule: 960)

@@ -2,10 +2,11 @@ import Foundation
 
 /// MusicBrainz and Discogs ask for a real name, version and address
 public enum AppUserAgent {
-    public static let value: String = {
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
-        return "TagCraft/\(version) (+https://github.com/amboorg/TagCraft)"
-    }()
+    private static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+
+    public static let value = "TagCraft/\(version) (+https://github.com/amboorg/TagCraft)"
+    /// LRCLIB asks for "name version (homepage)"
+    public static let lrclib = "TagCraft/\(version) (https://github.com/amboorg/TagCraft)"
 }
 
 public actor ArtworkImageCache {

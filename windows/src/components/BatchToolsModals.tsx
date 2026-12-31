@@ -81,7 +81,7 @@ function parentDirOfPath(filePath: string): string {
   return usesBackslash ? dir.replace(/\//g, "\\") : dir;
 }
 
-function ScopeToggle({
+export function ScopeToggle({
   selectedCount,
   totalCount,
   onlySelected,

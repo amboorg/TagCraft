@@ -30,11 +30,12 @@ public enum FileOperationKind: Equatable, Sendable {
     case saving
     case organizing
     case renaming
+    case savingLyrics
 
     public var blocksClose: Bool {
         switch self {
         case .importing: return false
-        case .saving, .organizing, .renaming: return true
+        case .saving, .organizing, .renaming, .savingLyrics: return true
         }
     }
 }
@@ -124,6 +125,7 @@ public final class AppStore {
     public var showFindReplaceSheet: Bool = false
     public var showOrganizeFilesSheet: Bool = false
     public var showExportTracklistSheet: Bool = false
+    public var showFetchLyricsSheet: Bool = false
     public var showSearchOptionsPopover: Bool = false
 
     public let player = AudioPlayerService()
@@ -1171,6 +1173,57 @@ public final class AppStore {
         } else {
             showToast(String(localized: "No matching fields found", comment: "Toast when batch find and replace matched nothing"))
         }
+    }
+
+    // MARK: - Lyrics
+
+    /// Puts lyrics into the drafts. Without `overwrite`, tracks that have lyrics by now are left alone,
+    /// unless these are the ones in `replaceable`.
+    @discardableResult
+    public func stageLyrics(
+        _ lyrics: [UUID: String], overwrite: Bool, replaceable: [UUID: String] = [:]
+    ) -> Int {
+        var staged = 0
+        for idx in tracks.indices {
+            guard let text = lyrics[tracks[idx].id], tracks[idx].draft.lyrics != text,
+                  overwrite || tracks[idx].draft.lyrics.isEmpty
+                    || tracks[idx].draft.lyrics == replaceable[tracks[idx].id]
+            else { continue }
+            tracks[idx].draft.lyrics = text
+            staged += 1
+        }
+        showToast(String(localized: "Tracks with staged lyrics: \(staged)", comment: "Toast after adding fetched lyrics to the unsaved tag changes"))
+        return staged
+    }
+
+    /// Writes `.lrc` files next to the tracks. Returns the tracks whose file was written.
+    public func saveLyricsFiles(_ lyrics: [UUID: String], overwrite: Bool) async -> Set<UUID> {
+        guard beginFileOperation(.savingLyrics) else { return [] }
+        defer { endFileOperation(.savingLyrics) }
+
+        let jobs = tracks.compactMap { track in lyrics[track.id].map { (id: track.id, url: track.url, text: $0) } }
+        // One after another: "song.mp3" and "song.flac" share one "song.lrc"
+        let (saved, skipped, failed) = await Task.detached {
+            var saved = Set<UUID>()
+            var skipped = 0
+            var failed = 0
+            for job in jobs {
+                do {
+                    switch try LyricsSidecar.write(job.text, for: job.url, overwrite: overwrite) {
+                    case .saved: saved.insert(job.id)
+                    case .skipped: skipped += 1
+                    }
+                } catch {
+                    failed += 1
+                }
+            }
+            return (saved, skipped, failed)
+        }.value
+        showToast(
+            String(localized: "Saved .lrc files: \(saved.count), skipped: \(skipped), errors: \(failed)", comment: "Toast after saving lyrics files next to the tracks"),
+            isError: failed > 0
+        )
+        return saved
     }
 
     public func organizeFiles(

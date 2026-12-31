@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use uuid::Uuid;
@@ -73,6 +73,36 @@ pub fn copy_file(src: &Path, dest: &Path) -> io::Result<()> {
         fs::rename(&temp, dest)
     })();
     if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Writes a complete file or nothing. An existing file is only replaced with `overwrite`, even when
+/// it appears while this runs; returns whether the file was written.
+pub fn write_file(dest: &Path, content: &[u8], overwrite: bool) -> io::Result<bool> {
+    if !overwrite && dest.symlink_metadata().is_ok() {
+        return Ok(false);
+    }
+    let folder = dest.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let temp = folder.join(format!(".tagcraft-{}.tmp", Uuid::new_v4()));
+    let result = (|| {
+        let mut file = File::options().write(true).create_new(true).open(&temp)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        drop(file);
+        if overwrite {
+            return rename(&temp, dest).map(|()| true);
+        }
+        // Unlike a rename, a hard link never replaces a file. FAT volumes have none.
+        match fs::hard_link(&temp, dest) {
+            Ok(()) => fs::remove_file(&temp).map(|()| true),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(_) if dest.symlink_metadata().is_ok() => Ok(false),
+            Err(_) => rename(&temp, dest).map(|()| true),
+        }
+    })();
+    if !matches!(result, Ok(true)) {
         let _ = fs::remove_file(&temp);
     }
     result

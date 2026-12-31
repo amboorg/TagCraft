@@ -36,6 +36,24 @@ public enum AtomicFileWriter {
         }
     }
 
+    /// Like `write`, but never replaces a file: returns false when one exists, even if it appeared just now
+    public static func writeNew(_ data: Data, to destinationURL: URL) throws -> Bool {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: destinationURL.path) else { return false }
+        let dir = destinationURL.deletingLastPathComponent()
+        let tempURL = dir.appendingPathComponent(".tagcraft-\(UUID().uuidString).tmp")
+        do {
+            try data.write(to: tempURL, options: .withoutOverwriting)
+            try syncToDisk(tempURL)
+            try fm.moveItem(at: tempURL, to: destinationURL)
+            return true
+        } catch {
+            try? fm.removeItem(at: tempURL)
+            if (error as? CocoaError)?.code == .fileWriteFileExists { return false }
+            throw AudioTagError.writeFailed(error.localizedDescription)
+        }
+    }
+
     public static func syncToDisk(_ url: URL) throws {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

@@ -252,6 +252,20 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
             .unwrap_or_default()
             .to_string();
 
+        meta.lyrics = tag
+            .get_string(&ItemKey::Lyrics)
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| {
+                tag.items()
+                    .find(|i| {
+                        matches!(i.key(), ItemKey::Unknown(k) if k.eq_ignore_ascii_case("UNSYNCEDLYRICS"))
+                    })
+                    .and_then(|i| i.value().text())
+            })
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+
         // Pick FrontCover first, otherwise first picture
         let pic = tag
             .pictures()
@@ -355,6 +369,7 @@ fn show_repeated_id3_frames(path: &Path, file_type: FileType, meta: &mut AudioMe
             *field = tag.text_values(id).join(tag_writer::MULTI_VALUE_SEPARATOR);
         }
     }
+    meta.lyrics = tag.lyrics();
     // lofty shows "(4)Eurodisco" as two genres; the text after the number replaces the number
     let genres = tag.text_values(b"TCON");
     if !genres.is_empty() {

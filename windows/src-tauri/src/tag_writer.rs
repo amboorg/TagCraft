@@ -46,6 +46,7 @@ const ALL_FIELDS: &[TagField] = &[
     TagField::Isrc,
     TagField::Label,
     TagField::CatalogNumber,
+    TagField::Lyrics,
     TagField::Artwork,
 ];
 
@@ -289,7 +290,8 @@ fn write_tags(file: &mut File, file_type: FileType, edits: &Edits) -> Result<(),
         FileType::Aiff => return save_id3v2(file, Container::Aiff, edits),
         FileType::Wav => {
             let mut parsed: WavFile = parse(file)?;
-            if let Some(info) = parsed.riff_info_mut() {
+            // INFO has no entry for lyrics, so they leave the list alone
+            if let Some(info) = parsed.riff_info_mut().filter(|_| edits.fields != [TagField::Lyrics]) {
                 edits.apply_to_riff_info(info);
                 info.save_to(file, options)
                     .map_err(|e| format!("Failed to write tags: {e}"))?;
@@ -625,6 +627,7 @@ impl<'a> Edits<'a> {
             TagField::Label => &meta.label,
             TagField::CatalogNumber => &meta.catalog_number,
             TagField::Comment => &meta.comment,
+            TagField::Lyrics => &meta.lyrics,
             TagField::TrackNumber => &meta.track_number,
             TagField::TrackTotal => &meta.track_total,
             TagField::DiscNumber => &meta.disc_number,
@@ -690,6 +693,9 @@ impl<'a> Edits<'a> {
         }
         if self.changed(TagField::Comment) {
             tag.set_comment(self.text(TagField::Comment));
+        }
+        if self.changed(TagField::Lyrics) {
+            tag.set_lyrics(self.text(TagField::Lyrics));
         }
         if self.changed(TagField::Artwork) {
             tag.set_picture(self.picture.as_ref().map(|p| RawPicture {
@@ -766,6 +772,9 @@ impl<'a> Edits<'a> {
                 set(tag, keys, self.values(field, old_count));
             }
         }
+        if self.changed(TagField::Lyrics) {
+            self.apply_lyrics_to_vorbis(tag);
+        }
         // "3/12" may live in one entry, so number and total are always rewritten together
         if self.any_changed(&[TagField::TrackNumber, TagField::TrackTotal]) {
             set(tag, &["TRACKNUMBER"], self.values(TagField::TrackNumber, 1));
@@ -777,6 +786,32 @@ impl<'a> Edits<'a> {
         }
         if self.changed(TagField::Year) {
             set(tag, &["DATE", "YEAR"], self.year.map(|y| y.to_string()).into_iter().collect());
+        }
+    }
+
+    /// Replaces the displayed lyrics and keeps further LYRICS entries, e.g. translations; empty removes
+    /// all. UNSYNCEDLYRICS is only shown, and therefore only replaced, when there is no LYRICS.
+    fn apply_lyrics_to_vorbis(&self, tag: &mut VorbisComments) {
+        const KEYS: [&str; 2] = ["LYRICS", "UNSYNCEDLYRICS"];
+        let text = self.text(TagField::Lyrics);
+        let mut items: Vec<(String, String)> = tag.take_items().collect();
+        if text.is_empty() {
+            items.retain(|(k, _)| !KEYS.iter().any(|key| k.eq_ignore_ascii_case(key)));
+        } else {
+            let entry = ("LYRICS".to_string(), text.to_string());
+            let displayed = KEYS.iter().find_map(|key| {
+                items.iter().position(|(k, v)| k.eq_ignore_ascii_case(key) && !v.trim().is_empty())
+            });
+            match displayed {
+                Some(index) => items[index] = entry,
+                None => {
+                    items.retain(|(k, _)| !k.eq_ignore_ascii_case("LYRICS"));
+                    items.push(entry);
+                }
+            }
+        }
+        for (key, value) in items {
+            tag.push(key, value);
         }
     }
 
@@ -824,6 +859,19 @@ impl<'a> Edits<'a> {
                 let values = self.values(field, count(tag, &ident));
                 set(tag, ident, to_text(values));
             }
+        }
+        if self.changed(TagField::Lyrics) {
+            // Not split at ";" like other fields. Only the first text is shown and replaced.
+            let ident = AtomIdent::Fourcc(*b"\xa9lyr");
+            let mut data = Vec::new();
+            let text = self.text(TagField::Lyrics);
+            if !text.is_empty() {
+                data.push(AtomData::UTF8(text.to_string()));
+                if let Some(old) = tag.get(&ident) {
+                    data.extend(old.data().skip(1).cloned());
+                }
+            }
+            set(tag, ident, data);
         }
         if self.changed(TagField::Isrc) {
             let ident = AtomIdent::Freeform {
@@ -1133,6 +1181,114 @@ mod tests {
             save(&file.0, &meta, &[TagField::Artist]).unwrap();
             assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.artist, "A; C", "{extension}");
         }
+    }
+
+    const SYNCED: &str = "[ar:Кино]\n[00:12.34]Группа крови — на рукаве\n[00:17.05]\n[01:02.00]It's; a line 🎵";
+
+    fn save_lyrics(file: &TestFile, text: &str) {
+        let meta = AudioMetadata { title: "Not saved".into(), lyrics: text.into(), ..Default::default() };
+        save(&file.0, &meta, &[TagField::Lyrics]).unwrap();
+    }
+
+    /// Lyrics are added, replaced by a longer text and removed; everything else stays
+    #[test]
+    fn lyrics_round_trip_in_every_format_keeps_other_tags_and_audio() {
+        let v23 = tag_v23(&[frame(b"TIT2", 0, b"\0Old"), v23_frames()].concat());
+        let v24 = [frame(b"TIT2", 0, b"\x03Old"), frame(b"TPE1", 0, b"\x03A\0B"), frame(b"PRIV", 0, b"own\0\x01")];
+        let cover = frame(b"APIC", 0, b"\0image/jpeg\0\x03\0\xFF\xD8\xFF\xE0cover");
+        let v23 = {
+            let frames = [&v23[10..], &cover].concat();
+            tag_v23(&frames)
+        };
+        let audio = [7u8; 44100];
+        let mut chunks = [&b"id3 "[..], &(v23.len() as u32).to_le_bytes(), &v23].concat();
+        if v23.len() % 2 != 0 {
+            chunks.push(0);
+        }
+        let info = b"LIST\x1c\0\0\0INFOINAM\x04\0\0\0Old\0ISFT\x04\0\0\0App\0";
+        chunks.extend(info);
+        let comments = ["TITLE=Old", "ARTIST=A", "ARTIST=B", "SERATO_MARKERS_V2=AAAA", "DATE=2019-03-07"];
+        let vorbis: Vec<&[u8]> = vec![b"ARTIST=A", b"ARTIST=B", b"SERATO_MARKERS_V2=AAAA", b"DATE=2019-03-07"];
+        let (flac, _, flac_audio) = flac_file(&comments, &[]);
+        let mp4_foreign = [
+            mp4_atom(b"\xa9ART", &[mp4_data_atom(1, b"A"), mp4_data_atom(1, b"B")].concat()),
+            mp4_freeform("serato_overview", "opaque"),
+        ];
+        let ilst = [&mp4_atom(b"\xa9nam", &mp4_data_atom(1, b"Old"))[..], &mp4_foreign.concat()].concat();
+        let id3 = v23_frames();
+
+        let cases: Vec<(&str, Vec<u8>, Vec<&[u8]>)> = vec![
+            ("mp3", [v23.clone(), mpeg_audio()].concat(), vec![&id3, &cover]),
+            ("mp3", mp3(0, &v24), vec![&v24[1], &v24[2]]),
+            ("wav", wav(44100, &audio, &chunks), vec![&id3, &cover, info, &audio]),
+            ("aiff", aiff(&v23), vec![&id3, &cover, &audio]),
+            ("flac", flac, [vorbis.clone(), vec![&flac_audio]].concat()),
+            ("ogg", vorbis_file(&comments), vorbis.clone()),
+            ("opus", opus_file(&comments), vorbis),
+            ("m4a", minimal_m4a(&ilst, &audio), vec![&mp4_foreign[0], &mp4_foreign[1], &audio]),
+        ];
+        for (format, bytes, kept) in cases {
+            let file = TestFile::new(format, &bytes);
+            let load = || crate::audio::load_track(&file.0).unwrap().metadata;
+            let mut expected = load();
+            assert_eq!((expected.title.as_str(), expected.lyrics.as_str()), ("Old", ""), "{format}");
+            for text in [SYNCED.to_string(), format!("Плейн; text\n\n{SYNCED}\nおわり"), String::new()] {
+                save_lyrics(&file, &text);
+                expected.lyrics = text;
+                assert_eq!(load(), expected, "{format}: another field changed");
+                let saved = file.bytes();
+                for needle in &kept {
+                    assert!(contains(&saved, needle), "{format}: lost {:?}", String::from_utf8_lossy(needle));
+                }
+                if format == "mp3" {
+                    assert!(saved.ends_with(&mpeg_audio()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lyrics_frame_uses_the_encoding_of_the_tag_and_replaces_only_the_displayed_one() {
+        let text = "[00:01.00]Привет\n[00:02.00]мир";
+        let utf16: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let german = frame(b"USLT", 0, b"\0deuTranslation\0Zeile");
+        let french = frame(b"USLT", 0, b"\0fra\0Ligne");
+
+        let file = TestFile::new("mp3", &[tag_v23(&[german.clone(), french].concat()), mpeg_audio()].concat());
+        assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.lyrics, "Ligne");
+        save_lyrics(&file, text);
+        let body = [&b"\x01fra\xFF\xFE\0\0\xFF\xFE"[..], &utf16].concat();
+        assert!(contains(&file.bytes(), &[&german[..], b"USLT\0\0\0", &[body.len() as u8, 0, 0], &body].concat()));
+        assert!(!contains(&file.bytes(), b"Ligne"));
+
+        let file = TestFile::new("mp3", &mp3(0, &[frame(b"TIT2", 0, b"\x03Old")]));
+        save_lyrics(&file, text);
+        let body = [&b"\x03eng\0"[..], text.as_bytes()].concat();
+        assert!(contains(&file.bytes(), &frame(b"USLT", 0, &body)));
+    }
+
+    #[test]
+    fn vorbis_lyrics_keep_other_entries_and_replace_unsynced_ones() {
+        let saved = |entries: &[&str], lyrics: &str| -> Vec<String> {
+            let mut tag = VorbisComments::default();
+            for (key, value) in entries.iter().filter_map(|e| e.split_once('=')) {
+                tag.push(key.into(), value.into());
+            }
+            let meta = AudioMetadata { lyrics: lyrics.into(), ..Default::default() };
+            Edits::new(&meta, &[TagField::Lyrics]).unwrap().apply_to_vorbis(&mut tag);
+            tag.items().map(|(k, v)| format!("{k}={v}")).collect()
+        };
+        assert_eq!(
+            saved(&["LYRICS=one", "ARTIST=A", "lyrics=two", "ARTIST=B", "UNSYNCEDLYRICS=three"], "x;\ny"),
+            ["LYRICS=x;\ny", "ARTIST=A", "lyrics=two", "ARTIST=B", "UNSYNCEDLYRICS=three"]
+        );
+        assert_eq!(saved(&["UNSYNCEDLYRICS=old", "ARTIST=A"], "new"), ["LYRICS=new", "ARTIST=A"]);
+        assert_eq!(saved(&["ARTIST=A", "ARTIST=B"], "new"), ["ARTIST=A", "ARTIST=B", "LYRICS=new"]);
+        assert_eq!(saved(&["LYRICS=a", "ARTIST=A", "UNSYNCEDLYRICS=b"], ""), ["ARTIST=A"]);
+
+        let (flac, ..) = flac_file(&["TITLE=T", "UNSYNCEDLYRICS=Old words"], &[]);
+        let file = TestFile::new("flac", &flac);
+        assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.lyrics, "Old words");
     }
 
     #[test]

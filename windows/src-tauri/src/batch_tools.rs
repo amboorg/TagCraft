@@ -30,6 +30,7 @@ fn tag_field_label(field: TagField) -> &'static str {
         TagField::Isrc => "ISRC",
         TagField::Label => "Label",
         TagField::CatalogNumber => "Catalog #",
+        TagField::Lyrics => "Lyrics",
         TagField::Artwork => "Artwork",
     }
 }
@@ -52,6 +53,7 @@ fn get_field_value(meta: &AudioMetadata, field: TagField) -> &str {
         TagField::Isrc => &meta.isrc,
         TagField::Label => &meta.label,
         TagField::CatalogNumber => &meta.catalog_number,
+        TagField::Lyrics => &meta.lyrics,
         TagField::Artwork => "",
     }
 }
@@ -74,6 +76,7 @@ fn set_field_value(meta: &mut AudioMetadata, field: TagField, value: String) {
         TagField::Isrc => meta.isrc = value,
         TagField::Label => meta.label = value,
         TagField::CatalogNumber => meta.catalog_number = value,
+        TagField::Lyrics => meta.lyrics = value,
         TagField::Artwork => {}
     }
 }

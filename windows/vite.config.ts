@@ -7,6 +7,8 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // The translations are shared with the macOS app
+    fs: { allow: [".."] },
     watch: {
       ignored: ["**/src-tauri/**"],
     },

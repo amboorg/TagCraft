@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Music2, Pause, Play, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from "lucide-react";
+import { tr } from "../i18n/i18n";
 import { formatDuration } from "../types";
 import {
   getCachedWaveform,
@@ -295,7 +296,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
             type="button"
             className="player-track-btn"
             onClick={() => onRevealTrack(track.id)}
-            title="Jump to track in list"
+            title={tr("Jump to track in list")}
           >
             <div className="art-thumb player-art">
               {track.artworkDataUrl ? (
@@ -317,7 +318,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
               className="transport-btn"
               onClick={onPrevious}
               disabled={!canPrevious && playbackTime <= 1.5}
-              title="Previous Track"
+              title={tr("Previous Track")}
             >
               <SkipBack size={14} fill="currentColor" />
             </button>
@@ -325,7 +326,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
               type="button"
               className="play-circle"
               onClick={onTogglePlay}
-              title={isCurrentLoaded && isPlaying ? "Pause (Space)" : "Play (Space)"}
+              title={isCurrentLoaded && isPlaying ? `${tr("Pause")} (Space)` : `${tr("Play")} (Space)`}
             >
               {isCurrentLoaded && isPlaying ? (
                 <Pause size={14} fill="currentColor" />
@@ -338,7 +339,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
               className="transport-btn"
               onClick={onNext}
               disabled={!canNext}
-              title="Next Track"
+              title={tr("Next Track")}
             >
               <SkipForward size={14} fill="currentColor" />
             </button>
@@ -369,7 +370,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
               type="button"
               className="player-time player-time-right"
               onClick={() => setShowRemaining((v) => !v)}
-              title="Toggle remaining / total duration"
+              title={tr("Toggle remaining / total duration")}
             >
               {rightTimeLabel}
             </button>
@@ -382,7 +383,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
                 type="button"
                 className="volume-btn"
                 onClick={onToggleMute}
-                title={isMuted ? "Unmute" : "Mute"}
+                title={isMuted ? tr("Unmute") : tr("Mute")}
               >
                 <VolumeIcon size={14} />
               </button>
@@ -394,7 +395,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
                 step={0.01}
                 value={effectiveVolume}
                 onChange={(e) => onVolumeChange(Number(e.target.value))}
-                aria-label="Volume"
+                aria-label={tr("Volume")}
               />
             </div>
 
@@ -404,11 +405,11 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
               </span>
             ) : trackCount > 0 ? (
               <span className="player-counter">
-                Tracks: {trackCount}
+                {tr("Tracks: %lld", trackCount)}
                 {modifiedCount > 0 ? (
                   <>
                     {" · "}
-                    <span className="player-counter-mod">Modified: {modifiedCount}</span>
+                    <span className="player-counter-mod">{tr("Modified: %lld", modifiedCount)}</span>
                   </>
                 ) : null}
               </span>
@@ -418,7 +419,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
       ) : (
         <>
           <span style={{ color: "var(--text-sec)", fontSize: 11.5 }}>
-            Ready — drop tracks into the window
+            {tr("Ready — drop tracks into the window")}
           </span>
           <div className="spacer" />
           {toast && (

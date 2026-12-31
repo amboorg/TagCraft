@@ -17,6 +17,7 @@ import {
   TracklistExportFormat,
   TrackState,
 } from "../types";
+import { tr, trError } from "../i18n/i18n";
 import { canApplyPreview, PREVIEW_DEBOUNCE_MS } from "../stateLogic";
 
 const FILENAME_PRESETS = [
@@ -99,14 +100,14 @@ function ScopeToggle({
         className={`seg-btn ${onlySelected ? "active" : ""}`}
         onClick={() => onChange(true)}
       >
-        Selected ({selectedCount})
+        {tr("Selected (%lld)", selectedCount)}
       </button>
       <button
         type="button"
         className={`seg-btn ${!onlySelected ? "active" : ""}`}
         onClick={() => onChange(false)}
       >
-        All ({totalCount})
+        {tr("All (%lld)", totalCount)}
       </button>
     </div>
   );
@@ -194,9 +195,9 @@ export function FilenameToTagsModal({
       <div className="modal-card" style={{ width: 720, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
-            <div style={{ fontSize: 15.5, fontWeight: 600 }}>Tags from Filename / Path</div>
+            <div style={{ fontSize: 15.5, fontWeight: 600 }}>{tr("Tags from Filename / Path")}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)", marginTop: 2 }}>
-              Changes are staged in preview diff — nothing is written to disk until you Save.
+              {tr("Changes are staged in the preview diff — nothing is written to disk until you Save.")}
             </div>
           </div>
           <ScopeToggle
@@ -229,7 +230,7 @@ export function FilenameToTagsModal({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 5, flexWrap: "wrap" }}>
-          <span style={{ fontSize: 10.5, color: "var(--text-sec)" }}>Tokens:</span>
+          <span style={{ fontSize: 10.5, color: "var(--text-sec)" }}>{tr("Tokens:")}</span>
           {FILENAME_TOKENS.map((tok) => (
             <button
               key={tok}
@@ -249,10 +250,10 @@ export function FilenameToTagsModal({
               checked={overwriteExisting}
               onChange={(e) => setOverwriteExisting(e.target.checked)}
             />
-            Overwrite existing fields
+            {tr("Overwrite existing fields")}
           </label>
           <span style={{ fontSize: 11.5, fontWeight: 600, color: matchedCount > 0 ? "var(--accent)" : "var(--text-sec)" }}>
-            Matched {matchedCount}/{targets.length} · {actionableCount} to update
+            {tr("Matched %lld/%lld · to update: %lld", matchedCount, targets.length, actionableCount)}
           </span>
         </div>
 
@@ -262,18 +263,18 @@ export function FilenameToTagsModal({
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <span className="mono-path cell-ellipsis">{item.relativeDisplayPath}</span>
                 {!item.matched ? (
-                  <span className="badge badge-warning">No match</span>
+                  <span className="badge badge-warning">{tr("No match")}</span>
                 ) : item.hasApplicableChanges ? (
-                  <span className="badge badge-success">Will update</span>
+                  <span className="badge badge-success">{tr("Will update")}</span>
                 ) : (
-                  <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Unchanged</span>
+                  <span style={{ fontSize: 10, color: "var(--text-ter)" }}>{tr("Unchanged")}</span>
                 )}
               </div>
               {item.matched && item.changes.length > 0 && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 4, fontSize: 11 }}>
                   {item.changes.map((c) => (
                     <span key={String(c.field)}>
-                      <span style={{ color: "var(--text-sec)" }}>{c.fieldLabel}: </span>
+                      <span style={{ color: "var(--text-sec)" }}>{tr(c.fieldLabel)}: </span>
                       <span style={{ color: c.willApply ? "var(--accent)" : "var(--text-sec)", fontWeight: c.willApply ? 600 : 400 }}>
                         {c.parsedValue}
                       </span>
@@ -286,9 +287,9 @@ export function FilenameToTagsModal({
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn" onClick={onClose}>{tr("Cancel")}</button>
           <button className="btn btn-primary" disabled={!canStage} onClick={handleApply}>
-            Stage Changes ({actionableCount})
+            {tr("Stage Changes (%lld)", actionableCount)}
           </button>
         </div>
       </div>
@@ -384,9 +385,9 @@ export function FindReplaceModal({
       <div className="modal-card" style={{ width: 740, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
-            <div style={{ fontSize: 15.5, fontWeight: 600 }}>Find & Replace / Transform</div>
+            <div style={{ fontSize: 15.5, fontWeight: 600 }}>{tr("Find & Replace / Transform")}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)", marginTop: 2 }}>
-              Preview affected tags before staging changes. Untouched fields remain bit-exact.
+              {tr("Preview affected tags before staging changes. Untouched fields remain bit-exact.")}
             </div>
           </div>
           <ScopeToggle
@@ -399,7 +400,7 @@ export function FindReplaceModal({
 
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 12, color: "var(--text-sec)", width: 52, textAlign: "right" }}>Field:</span>
+            <span style={{ fontSize: 12, color: "var(--text-sec)", minWidth: 78, whiteSpace: "nowrap", textAlign: "right" }}>{tr("Field:")}</span>
             <select
               className="field-input"
               style={{ width: 185, padding: "5px 8px" }}
@@ -408,7 +409,7 @@ export function FindReplaceModal({
             >
               {FIELD_SCOPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
-                  {opt.label}
+                  {tr(opt.label)}
                 </option>
               ))}
             </select>
@@ -421,7 +422,7 @@ export function FindReplaceModal({
                 checked={options.caseSensitive}
                 onChange={(e) => setOptions({ ...options, caseSensitive: e.target.checked })}
               />
-              Case sensitive
+              {tr("Case sensitive")}
             </label>
             <label style={{ display: "flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
               <input
@@ -437,30 +438,30 @@ export function FindReplaceModal({
                 checked={options.wholeWord}
                 onChange={(e) => setOptions({ ...options, wholeWord: e.target.checked })}
               />
-              Whole word
+              {tr("Whole word")}
             </label>
           </div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 12, color: "var(--text-sec)", width: 52, textAlign: "right" }}>Find:</span>
+            <span style={{ fontSize: 12, color: "var(--text-sec)", minWidth: 78, whiteSpace: "nowrap", textAlign: "right" }}>{tr("Find:")}</span>
             <input
               className="field-input"
               style={options.useRegex ? { fontFamily: "ui-monospace, Consolas, monospace" } : undefined}
               value={options.find}
               onChange={(e) => setOptions({ ...options, find: e.target.value })}
-              placeholder={options.useRegex ? "e.g. \\((\\d{4}) Remaster\\)" : "Text to find…"}
+              placeholder={options.useRegex ? tr("e.g. %@", "\\((\\d{4}) Remaster\\)") : tr("Text to find…")}
             />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontSize: 12, color: "var(--text-sec)", width: 52, textAlign: "right" }}>Replace:</span>
+            <span style={{ fontSize: 12, color: "var(--text-sec)", minWidth: 78, whiteSpace: "nowrap", textAlign: "right" }}>{tr("Replace:")}</span>
             <input
               className="field-input"
               style={options.useRegex ? { fontFamily: "ui-monospace, Consolas, monospace" } : undefined}
               value={options.replace}
               onChange={(e) => setOptions({ ...options, replace: e.target.value })}
-              placeholder={options.useRegex ? "Replacement (supports $1, $2…)" : "Replace with…"}
+              placeholder={options.useRegex ? tr("Replacement (supports $1, $2…)") : tr("Replace with…")}
             />
           </div>
         </div>
@@ -468,12 +469,12 @@ export function FindReplaceModal({
         {preview.regexError && (
           <div className="inline-error">
             <AlertTriangle size={14} />
-            <span>Invalid regex: {preview.regexError}</span>
+            <span>{tr("Invalid regex: %@", preview.regexError)}</span>
           </div>
         )}
 
         <div>
-          <div style={{ fontSize: 11, color: "var(--text-sec)", marginBottom: 5 }}>Quick Transforms:</div>
+          <div style={{ fontSize: 11, color: "var(--text-sec)", marginBottom: 5 }}>{tr("Quick Transforms:")}</div>
           <div className="chip-strip">
             {TRANSFORM_OPTIONS.map((t) => {
               const active = options.transform === t.value;
@@ -485,7 +486,7 @@ export function FindReplaceModal({
                   style={{ fontFamily: "inherit", fontSize: 11.5 }}
                   onClick={() => setOptions({ ...options, transform: active ? "none" : t.value })}
                 >
-                  {t.label}
+                  {tr(t.label)}
                 </button>
               );
             })}
@@ -493,9 +494,9 @@ export function FindReplaceModal({
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 11.5, color: "var(--text-sec)" }}>Preview (before → after):</span>
+          <span style={{ fontSize: 11.5, color: "var(--text-sec)" }}>{tr("Preview (before → after):")}</span>
           <span style={{ fontSize: 11.5, fontWeight: 600, color: preview.affectedTracks.length > 0 ? "var(--accent)" : "var(--text-sec)" }}>
-            {preview.totalMatches} matches · {preview.affectedTracks.length} of {targets.length} tracks affected
+            {tr("Matches: %lld · tracks: %lld of %lld", preview.totalMatches, preview.affectedTracks.length, targets.length)}
           </span>
         </div>
 
@@ -503,8 +504,8 @@ export function FindReplaceModal({
           {preview.affectedTracks.length === 0 ? (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-sec)", fontSize: 12 }}>
               {options.find === "" && options.transform === "none"
-                ? "Enter a search term or pick a quick transform to preview changes."
-                : "No tracks would be modified."}
+                ? tr("Enter a search term or pick a quick transform to preview changes.")
+                : tr("No tracks would be modified.")}
             </div>
           ) : (
             preview.affectedTracks.slice(0, 100).map((item) => (
@@ -513,7 +514,7 @@ export function FindReplaceModal({
                 {item.fieldDiffs.map((d) => (
                   <div key={String(d.field)} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, marginTop: 2 }}>
                     <span style={{ width: 82, flexShrink: 0, fontSize: 10.5, fontWeight: 600, color: "var(--text-sec)" }}>
-                      {d.fieldLabel}
+                      {tr(d.fieldLabel)}
                     </span>
                     <span className="cell-ellipsis" style={{ color: "var(--text-sec)", textDecoration: d.before ? "line-through" : "none" }}>
                       {d.before || "∅"}
@@ -530,13 +531,13 @@ export function FindReplaceModal({
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn" onClick={onClose}>{tr("Cancel")}</button>
           <button
             className="btn btn-primary"
             disabled={!canStage}
             onClick={handleApply}
           >
-            Stage Changes ({preview.affectedTracks.length})
+            {tr("Stage Changes (%lld)", preview.affectedTracks.length)}
           </button>
         </div>
       </div>
@@ -645,7 +646,7 @@ export function OrganizeFilesModal({
     const res = await openDialog({
       multiple: false,
       directory: true,
-      title: "Select destination root folder",
+      title: tr("Choose a destination root folder…"),
     });
     if (typeof res === "string") setDestinationRoot(res);
   };
@@ -678,7 +679,7 @@ export function OrganizeFilesModal({
       onExecuted(summary, mode);
       onClose();
     } catch (e) {
-      onNotify(`Organize error: ${String(e)}`, true);
+      onNotify(tr("Error: %@", trError(e)), true);
     } finally {
       onEndOrganize();
       setIsRunning(false);
@@ -690,9 +691,9 @@ export function OrganizeFilesModal({
       <div className="modal-card" style={{ width: 780, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
-            <div style={{ fontSize: 15.5, fontWeight: 600 }}>Organize / Move to Folders</div>
+            <div style={{ fontSize: 15.5, fontWeight: 600 }}>{tr("Organize / Move to Folders")}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)", marginTop: 2 }}>
-              Preview destination paths and collisions before moving or copying files on disk.
+              {tr("Preview destination paths and collisions before moving or copying files on disk.")}
             </div>
           </div>
           <ScopeToggle
@@ -704,16 +705,16 @@ export function OrganizeFilesModal({
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span style={{ fontSize: 12, color: "var(--text-sec)", flexShrink: 0 }}>Destination:</span>
+          <span style={{ fontSize: 12, color: "var(--text-sec)", flexShrink: 0 }}>{tr("Destination:")}</span>
           <input
             className="field-input"
             style={{ fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11.5 }}
             value={destinationRoot}
             onChange={(e) => setDestinationRoot(e.target.value)}
-            placeholder="Choose a destination root folder…"
+            placeholder={tr("Choose a destination root folder…")}
           />
           <button className="btn" onClick={pickDestination} style={{ flexShrink: 0 }}>
-            <FolderOpen size={13} /> Choose Folder…
+            <FolderOpen size={13} /> {tr("Choose Folder…")}
           </button>
         </div>
 
@@ -742,23 +743,23 @@ export function OrganizeFilesModal({
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             <div className="seg-control">
               <button type="button" className={`seg-btn ${mode === "move" ? "active" : ""}`} onClick={() => setMode("move")}>
-                Move
+                {tr("Move")}
               </button>
               <button type="button" className={`seg-btn ${mode === "copy" ? "active" : ""}`} onClick={() => setMode("copy")}>
-                Copy
+                {tr("Copy")}
               </button>
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12 }}>
-              <span style={{ color: "var(--text-sec)" }}>Collisions:</span>
+              <span style={{ color: "var(--text-sec)" }}>{tr("Collisions:")}</span>
               <select
                 className="field-input"
                 style={{ width: 155, padding: "4px 7px", fontSize: 11.5 }}
                 value={collisionPolicy}
                 onChange={(e) => setCollisionPolicy(e.target.value as CollisionPolicy)}
               >
-                <option value="suffix">Add suffix (2)</option>
-                <option value="skip">Skip colliding</option>
+                <option value="suffix">{tr("Add suffix (2)")}</option>
+                <option value="skip">{tr("Skip colliding")}</option>
               </select>
             </div>
           </div>
@@ -770,15 +771,15 @@ export function OrganizeFilesModal({
                 checked={removeEmptySourceFolders}
                 onChange={(e) => setRemoveEmptySourceFolders(e.target.checked)}
               />
-              Remove empty source folders
+              {tr("Remove empty source folders")}
             </label>
           )}
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 11.5, color: "var(--text-sec)" }}>Preview (old path → new path):</span>
+          <span style={{ fontSize: 11.5, color: "var(--text-sec)" }}>{tr("Preview (old path → new path):")}</span>
           <span style={{ fontSize: 11.5, fontWeight: 600, color: collisionCount > 0 ? "var(--warning)" : "var(--accent)" }}>
-            {actionableCount} to {mode} · {collisionCount} collisions
+            {tr("Files: %lld · collisions: %lld", actionableCount, collisionCount)}
           </span>
         </div>
 
@@ -797,19 +798,19 @@ export function OrganizeFilesModal({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                   <span className="mono-path cell-ellipsis">{item.sourcePath}</span>
                   {item.status === "ready" && (
-                    <span className="badge badge-success">{mode === "move" ? "Move" : "Copy"}</span>
+                    <span className="badge badge-success">{tr(mode === "move" ? "Move" : "Copy")}</span>
                   )}
                   {item.status === "unchanged" && (
-                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Unchanged</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>{tr("Unchanged")}</span>
                   )}
                   {item.status === "collisionSuffix" && (
-                    <span className="badge badge-warning">Collision → suffix</span>
+                    <span className="badge badge-warning">{tr("Collision → suffix")}</span>
                   )}
                   {item.status === "collisionSkip" && (
-                    <span className="badge badge-danger">Collision → skip</span>
+                    <span className="badge badge-danger">{tr("Collision → skip")}</span>
                   )}
                   {item.status === "invalid" && (
-                    <span className="badge badge-danger">{item.error || "Invalid"}</span>
+                    <span className="badge badge-danger">{item.error ? trError(item.error) : tr("Invalid")}</span>
                   )}
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
@@ -824,13 +825,13 @@ export function OrganizeFilesModal({
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <button className="btn" onClick={onClose} disabled={isRunning}>Cancel</button>
+          <button className="btn" onClick={onClose} disabled={isRunning}>{tr("Cancel")}</button>
           <button
             className="btn btn-primary"
             disabled={!canRunOrganize}
             onClick={handleRun}
           >
-            {mode === "move" ? `Move ${actionableCount} Files` : `Copy ${actionableCount} Files`}
+            {tr(mode === "move" ? "Move (%lld)" : "Copy (%lld)", actionableCount)}
           </button>
         </div>
       </div>
@@ -900,20 +901,18 @@ export function ExportTracklistModal({
         format,
       });
       await navigator.clipboard.writeText(full);
-      onNotify(`Copied ${targets.length} tracks (${format.toUpperCase()})`);
+      onNotify(tr("Copied tracks: %lld (%@)", targets.length, format.toUpperCase()));
     } catch (e) {
-      onNotify(String(e), true);
+      onNotify(trError(e), true);
     }
   };
 
   const handleExport = async () => {
     const ext = format;
-    const filterName =
-      format === "csv" ? "CSV Tracklist" : format === "m3u8" ? "M3U8 Playlist" : "Text Tracklist";
     const outputPath = await saveDialog({
-      title: "Export Tracklist",
+      title: tr("Export Tracklist"),
       defaultPath: `tracklist.${ext}`,
-      filters: [{ name: filterName, extensions: [ext] }],
+      filters: [{ name: format.toUpperCase(), extensions: [ext] }],
     });
     if (!outputPath) return;
     try {
@@ -922,10 +921,10 @@ export function ExportTracklistModal({
         format,
         outputPath,
       });
-      onNotify(`Exported ${count} tracks (${format.toUpperCase()})`);
+      onNotify(tr("Exported tracks: %lld (%@)", count, format.toUpperCase()));
       onClose();
     } catch (e) {
-      onNotify(String(e), true);
+      onNotify(trError(e), true);
     }
   };
 
@@ -934,9 +933,9 @@ export function ExportTracklistModal({
       <div className="modal-card" style={{ width: 680, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
-            <div style={{ fontSize: 15.5, fontWeight: 600 }}>Export Tracklist</div>
+            <div style={{ fontSize: 15.5, fontWeight: 600 }}>{tr("Export Tracklist")}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)", marginTop: 2 }}>
-              Export {targets.length} tracks to CSV (RFC 4180), M3U8 playlist, or plain TXT.
+              {tr("Tracks to export: %lld. Formats: CSV (RFC 4180), M3U8 playlist, or plain TXT.", targets.length)}
             </div>
           </div>
           <ScopeToggle
@@ -962,7 +961,7 @@ export function ExportTracklistModal({
             style={{ flex: 1 }}
             onClick={() => setFormat("m3u8")}
           >
-            M3U8 Playlist (UTF-8)
+            M3U8 (UTF-8)
           </button>
           <button
             type="button"
@@ -970,24 +969,24 @@ export function ExportTracklistModal({
             style={{ flex: 1 }}
             onClick={() => setFormat("txt")}
           >
-            TXT Tracklist
+            TXT
           </button>
         </div>
 
         <div style={{ fontSize: 11.5, color: "var(--text-sec)" }}>
-          {targets.length > 50 ? `Preview (first 50 of ${targets.length} tracks):` : `Preview (${targets.length} tracks):`}
+          {targets.length > 50 ? tr("Preview (first %lld of %lld):", 50, targets.length) : tr("Tracks: %lld", targets.length)}
         </div>
 
         <pre className="export-preview">{previewText}</pre>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <button className="btn" disabled={targets.length === 0} onClick={handleCopy}>
-            <Copy size={13} /> Copy to Clipboard
+            <Copy size={13} /> {tr("Copy to Clipboard")}
           </button>
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn" onClick={onClose}>Cancel</button>
+            <button className="btn" onClick={onClose}>{tr("Cancel")}</button>
             <button className="btn btn-primary" disabled={targets.length === 0} onClick={handleExport}>
-              <Download size={13} /> Export {format.toUpperCase()}…
+              <Download size={13} /> {tr("Export %@…", format.toUpperCase())}
             </button>
           </div>
         </div>

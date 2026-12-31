@@ -85,6 +85,9 @@ import {
   revertTrack,
   selectNewPaths,
 } from "./stateLogic";
+import { chooseLanguage, savedLanguageSetting } from "./i18n/setup";
+import { LANGUAGES, type LanguageSetting, tr, trError } from "./i18n/i18n";
+import { useLanguage } from "./i18n/useLanguage";
 import appIconUrl from "./assets/app-icon.png";
 import { TrackList, TrackListHandle } from "./components/TrackList";
 import { WaveformPlayerBar } from "./components/WaveformPlayerBar";
@@ -198,6 +201,8 @@ export default function App() {
     }
     return DEFAULT_ACCENT_HEX;
   });
+  useLanguage();
+  const [languageSetting, setLanguageSetting] = useState<LanguageSetting>(savedLanguageSetting);
   const [showAllCandidates, setShowAllCandidates] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -315,9 +320,9 @@ export default function App() {
     setDiscogsTestMsg(null);
     try {
       const username = await invoke<string>("test_discogs_token", { token: discogsToken });
-      setDiscogsTestMsg({ ok: true, text: `Connected as ${username}` });
+      setDiscogsTestMsg({ ok: true, text: tr("Connected as %@", username) });
     } catch (e) {
-      setDiscogsTestMsg({ ok: false, text: String(e) });
+      setDiscogsTestMsg({ ok: false, text: trError(e) });
     } finally {
       setTestingDiscogs(false);
     }
@@ -341,13 +346,13 @@ export default function App() {
         } else if (res.status === "upToDate") {
           localStorage.setItem(LAST_UPDATE_CHECK_KEY, String(Date.now()));
           if (userInitiated) {
-            notify(res.message || `TagCraft ${res.currentVersion} is up to date`);
+            notify(tr("TagCraft %@ is currently the newest version available.", res.currentVersion));
           }
         } else if (userInitiated) {
-          notify(res.message || "Could not check for updates", true);
+          notify(res.message ? trError(res.message) : tr("Update Check Failed"), true);
         }
       } catch {
-        if (userInitiated) notify("Could not reach GitHub Releases", true);
+        if (userInitiated) notify(tr("Could not reach GitHub Releases. Please try again later."), true);
       } finally {
         setCheckingUpdates(false);
       }
@@ -416,7 +421,7 @@ export default function App() {
       if (!paths.length) return;
       const req = importQueueRef.current.request(paths, explicitFolders);
       if (req.kind === "rejected") {
-        notify("Another file operation is already in progress", true);
+        notify(tr("Another file operation is already in progress"), true);
         return;
       }
       if (req.kind === "queued") {
@@ -440,7 +445,7 @@ export default function App() {
             let added = 0;
             let unreadable = 0;
             for (let i = 0; i < wanted.length; i += IMPORT_PORTION) {
-              if (wanted.length > IMPORT_PORTION) notify(`Loading ${i} of ${wanted.length}…`);
+              if (wanted.length > IMPORT_PORTION) notify(tr("Loading %lld of %lld…", i, wanted.length));
               const portion = await invoke<LoadedTracks>("load_tracks", {
                 paths: wanted.slice(i, i + IMPORT_PORTION),
               });
@@ -473,7 +478,7 @@ export default function App() {
             const summary = importSummary(found.length, added, unreadable);
             notify(summary.text, summary.isError);
           } catch (e) {
-            notify(`Load error: ${String(e)}`, true);
+            notify(tr("Error: %@", trError(e)), true);
           }
           batch = importQueueRef.current.drainNext();
         }
@@ -491,10 +496,10 @@ export default function App() {
     const res = await openDialog({
       multiple: true,
       directory: false,
-      title: "Select audio files",
+      title: tr("Select audio files or music folders"),
       filters: [
         {
-          name: "Audio",
+          name: tr("Audio"),
           extensions: ["mp3", "flac", "m4a", "mp4", "m4b", "alac", "wav", "wave", "aif", "aiff", "aifc", "ogg", "oga", "opus"],
         },
       ],
@@ -508,7 +513,7 @@ export default function App() {
     const res = await openDialog({
       multiple: false,
       directory: true,
-      title: "Select music folder",
+      title: tr("Select folders with audio files"),
     });
     if (typeof res === "string") await importPaths([res], [res]);
   }, [importPaths]);
@@ -518,8 +523,8 @@ export default function App() {
       const res = await openDialog({
         multiple: false,
         directory: false,
-        title: "Select cover art",
-        filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
+        title: tr("Choose Cover"),
+        filters: [{ name: tr("Images"), extensions: ["jpg", "jpeg", "png", "webp"] }],
       });
       if (typeof res !== "string") return;
       try {
@@ -527,9 +532,9 @@ export default function App() {
         setTracks((prev) =>
           prev.map((t) => (targetIds.has(t.id) ? { ...t, draft: { ...t.draft, artwork: art } } : t))
         );
-        notify(`Cover art applied (${art.width}×${art.height})`);
+        notify(tr("Cover art applied"));
       } catch (e) {
-        notify(String(e), true);
+        notify(trError(e), true);
       }
     },
     [notify]
@@ -592,7 +597,7 @@ export default function App() {
       // The last results may not be rendered yet
       window.setTimeout(() => {
         const { found, total } = progressRef.current;
-        if (total > 0) notify(`Found ${found} of ${total} tracks`);
+        if (total > 0) notify(tr("Found %lld of %lld tracks", found, total));
       }, 50);
     });
 
@@ -600,7 +605,7 @@ export default function App() {
       const decision = evaluateCloseGuard(modifiedCountRef.current, fileOpLockRef.current.current());
       if (decision === "blockBusy") {
         event.preventDefault();
-        notify("Wait for the current file operation to finish before closing", true);
+        notify(tr("Wait for the current file operation to finish first"), true);
       } else if (decision === "promptUnsaved") {
         event.preventDefault();
         setUnsavedPrompt({ action: "close", count: modifiedCountRef.current });
@@ -645,7 +650,7 @@ export default function App() {
         await invoke("lookup_batch_tracks", { runId, inputs, options });
       } catch (e) {
         finishRun(runId);
-        notify(`Search error: ${String(e)}`, true);
+        notify(tr("Error: %@", trError(e)), true);
       }
     },
     [selectedIds, selectedTracks, tracks, options, notify, finishRun]
@@ -655,7 +660,7 @@ export default function App() {
     const runId = activeRunRef.current;
     if (!runId) return;
     finishRun(runId);
-    notify("Search stopped");
+    notify(tr("Search stopped"));
     invoke("cancel_batch_lookup", { runId }).catch(() => {});
   }, [finishRun, notify]);
 
@@ -687,9 +692,9 @@ export default function App() {
         if (tracksRef.current.find((t) => t.id === trackId)?.lookupRun !== runId) return;
         setTracks((prev) => prev.map((t) => applyLookupResult(t, runId, res, opts)));
         if (res.bestCandidate && res.enrichedMetadata) notify(messages.matched);
-        else notify(res.errorMessage ?? messages.notFound, true);
+        else notify(res.errorMessage ? trError(res.errorMessage) : messages.notFound, true);
       } catch (e) {
-        notify(String(e), true);
+        notify(trError(e), true);
       } finally {
         setTracks((prev) => prev.map((t) => endTrackLookup(t, runId)));
       }
@@ -700,8 +705,8 @@ export default function App() {
   const lookupSingle = useCallback(
     (trackId: string, customQuery: string | null = null) =>
       runTrackLookup("lookup_single_track", trackId, customQuery, {
-        matched: "Tags and cover art updated",
-        notFound: "No matches found — try refining the query",
+        matched: tr("Tags and cover art updated"),
+        notFound: tr("No matches found — try refining the query"),
       }),
     [runTrackLookup]
   );
@@ -709,8 +714,8 @@ export default function App() {
   const lookupFingerprint = useCallback(
     (trackId: string) =>
       runTrackLookup("lookup_fingerprint_track", trackId, null, {
-        matched: "Fingerprint match applied",
-        notFound: "No AcoustID fingerprint match found",
+        matched: tr("Fingerprint match applied"),
+        notFound: tr("No AcoustID fingerprint match found"),
       }),
     [runTrackLookup]
   );
@@ -728,7 +733,7 @@ export default function App() {
         setTracks((prev) => prev.map((t) => applyCandidateChoice(t, runId, enriched)));
       } catch (e) {
         setTracks((prev) => prev.map((t) => endTrackLookup(t, runId)));
-        notify(String(e), true);
+        notify(trError(e), true);
       }
     },
     [notify]
@@ -770,11 +775,11 @@ export default function App() {
     const currentTracks = tracksRef.current;
     const dirty = currentTracks.filter((t) => getModifiedFields(t.draft, t.original).size > 0);
     if (!dirty.length) {
-      notify("No unsaved changes");
+      notify(tr("No unsaved changes"));
       return { ok: true, remainingModified: 0 };
     }
     if (!tryBeginFileOp("saving")) {
-      notify("Another file operation is already in progress", true);
+      notify(tr("Another file operation is already in progress"), true);
       return { ok: false, remainingModified: modifiedCountRef.current };
     }
     releasePlayer(new Set(dirty.map((t) => t.id)));
@@ -793,13 +798,13 @@ export default function App() {
       modifiedCountRef.current = applied.remainingModifiedCount;
       setTracks((prev) => applySaveOutcomes(prev, outcomes, savedSnapshots, now).tracks);
       if (failed > 0) {
-        notify(`Saved: ${saved}, errors: ${failed}`, true);
+        notify(tr("Saved: %lld, errors: %lld", saved, failed), true);
         return { ok: false, remainingModified: applied.remainingModifiedCount };
       }
-      notify(`Saved tracks: ${saved}`);
+      notify(tr("Saved tracks: %lld", saved));
       return { ok: true, remainingModified: applied.remainingModifiedCount };
     } catch (e) {
-      notify(`Save error: ${String(e)}`, true);
+      notify(tr("Save failed: %@", trError(e)), true);
       return { ok: false, remainingModified: modifiedCountRef.current };
     } finally {
       endFileOp("saving");
@@ -905,7 +910,7 @@ export default function App() {
   const isWritingFiles = () => {
     const op = fileOpLockRef.current.current();
     if (op === null || op === "importing") return false;
-    notify("Wait for the current file operation to finish first", true);
+    notify(tr("Wait for the current file operation to finish first"), true);
     return true;
   };
 
@@ -1064,7 +1069,10 @@ export default function App() {
     setTracks((prev) =>
       prev.map((t) => (ids && !ids.has(t.id) ? t : revertTrack(t)))
     );
-    notify("Changes reverted");
+    const count = tracksRef.current.filter(
+      (t) => (!ids || ids.has(t.id)) && getModifiedFields(t.draft, t.original).size > 0
+    ).length;
+    notify(tr("Reverted changes for %lld tracks", count));
   };
 
   const numberSelected = () => {
@@ -1078,7 +1086,7 @@ export default function App() {
         return { ...t, draft: { ...t.draft, trackNumber: String(i), trackTotal: total } };
       })
     );
-    notify(`Numbered tracks: ${targetIds.size}`);
+    notify(tr("Numbered %lld tracks", targetIds.size));
   };
 
   const cleanJunkAll = () => {
@@ -1098,7 +1106,7 @@ export default function App() {
         };
       })
     );
-    notify(`Cleaned junk characters and URLs (${targetIds.size})`);
+    notify(tr("Cleaned junk from %lld tracks", targetIds.size));
   };
 
   const openCoverGallery = () => {
@@ -1129,10 +1137,10 @@ export default function App() {
     const art = await invoke<ArtworkPayload | null>("fetch_artwork_url", { url: opt.fullResUrl });
     if (art) {
       setTracks((prev) => prev.map((t) => (targets.has(t.id) ? { ...t, draft: { ...t.draft, artwork: art } } : t)));
-      notify(`HD cover art applied (${art.width}×${art.height})`);
+      notify(tr("HD cover art applied (%@)", `${art.width}×${art.height}`));
       setShowCoverModal(false);
     } else {
-      notify("Failed to download cover art", true);
+      notify(tr("Failed to download cover art"), true);
     }
   };
 
@@ -1149,13 +1157,13 @@ export default function App() {
       })
     );
     if (updatedCount > 0 && unmatchedCount > 0) {
-      notify(`Staged tags for ${updatedCount} tracks (${unmatchedCount} unmatched)`);
+      notify(`${tr("Staged tags for %lld tracks", updatedCount)}, ${tr("unmatched: %lld", unmatchedCount)}`);
     } else if (updatedCount > 0) {
-      notify(`Staged tags for ${updatedCount} tracks`);
+      notify(tr("Staged tags for %lld tracks", updatedCount));
     } else if (unmatchedCount > 0) {
-      notify("No files matched the pattern", true);
+      notify(tr("No files matched the pattern"), true);
     } else {
-      notify("No fields changed");
+      notify(tr("No fields changed"));
     }
   };
 
@@ -1167,7 +1175,7 @@ export default function App() {
         return { ...t, draft: { ...nextMeta, artwork: t.draft.artwork } };
       })
     );
-    notify(`Updated ${updates.size} tracks (${totalMatches} matches staged)`);
+    notify(tr("Updated tracks: %lld, matches: %lld", updates.size, totalMatches));
   };
 
   const stopAndUnloadPlayer = useCallback(() => {
@@ -1200,7 +1208,7 @@ export default function App() {
   const requestClearList = useCallback(() => {
     const decision = evaluateCloseGuard(modifiedCountRef.current, fileOpLockRef.current.current());
     if (decision === "blockBusy") {
-      notify("Wait for the current file operation to finish first", true);
+      notify(tr("Wait for the current file operation to finish first"), true);
       return;
     }
     if (decision === "promptUnsaved") {
@@ -1243,7 +1251,7 @@ export default function App() {
       setUnsavedPrompt({ action, count: result.remainingModified });
     } else if (decision === "blockBusy") {
       setUnsavedPrompt(null);
-      notify("Wait for the current file operation to finish first", true);
+      notify(tr("Wait for the current file operation to finish first"), true);
     } else {
       setUnsavedPrompt(null);
     }
@@ -1276,21 +1284,21 @@ export default function App() {
         );
       }
     }
-    const verb = mode === "move" ? "Moved" : "Copied";
+    const done = tr(mode === "move" ? "Moved: %lld" : "Copied: %lld", summary.succeededCount);
     if (summary.failedCount > 0) {
-      notify(`${verb} ${summary.succeededCount}, skipped ${summary.skippedCount}, failed ${summary.failedCount}`, true);
+      notify([done, tr("skipped: %lld", summary.skippedCount), tr("failed: %lld", summary.failedCount)].join(", "), true);
     } else if (summary.succeededCount > 0) {
       const emptyNote =
-        summary.removedEmptyFolders > 0 ? ` · removed ${summary.removedEmptyFolders} empty folders` : "";
-      notify(`${verb} ${summary.succeededCount} files${emptyNote}`);
+        summary.removedEmptyFolders > 0 ? `, ${tr("empty folders removed: %lld", summary.removedEmptyFolders)}` : "";
+      notify(done + emptyNote);
     } else {
-      notify("All files are already organized or skipped");
+      notify(tr("All files are already organized or skipped"));
     }
   };
 
   const applyRenameFiles = async () => {
     if (!tryBeginFileOp("renaming")) {
-      notify("Another file operation is already in progress", true);
+      notify(tr("Another file operation is already in progress"), true);
       return;
     }
     const targets = renameOnlySelected && selectedIds.size > 0 ? selectedTracks : tracks;
@@ -1304,10 +1312,10 @@ export default function App() {
       tracksRef.current = next;
       setTracks((prev) => applyRenameOutcomes(prev, outcomes).tracks);
       setShowRenameModal(false);
-      if (failed > 0) notify(`Renamed: ${renamed}, failed: ${failed}`, true);
-      else notify(renamed > 0 ? `Renamed files: ${renamed}` : "Filenames already match the pattern");
+      if (failed > 0) notify(tr("Renamed: %lld, failed: %lld", renamed, failed), true);
+      else notify(renamed > 0 ? tr("Renamed %lld files", renamed) : tr("Filenames already match the pattern"));
     } catch (e) {
-      notify(`Rename error: ${String(e)}`, true);
+      notify(tr("Error: %@", trError(e)), true);
     } finally {
       endFileOp("renaming");
       restorePlayer();
@@ -1350,50 +1358,50 @@ export default function App() {
             <span>TagCraft</span>
           </div>
 
-          <button className="btn" onClick={pickFiles} disabled={isFileOpBusy} title="Add files (Ctrl+O)">
-            <Plus size={14} /> Add
+          <button className="btn" onClick={pickFiles} disabled={isFileOpBusy} title={tr("Add audio files or folders (⌘O)")}>
+            <Plus size={14} /> {tr("Add")}
           </button>
 
           {tracks.length > 0 && (
             <div className="popover-anchor" onClick={(e) => e.stopPropagation()}>
               <button className="btn" onClick={() => setShowToolsMenu((v) => !v)}>
-                <Wrench size={13} /> Tools <ChevronDown size={12} />
+                <Wrench size={13} /> {tr("Tools")} <ChevronDown size={12} />
               </button>
               {showToolsMenu && (
-                <div className="popover-menu left" style={{ width: 255 }}>
+                <div className="popover-menu left" style={{ minWidth: 255, width: "max-content" }}>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowFilenameModal(true); }}>
-                    <Pencil size={14} /> <span style={{ flex: 1 }}>Tags from Filename / Path…</span>
+                    <Pencil size={14} /> <span style={{ flex: 1 }}>{tr("Tags from Filename / Path")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧P</span>
                   </button>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowFindReplaceModal(true); }}>
-                    <Replace size={14} /> <span style={{ flex: 1 }}>Find & Replace / Transform…</span>
+                    <Replace size={14} /> <span style={{ flex: 1 }}>{tr("Find & Replace / Transform")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧F</span>
                   </button>
                   <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); setShowOrganizeModal(true); }}>
-                    <FolderInput size={14} /> <span style={{ flex: 1 }}>Organize / Move to Folders…</span>
+                    <FolderInput size={14} /> <span style={{ flex: 1 }}>{tr("Organize / Move to Folders")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧M</span>
                   </button>
                   <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); setShowRenameModal(true); }}>
-                    <FolderOpen size={14} /> Rename Files from Tags…
+                    <FolderOpen size={14} /> {tr("Rename Files from Tags…")}
                   </button>
                   <div className="menu-sep" />
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowExportModal(true); }}>
-                    <Download size={14} /> <span style={{ flex: 1 }}>Export Tracklist…</span>
+                    <Download size={14} /> <span style={{ flex: 1 }}>{tr("Export Tracklist")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧E</span>
                   </button>
                   <div className="menu-sep" />
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); cleanJunkAll(); }}>
-                    <Wand2 size={14} /> Clean Junk & URLs
+                    <Wand2 size={14} /> {tr("Clean Junk & URLs")}
                   </button>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); numberSelected(); }}>
-                    <ListOrdered size={14} /> Number Tracks (1…N)
+                    <ListOrdered size={14} /> {tr("Number Tracks (1…N)")}
                   </button>
                   <div className="menu-sep" />
                   <button className="menu-item" disabled={modifiedCount === 0} onClick={() => { setShowToolsMenu(false); setShowRevertConfirm(true); }}>
-                    <RotateCcw size={14} /> Revert All Changes
+                    <RotateCcw size={14} /> {tr("Revert All Changes")}
                   </button>
                   <button className="menu-item danger" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); requestClearList(); }}>
-                    <Trash2 size={14} /> Clear List
+                    <Trash2 size={14} /> {tr("Clear List")}
                   </button>
                 </div>
               )}
@@ -1404,7 +1412,7 @@ export default function App() {
             <div className="search-box">
               <Search size={13} color="var(--text-sec)" />
               <input
-                placeholder="Filter by title, artist, album…"
+                placeholder={tr("Filter by title, artist, album…")}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -1425,8 +1433,8 @@ export default function App() {
                   <Loader2 size={14} className="spin" color="#9ba8ff" />
                   <div>
                     <div style={{ fontSize: 11.5, fontWeight: 600 }}>
-                      Searching {progress.done}/{progress.total}{" "}
-                      <span style={{ color: "var(--text-sec)", fontWeight: 400 }}>· found {progress.found}</span>
+                      {tr("Searching %lld/%lld", progress.done, progress.total)}{" "}
+                      <span style={{ color: "var(--text-sec)", fontWeight: 400 }}>{tr("· found %lld", progress.found)}</span>
                     </div>
                     <div className="progress-track">
                       <div className="progress-fill" style={{ width: `${pct}%` }} />
@@ -1436,7 +1444,7 @@ export default function App() {
                     className="btn btn-icon"
                     style={{ width: 24, height: 24, background: "var(--danger-soft)", borderColor: "transparent", color: "var(--danger)" }}
                     onClick={stopAutoTag}
-                    title="Stop search"
+                    title={tr("Stop search")}
                   >
                     <Square size={10} fill="currentColor" />
                   </button>
@@ -1445,31 +1453,31 @@ export default function App() {
                 <div style={{ display: "flex", gap: 5 }}>
                   <button className="btn btn-primary" onClick={() => startAutoTag(selectedIds.size > 1)}>
                     <Sparkles size={13} />
-                    {selectedIds.size > 1 ? `Auto-Tag (${selectedIds.size})` : "Auto-Tag All & Covers"}
+                    {selectedIds.size > 1 ? tr("Auto-Tag (%lld)", selectedIds.size) : tr("Auto-Tag All & Covers")}
                   </button>
                   <div className="popover-anchor" onClick={(e) => e.stopPropagation()}>
-                    <button className="btn btn-icon" onClick={() => setShowSettings((v) => !v)} title="Auto-tag settings">
+                    <button className="btn btn-icon" onClick={() => setShowSettings((v) => !v)} title={tr("Auto-tag settings")}>
                       <SlidersHorizontal size={13} />
                     </button>
                     {showSettings && (
                       <div className="popover-menu" style={{ width: 340, maxHeight: 520, overflowY: "auto", padding: 12 }}>
-                        <div style={{ fontWeight: 600, fontSize: 12.5, padding: "2px 4px 8px" }}>Auto-Tag Settings</div>
+                        <div style={{ fontWeight: 600, fontSize: 12.5, padding: "2px 4px 8px" }}>{tr("Auto-Tag Settings")}</div>
 
                         <div className="settings-row" style={{ gap: 8 }}>
-                          <span>Search mode</span>
+                          <span>{tr("Search Mode")}</span>
                           <select
                             className="field-input"
                             style={{ width: 168, padding: "3px 6px", fontSize: 11.5 }}
                             value={options.searchMode}
                             onChange={(e) => setOptions({ ...options, searchMode: e.target.value as SearchMode })}
                           >
-                            <option value="albumFirst">Auto (Album-First)</option>
-                            <option value="trackByTrack">Track-by-Track</option>
+                            <option value="albumFirst">{tr("Auto (Album-First)")}</option>
+                            <option value="trackByTrack">{tr("Track-by-Track")}</option>
                           </select>
                         </div>
 
                         <label className="settings-row">
-                          <span>Overwrite existing tags</span>
+                          <span>{tr("Overwrite existing tags")}</span>
                           <input
                             type="checkbox"
                             checked={options.overwriteExistingTags}
@@ -1477,7 +1485,7 @@ export default function App() {
                           />
                         </label>
                         <label className="settings-row">
-                          <span>Download HD cover art (1000×1000)</span>
+                          <span>{tr("Download HD cover art (1000×1000)")}</span>
                           <input
                             type="checkbox"
                             checked={options.fetchArtwork}
@@ -1485,7 +1493,7 @@ export default function App() {
                           />
                         </label>
                         <div className="menu-sep" />
-                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>Metadata Sources</div>
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>{tr("Metadata Sources")}</div>
                         <label className="settings-row">
                           <span>iTunes / Apple Music</span>
                           <input
@@ -1495,7 +1503,7 @@ export default function App() {
                           />
                         </label>
                         <label className="settings-row">
-                          <span>Deezer (BPM, electronic)</span>
+                          <span>{tr("Deezer (fast, BPM, electronic)")}</span>
                           <input
                             type="checkbox"
                             checked={options.useDeezer}
@@ -1503,7 +1511,7 @@ export default function App() {
                           />
                         </label>
                         <label className="settings-row">
-                          <span>MusicBrainz + Cover Art Archive</span>
+                          <span>{tr("MusicBrainz + Cover Art Archive (fallback)")}</span>
                           <input
                             type="checkbox"
                             checked={options.useMusicbrainzFallback}
@@ -1511,7 +1519,7 @@ export default function App() {
                           />
                         </label>
                         <label className="settings-row">
-                          <span>Discogs (vinyl, electronic, labels)</span>
+                          <span>{tr("Discogs (vinyl, electronic, labels)")}</span>
                           <input
                             type="checkbox"
                             checked={options.useDiscogs}
@@ -1519,7 +1527,7 @@ export default function App() {
                           />
                         </label>
                         <label className="settings-row">
-                          <span>AcoustID / Chromaprint</span>
+                          <span>{tr("AcoustID / Chromaprint (audio fingerprint)")}</span>
                           <input
                             type="checkbox"
                             checked={options.useAcoustid}
@@ -1530,16 +1538,16 @@ export default function App() {
 
                         <div style={{ padding: "4px 4px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-sec)" }}>
-                            <span>Discogs Personal Access Token</span>
+                            <span>{tr("Discogs Personal Access Token")}</span>
                             <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>
-                              Get Token
+                              {tr("Get Token")}
                             </a>
                           </div>
                           <div style={{ display: "flex", gap: 5 }}>
                             <input
                               type="password"
                               className="field-input"
-                              placeholder="Optional token"
+                              placeholder={tr("Optional token")}
                               style={{ flex: 1, fontSize: 11.5, padding: "4px 7px" }}
                               value={discogsToken}
                               onChange={(e) => {
@@ -1555,7 +1563,7 @@ export default function App() {
                               disabled={!discogsToken.trim() || testingDiscogs}
                               onClick={testDiscogs}
                             >
-                              {testingDiscogs ? <Loader2 size={11} className="spin" /> : "Test"}
+                              {testingDiscogs ? <Loader2 size={11} className="spin" /> : tr("Test")}
                             </button>
                           </div>
                           {discogsTestMsg && (
@@ -1567,7 +1575,7 @@ export default function App() {
 
                         <div style={{ padding: "4px 4px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-sec)" }}>
-                            <span>AcoustID API Key</span>
+                            <span>{tr("AcoustID API Key")}</span>
                             <a href="https://acoustid.org/new-application" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>
                               acoustid.org
                             </a>
@@ -1575,7 +1583,7 @@ export default function App() {
                           <input
                             type="password"
                             className="field-input"
-                            placeholder="Optional API key"
+                            placeholder={tr("Optional API key")}
                             style={{ fontSize: 11.5, padding: "4px 7px" }}
                             value={acoustidApiKey}
                             onChange={(e) => {
@@ -1587,17 +1595,17 @@ export default function App() {
                           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 10.5, color: "var(--text-sec)", gap: 6 }}>
                             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                               {fpcalcStatus.available ? (
-                                <>fpcalc: {fpcalcStatus.path}</>
+                                tr("fpcalc detected: %@", fpcalcStatus.path ?? "")
                               ) : (
                                 <>
-                                  fpcalc not found ·{" "}
+                                  {tr("fpcalc not found")} ·{" "}
                                   <a href="https://acoustid.org/chromaprint" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>
                                     Chromaprint
                                   </a>
                                 </>
                               )}
                             </span>
-                            <button className="btn btn-icon" style={{ padding: 3 }} onClick={refreshFpcalcStatus} title="Re-check fpcalc">
+                            <button className="btn btn-icon" style={{ padding: 3 }} onClick={refreshFpcalcStatus} title={tr("Re-check fpcalc")}>
                               <RefreshCw size={10} />
                             </button>
                           </div>
@@ -1605,7 +1613,7 @@ export default function App() {
 
                         <div className="menu-sep" />
                         <div className="settings-row">
-                          <span>Concurrent threads</span>
+                          <span>{tr("Concurrent threads:")}</span>
                           <input
                             type="number"
                             min={2}
@@ -1619,9 +1627,9 @@ export default function App() {
                         </div>
 
                         <div className="menu-sep" />
-                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>Local Release Cache</div>
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>{tr("Local Release Cache")}</div>
                         <label className="settings-row">
-                          <span>Bypass cache on search</span>
+                          <span>{tr("Bypass cache on search")}</span>
                           <input
                             type="checkbox"
                             checked={Boolean(options.bypassCache)}
@@ -1635,20 +1643,23 @@ export default function App() {
                             onClick={async () => {
                               try {
                                 const removed = await invoke<number>("clear_lookup_cache");
-                                notify(`Cleared ${removed} cached release entries`);
+                                notify(tr("Cached releases removed: %lld", removed));
                               } catch (err) {
-                                notify(`Failed to clear cache: ${String(err)}`, true);
+                                notify(tr("Error: %@", trError(err)), true);
                               }
                             }}
                           >
-                            Clear Cache
+                            {tr("Clear Cache")}
                           </button>
                         </div>
 
                         <div className="menu-sep" />
-                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>Updates</div>
+                        <LanguageRow value={languageSetting} onChange={setLanguageSetting} />
+
+                        <div className="menu-sep" />
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>{tr("Updates")}</div>
                         <label className="settings-row">
-                          <span>Check automatically on launch</span>
+                          <span>{tr("Check automatically on launch")}</span>
                           <input
                             type="checkbox"
                             checked={autoCheckUpdates}
@@ -1667,7 +1678,7 @@ export default function App() {
                             onClick={() => checkForUpdates(true)}
                           >
                             {checkingUpdates ? <Loader2 size={11} className="spin" /> : null}
-                            Check for Updates
+                            {tr("Check for Updates")}
                           </button>
                           <span style={{ fontSize: 10.5, color: "var(--text-ter)" }}>v{currentVersion}</span>
                         </div>
@@ -1681,16 +1692,16 @@ export default function App() {
                 className={`btn ${modifiedCount > 0 ? "btn-success" : ""}`}
                 disabled={modifiedCount === 0 || isFileOpBusy}
                 onClick={saveAll}
-                title="Save all changes (Ctrl+S)"
+                title={tr("Write all changes and cover art to files (⌘S)")}
               >
                 {isSaving ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />}
-                {modifiedCount > 0 ? `Save (${modifiedCount})` : "Save"}
+                {modifiedCount > 0 ? tr("Save (%lld)", modifiedCount) : tr("Save")}
               </button>
 
               <button
                 className={`btn btn-icon ${showInspector ? "active" : ""}`}
                 onClick={() => setShowInspector((v) => !v)}
-                title="Show / hide inspector"
+                title={tr("Show / hide inspector")}
               >
                 <PanelRight size={14} />
               </button>
@@ -1703,21 +1714,21 @@ export default function App() {
             <button
               className="btn btn-icon"
               onClick={() => setShowAccentPicker((v) => !v)}
-              title="Accent Color"
+              title={tr("Accent Color")}
             >
               <span className="accent-dot" />
             </button>
             {showAccentPicker && (
-              <div className="popover-menu" style={{ width: 224, padding: 12 }}>
+              <div className="popover-menu" style={{ width: 270, padding: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                  <span style={{ fontWeight: 600, fontSize: 12 }}>Accent Color</span>
+                  <span style={{ fontWeight: 600, fontSize: 12 }}>{tr("Accent Color")}</span>
                   {accentHex.toUpperCase() !== DEFAULT_ACCENT_HEX && (
                     <button
                       type="button"
                       style={{ border: "none", background: "transparent", color: "var(--accent)", fontSize: 11, fontWeight: 500 }}
                       onClick={() => setAccentHex(DEFAULT_ACCENT_HEX)}
                     >
-                      Reset
+                      {tr("Reset")}
                     </button>
                   )}
                 </div>
@@ -1728,13 +1739,13 @@ export default function App() {
                       type="button"
                       className={`accent-swatch ${accentHex.toUpperCase() === p.hex ? "active" : ""}`}
                       style={{ background: p.hex }}
-                      title={p.name}
+                      title={tr(p.name)}
                       onClick={() => setAccentHex(p.hex)}
                     />
                   ))}
                 </div>
                 <label className="accent-custom-row">
-                  <span>Custom Color…</span>
+                  <span>{tr("Custom Color…")}</span>
                   <input
                     type="color"
                     className="accent-color-input"
@@ -1742,6 +1753,8 @@ export default function App() {
                     onChange={(e) => setAccentHex(e.target.value)}
                   />
                 </label>
+                <div className="menu-sep" />
+                <LanguageRow value={languageSetting} onChange={setLanguageSetting} />
               </div>
             )}
           </div>
@@ -1761,7 +1774,7 @@ export default function App() {
             }}
           >
             <div style={{ minWidth: 0 }}>
-              <strong>TagCraft {availableUpdate.version}</strong> is available (current: v{currentVersion})
+              {tr("TagCraft %@ is available. You are currently running %@.", availableUpdate.version, currentVersion)}
               {availableUpdate.notes && (
                 <span style={{ color: "var(--text-sec)", marginLeft: 8 }}>
                   — {availableUpdate.notes.split("\n")[0].replace(/^[-*]\s*/, "")}
@@ -1776,9 +1789,9 @@ export default function App() {
                 className="btn btn-primary"
                 style={{ padding: "3px 10px", fontSize: 11.5, textDecoration: "none" }}
               >
-                <ExternalLink size={11} /> Open Release Page
+                <ExternalLink size={11} /> {tr("Open Release Page")}
               </a>
-              <button className="btn btn-icon" style={{ padding: 3 }} onClick={() => setAvailableUpdate(null)} title="Dismiss">
+              <button className="btn btn-icon" style={{ padding: 3 }} onClick={() => setAvailableUpdate(null)} title={tr("Later")}>
                 <X size={12} />
               </button>
             </div>
@@ -1788,22 +1801,22 @@ export default function App() {
         {tracks.length > 0 && (
           <div className="toolbar-filters">
             <button className={`chip ${activeFilter === "all" ? "active-accent" : ""}`} onClick={() => setActiveFilter("all")}>
-              All <span className="chip-count">{tracks.length}</span>
+              {tr("All")} <span className="chip-count">{tracks.length}</span>
             </button>
             <button className={`chip ${activeFilter === "modified" ? "active-success" : ""}`} onClick={() => setActiveFilter("modified")}>
-              Modified <span className="chip-count">{modifiedCount}</span>
+              {tr("Modified")} <span className="chip-count">{modifiedCount}</span>
             </button>
             <button className={`chip ${activeFilter === "missingArtwork" ? "active-warning" : ""}`} onClick={() => setActiveFilter("missingArtwork")}>
-              No Cover <span className="chip-count">{missingArtCount}</span>
+              {tr("No Cover")} <span className="chip-count">{missingArtCount}</span>
             </button>
             {(notFoundCount > 0 || activeFilter === "notFound") && (
               <button className={`chip ${activeFilter === "notFound" ? "active-danger" : ""}`} onClick={() => setActiveFilter("notFound")}>
-                Not Found <span className="chip-count">{notFoundCount}</span>
+                {tr("Not Found")} <span className="chip-count">{notFoundCount}</span>
               </button>
             )}
             <div className="spacer" />
             {selectedIds.size > 0 && (
-              <span style={{ fontSize: 11.5, color: "var(--text-sec)" }}>Selected: {selectedIds.size}</span>
+              <span style={{ fontSize: 11.5, color: "var(--text-sec)" }}>{tr("Selected: %lld", selectedIds.size)}</span>
             )}
           </div>
         )}
@@ -1829,18 +1842,18 @@ export default function App() {
             />
             <div>
               <h1 style={{ fontSize: 21, fontWeight: 650, letterSpacing: "-0.02em", marginBottom: 8 }}>
-                {isDragOver ? "Drop to load tracks" : "Drop tracks or folders here"}
+                {isDragOver ? tr("Drop to load tracks") : tr("Drop tracks or folders here")}
               </h1>
               <p style={{ color: "var(--text-sec)", fontSize: 13.5, lineHeight: 1.45 }}>
-                Drop 100+ files at once — TagCraft quickly finds accurate tags & HD cover art
+                {tr("Drop 100+ files at once — TagCraft quickly finds accurate tags & HD cover art")}
               </p>
             </div>
             <div style={{ display: "flex", gap: 10 }}>
               <button className="btn btn-primary" disabled={isFileOpBusy} onClick={pickFiles} style={{ padding: "8px 16px" }}>
-                <Plus size={14} /> Add Files
+                <Plus size={14} /> {tr("Add Files")}
               </button>
               <button className="btn" disabled={isFileOpBusy} onClick={pickFolder} style={{ padding: "8px 16px" }}>
-                <FolderOpen size={14} /> Open Folder
+                <FolderOpen size={14} /> {tr("Open Folder")}
               </button>
             </div>
             <div className="format-pills">
@@ -1859,12 +1872,12 @@ export default function App() {
             <div className="list-header">
               <span style={{ textAlign: "center" }}>#</span>
               <span />
-              <span>Track / Artist</span>
-              <span>Album</span>
-              <span>Year</span>
-              <span>Genre</span>
-              <span style={{ textAlign: "right" }}>Format</span>
-              <span style={{ textAlign: "right" }}>Status</span>
+              <span>{tr("Track / Artist")}</span>
+              <span>{tr("Album")}</span>
+              <span>{tr("Year")}</span>
+              <span>{tr("Genre")}</span>
+              <span style={{ textAlign: "right" }}>{tr("Format")}</span>
+              <span style={{ textAlign: "right" }}>{tr("Status")}</span>
             </div>
 
             <TrackList
@@ -1902,9 +1915,9 @@ export default function App() {
 
                         <div style={{ display: "flex", gap: 6 }}>
                           <button className="btn" style={{ flex: 1 }} onClick={openCoverGallery}>
-                            <ImagePlus size={13} /> Find Cover
+                            <ImagePlus size={13} /> {tr("Find Cover")}
                           </button>
-                          <button className="btn btn-icon" onClick={() => pickArtworkFile(new Set([singleSelected.id]))} title="Choose image from disk">
+                          <button className="btn btn-icon" onClick={() => pickArtworkFile(new Set([singleSelected.id]))} title={tr("Load image from disk")}>
                             <FolderOpen size={13} />
                           </button>
                           {singleSelected.draft.artwork && (
@@ -1918,7 +1931,7 @@ export default function App() {
                                   )
                                 )
                               }
-                              title="Remove cover art"
+                              title={tr("Remove cover art")}
                             >
                               <Trash2 size={13} />
                             </button>
@@ -1932,11 +1945,11 @@ export default function App() {
                             ) : (
                               <Sparkles size={13} />
                             )}
-                            Lookup
+                            {tr("Lookup")}
                           </button>
                           <button
                             className="btn btn-icon"
-                            title="Refine query"
+                            title={tr("Refine Search Query")}
                             onClick={() =>
                               setCustomQueryModal({
                                 id: singleSelected.id,
@@ -1948,13 +1961,13 @@ export default function App() {
                           </button>
                           <button
                             className="btn btn-icon"
-                            title="Fingerprint Lookup (AcoustID)"
+                            title={tr("Fingerprint Lookup (AcoustID)")}
                             onClick={() => lookupFingerprint(singleSelected.id)}
                           >
                             <AudioWaveform size={13} />
                           </button>
                           {diff.size > 0 && (
-                            <button className="btn btn-icon" title="Revert changes" onClick={() => revertTracks(new Set([singleSelected.id]))}>
+                            <button className="btn btn-icon" title={tr("Revert track changes")} onClick={() => revertTracks(new Set([singleSelected.id]))}>
                               <RotateCcw size={13} />
                             </button>
                           )}
@@ -1963,13 +1976,13 @@ export default function App() {
                         {singleSelected.candidates.length > 1 && (
                           <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "var(--text-sec)" }}>
-                              <span>Match Candidates ({singleSelected.candidates.length})</span>
+                              <span>{tr("Match Candidates (%lld)", singleSelected.candidates.length)}</span>
                               {singleSelected.candidates.length > 3 && (
                                 <button
                                   style={{ background: "none", border: "none", color: "#9ba8ff", fontSize: 11 }}
                                   onClick={() => setShowAllCandidates((v) => !v)}
                                 >
-                                  {showAllCandidates ? "Collapse" : "All"}
+                                  {showAllCandidates ? tr("Collapse") : tr("All")}
                                 </button>
                               )}
                             </div>
@@ -2001,30 +2014,30 @@ export default function App() {
                           </div>
                         )}
 
-                        <FieldInput label="Title" value={singleSelected.draft.title} modified={diff.has("title")} onChange={(v) => updateSingleField(singleSelected.id, "title", v)} />
-                        <FieldInput label="Artist" value={singleSelected.draft.artist} modified={diff.has("artist")} onChange={(v) => updateSingleField(singleSelected.id, "artist", v)} />
-                        <FieldInput label="Album" value={singleSelected.draft.album} modified={diff.has("album")} onChange={(v) => updateSingleField(singleSelected.id, "album", v)} />
-                        <FieldInput label="Album Artist" value={singleSelected.draft.albumArtist} modified={diff.has("albumArtist")} onChange={(v) => updateSingleField(singleSelected.id, "albumArtist", v)} />
+                        <FieldInput label={tr("Title")} value={singleSelected.draft.title} modified={diff.has("title")} onChange={(v) => updateSingleField(singleSelected.id, "title", v)} />
+                        <FieldInput label={tr("Artist")} value={singleSelected.draft.artist} modified={diff.has("artist")} onChange={(v) => updateSingleField(singleSelected.id, "artist", v)} />
+                        <FieldInput label={tr("Album")} value={singleSelected.draft.album} modified={diff.has("album")} onChange={(v) => updateSingleField(singleSelected.id, "album", v)} />
+                        <FieldInput label={tr("Album Artist")} value={singleSelected.draft.albumArtist} modified={diff.has("albumArtist")} onChange={(v) => updateSingleField(singleSelected.id, "albumArtist", v)} />
 
                         <div className="grid-2">
-                          <FieldInput label="Year" value={singleSelected.draft.year} modified={diff.has("year")} onChange={(v) => updateSingleField(singleSelected.id, "year", v)} />
-                          <FieldInput label="Genre" value={singleSelected.draft.genre} modified={diff.has("genre")} onChange={(v) => updateSingleField(singleSelected.id, "genre", v)} />
+                          <FieldInput label={tr("Year")} value={singleSelected.draft.year} modified={diff.has("year")} onChange={(v) => updateSingleField(singleSelected.id, "year", v)} />
+                          <FieldInput label={tr("Genre")} value={singleSelected.draft.genre} modified={diff.has("genre")} onChange={(v) => updateSingleField(singleSelected.id, "genre", v)} />
                         </div>
 
                         <div className="grid-4">
-                          <FieldInput label="Track" value={singleSelected.draft.trackNumber} modified={diff.has("trackNumber")} onChange={(v) => updateSingleField(singleSelected.id, "trackNumber", v)} />
-                          <FieldInput label="Of" value={singleSelected.draft.trackTotal} modified={diff.has("trackTotal")} onChange={(v) => updateSingleField(singleSelected.id, "trackTotal", v)} />
-                          <FieldInput label="Disc" value={singleSelected.draft.discNumber} modified={diff.has("discNumber")} onChange={(v) => updateSingleField(singleSelected.id, "discNumber", v)} />
+                          <FieldInput label={tr("Track")} value={singleSelected.draft.trackNumber} modified={diff.has("trackNumber")} onChange={(v) => updateSingleField(singleSelected.id, "trackNumber", v)} />
+                          <FieldInput label={tr("Of")} value={singleSelected.draft.trackTotal} modified={diff.has("trackTotal")} onChange={(v) => updateSingleField(singleSelected.id, "trackTotal", v)} />
+                          <FieldInput label={tr("Disc")} value={singleSelected.draft.discNumber} modified={diff.has("discNumber")} onChange={(v) => updateSingleField(singleSelected.id, "discNumber", v)} />
                           <FieldInput label="BPM" value={singleSelected.draft.bpm} modified={diff.has("bpm")} onChange={(v) => updateSingleField(singleSelected.id, "bpm", v)} />
                         </div>
 
                         <div className="grid-2">
-                          <FieldInput label="Label" value={singleSelected.draft.label || ""} modified={diff.has("label")} onChange={(v) => updateSingleField(singleSelected.id, "label", v)} />
-                          <FieldInput label="Catalog #" value={singleSelected.draft.catalogNumber || ""} modified={diff.has("catalogNumber")} onChange={(v) => updateSingleField(singleSelected.id, "catalogNumber", v)} />
+                          <FieldInput label={tr("Label")} value={singleSelected.draft.label || ""} modified={diff.has("label")} onChange={(v) => updateSingleField(singleSelected.id, "label", v)} />
+                          <FieldInput label={tr("Catalog #")} value={singleSelected.draft.catalogNumber || ""} modified={diff.has("catalogNumber")} onChange={(v) => updateSingleField(singleSelected.id, "catalogNumber", v)} />
                         </div>
 
-                        <FieldInput label="Composer" value={singleSelected.draft.composer} modified={diff.has("composer")} onChange={(v) => updateSingleField(singleSelected.id, "composer", v)} />
-                        <FieldInput label="Comment" value={singleSelected.draft.comment} modified={diff.has("comment")} onChange={(v) => updateSingleField(singleSelected.id, "comment", v)} />
+                        <FieldInput label={tr("Composer")} value={singleSelected.draft.composer} modified={diff.has("composer")} onChange={(v) => updateSingleField(singleSelected.id, "composer", v)} />
+                        <FieldInput label={tr("Comment")} value={singleSelected.draft.comment} modified={diff.has("comment")} onChange={(v) => updateSingleField(singleSelected.id, "comment", v)} />
 
                         <div style={{ borderTop: "1px solid var(--hairline)", paddingTop: 10, fontSize: 11, color: "var(--text-ter)" }}>
                           <div style={{ color: "var(--text-sec)", fontWeight: 500, wordBreak: "break-all" }}>{singleSelected.fileName}</div>
@@ -2035,7 +2048,7 @@ export default function App() {
                             {singleSelected.properties.fileSizeBytes > 0 ? ` · ${formatBytes(singleSelected.properties.fileSizeBytes)}` : ""}
                           </div>
                           {singleSelected.saveError && (
-                            <div style={{ color: "var(--danger)", marginTop: 4 }}>Error: {singleSelected.saveError}</div>
+                            <div style={{ color: "var(--danger)", marginTop: 4 }}>{tr("Error: %@", trError(singleSelected.saveError))}</div>
                           )}
                         </div>
                       </>
@@ -2045,37 +2058,37 @@ export default function App() {
               ) : selectedTracks.length > 1 ? (
                 <>
                   <div>
-                    <div style={{ fontSize: 14, fontWeight: 600 }}>Batch Edit</div>
-                    <div style={{ fontSize: 12, color: "var(--text-sec)" }}>Selected tracks: {selectedTracks.length}</div>
+                    <div style={{ fontSize: 14, fontWeight: 600 }}>{tr("Batch Edit")}</div>
+                    <div style={{ fontSize: 12, color: "var(--text-sec)" }}>{tr("Selected tracks: %lld", selectedTracks.length)}</div>
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
                     <button className="btn btn-primary" style={{ flex: 1 }} onClick={() => startAutoTag(true)}>
-                      <Sparkles size={13} /> Lookup Selected
+                      <Sparkles size={13} /> {tr("Auto-Tag Selected (%lld)", selectedTracks.length)}
                     </button>
                   </div>
                   <div style={{ display: "flex", gap: 6 }}>
                     <button className="btn" style={{ flex: 1 }} onClick={openCoverGallery}>
-                      <ImagePlus size={13} /> Cover
+                      <ImagePlus size={13} /> {tr("Find Cover")}
                     </button>
                     <button className="btn" style={{ flex: 1 }} onClick={() => pickArtworkFile(selectedIds)}>
-                      <FolderOpen size={13} /> From Disk
+                      <FolderOpen size={13} /> {tr("From Disk")}
                     </button>
                   </div>
                   <div className="menu-sep" />
-                  <BatchField label="Artist" field="artist" tracks={selectedTracks} onChange={updateBatchField} />
-                  <BatchField label="Album" field="album" tracks={selectedTracks} onChange={updateBatchField} />
-                  <BatchField label="Album Artist" field="albumArtist" tracks={selectedTracks} onChange={updateBatchField} />
+                  <BatchField label={tr("Artist")} field="artist" tracks={selectedTracks} onChange={updateBatchField} />
+                  <BatchField label={tr("Album")} field="album" tracks={selectedTracks} onChange={updateBatchField} />
+                  <BatchField label={tr("Album Artist")} field="albumArtist" tracks={selectedTracks} onChange={updateBatchField} />
                   <div className="grid-2">
-                    <BatchField label="Year" field="year" tracks={selectedTracks} onChange={updateBatchField} />
-                    <BatchField label="Genre" field="genre" tracks={selectedTracks} onChange={updateBatchField} />
+                    <BatchField label={tr("Year")} field="year" tracks={selectedTracks} onChange={updateBatchField} />
+                    <BatchField label={tr("Genre")} field="genre" tracks={selectedTracks} onChange={updateBatchField} />
                   </div>
-                  <BatchField label="Comment" field="comment" tracks={selectedTracks} onChange={updateBatchField} />
+                  <BatchField label={tr("Comment")} field="comment" tracks={selectedTracks} onChange={updateBatchField} />
                 </>
               ) : (
                 <div style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 8, color: "var(--text-ter)", textAlign: "center" }}>
                   <Tag size={28} />
-                  <div style={{ color: "var(--text-sec)", fontWeight: 500 }}>Select a Track</div>
-                  <div style={{ fontSize: 11.5 }}>Click a track or select multiple with Ctrl / Shift</div>
+                  <div style={{ color: "var(--text-sec)", fontWeight: 500 }}>{tr("Select a Track")}</div>
+                  <div style={{ fontSize: 11.5 }}>{tr("Click a track to edit or select multiple with ⌘ / ⇧")}</div>
                 </div>
               )}
             </aside>
@@ -2114,7 +2127,7 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-overlay-box">
             <Plus size={36} color="var(--accent)" />
-            <span>Drop files or folders to add them to the list</span>
+            <span>{tr("Drop files or folders to add them to the list")}</span>
           </div>
         </div>
       )}
@@ -2123,7 +2136,7 @@ export default function App() {
         <div className="drop-overlay">
           <div className="drop-overlay-box" style={{ flexDirection: "row", gap: 12, padding: "14px 22px", borderWidth: 1 }}>
             <Loader2 size={18} className="spin" color="var(--accent)" />
-            <span style={{ fontSize: 13.5 }}>Loading audio files…</span>
+            <span style={{ fontSize: 13.5 }}>{tr("Loading audio files…")}</span>
           </div>
         </div>
       )}
@@ -2134,26 +2147,30 @@ export default function App() {
           <div className="modal-card" style={{ height: 540 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid var(--hairline)" }}>
               <div>
-                <div style={{ fontSize: 15, fontWeight: 600 }}>HD Cover Art Search</div>
-                <div style={{ fontSize: 12, color: "var(--text-sec)" }}>Click a cover to apply</div>
+                <div style={{ fontSize: 15, fontWeight: 600 }}>{tr("HD Cover Art Search")}</div>
+                <div style={{ fontSize: 12, color: "var(--text-sec)" }}>
+                  {selectedIds.size > 1
+                    ? tr("Click a cover to apply to %lld selected tracks", selectedIds.size)
+                    : tr("Click a cover to apply to this track")}
+                </div>
               </div>
-              <button className="btn" onClick={() => setShowCoverModal(false)}>Done</button>
+              <button className="btn" onClick={() => setShowCoverModal(false)}>{tr("Done")}</button>
             </div>
             <div style={{ padding: "12px 16px", display: "flex", gap: 8, borderBottom: "1px solid var(--hairline)" }}>
               <input
                 className="field-input"
-                placeholder="Artist, album, or track…"
+                placeholder={tr("Artist, album, or track…")}
                 value={coverQuery}
                 onChange={(e) => setCoverQuery(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") runCoverSearch(coverQuery); }}
               />
               <button className="btn btn-primary" onClick={() => runCoverSearch(coverQuery)} disabled={coverLoading}>
-                Search
+                {tr("Search")}
               </button>
             </div>
             {coverLoading ? (
               <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 10, color: "var(--text-sec)" }}>
-                <Loader2 size={18} className="spin" /> Searching iTunes & Deezer…
+                <Loader2 size={18} className="spin" /> {tr("Searching covers on iTunes & Deezer…")}
               </div>
             ) : (
               <div className="cover-grid">
@@ -2223,14 +2240,14 @@ export default function App() {
       {showRenameModal && (
         <div className="modal-backdrop" onClick={() => { if (!isFileOpBusy) setShowRenameModal(false); }}>
           <div className="modal-card" style={{ width: 560, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Rename Files from Tags</div>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>{tr("Rename Files from Tags")}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)" }}>
-              Pattern (variables: {"{track}"}, {"{artist}"}, {"{title}"}, {"{album}"}, {"{year}"})
+              {tr("Name pattern (available: {track}, {artist}, {title}, {album}, {year})")}
             </div>
             <input className="field-input" value={renameTemplate} onChange={(e) => setRenameTemplate(e.target.value)} />
             {selectedIds.size > 0 && (
               <label className="settings-row" style={{ padding: 0 }}>
-                <span>Selected only ({selectedIds.size})</span>
+                <span>{tr("Selected only (%lld)", selectedIds.size)}</span>
                 <input type="checkbox" checked={renameOnlySelected} onChange={(e) => setRenameOnlySelected(e.target.checked)} />
               </label>
             )}
@@ -2243,8 +2260,8 @@ export default function App() {
               ))}
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setShowRenameModal(false)} disabled={isFileOpBusy}>Cancel</button>
-              <button className="btn btn-primary" onClick={applyRenameFiles} disabled={isFileOpBusy}>Rename</button>
+              <button className="btn" onClick={() => setShowRenameModal(false)} disabled={isFileOpBusy}>{tr("Cancel")}</button>
+              <button className="btn btn-primary" onClick={applyRenameFiles} disabled={isFileOpBusy}>{tr("Rename")}</button>
             </div>
           </div>
         </div>
@@ -2254,18 +2271,18 @@ export default function App() {
       {showRevertConfirm && (
         <div className="modal-backdrop" onClick={() => setShowRevertConfirm(false)}>
           <div className="modal-card" style={{ width: 400, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 15, fontWeight: 600 }}>Revert all unsaved changes?</div>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>{tr("Revert all unsaved changes?")}</div>
             <div style={{ fontSize: 12.5, color: "var(--text-sec)", lineHeight: 1.45 }}>
-              Unsaved tag changes in {modifiedCount} {modifiedCount === 1 ? "track" : "tracks"} will be lost.
+              {tr("All unsaved tag changes will be lost. Tracks: %lld", modifiedCount)}
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
-              <button className="btn" onClick={() => setShowRevertConfirm(false)}>Cancel</button>
+              <button className="btn" onClick={() => setShowRevertConfirm(false)}>{tr("Cancel")}</button>
               <button
                 className="btn"
                 style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
                 onClick={() => { setShowRevertConfirm(false); revertTracks(); }}
               >
-                Revert All
+                {tr("Revert All Changes")}
               </button>
             </div>
           </div>
@@ -2278,12 +2295,14 @@ export default function App() {
           <div className="modal-card" style={{ width: 430, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ fontSize: 15, fontWeight: 600 }}>
               {unsavedPrompt.action === "close"
-                ? "Save changes before closing?"
-                : "Save changes before clearing the list?"}
+                ? tr("Save changes before closing?")
+                : tr("Save changes before clearing the list?")}
             </div>
             <div style={{ fontSize: 12.5, color: "var(--text-sec)", lineHeight: 1.45 }}>
-              You have unsaved tag changes in {unsavedPrompt.count}{" "}
-              {unsavedPrompt.count === 1 ? "track" : "tracks"}. If you discard them, those edits will be lost.
+              {tr(
+                "Tracks with unsaved changes: %lld. If you discard them, those edits will be lost.",
+                unsavedPrompt.count
+              )}
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
               <button
@@ -2291,7 +2310,7 @@ export default function App() {
                 disabled={promptSaving}
                 onClick={() => setUnsavedPrompt(null)}
               >
-                Cancel
+                {tr("Cancel")}
               </button>
               <button
                 className="btn"
@@ -2299,7 +2318,7 @@ export default function App() {
                 disabled={promptSaving}
                 onClick={handleUnsavedDiscard}
               >
-                Discard
+                {tr("Discard")}
               </button>
               <button
                 className="btn btn-primary"
@@ -2307,7 +2326,7 @@ export default function App() {
                 onClick={handleUnsavedSave}
               >
                 {promptSaving ? <Loader2 size={13} className="spin" /> : null}
-                Save
+                {tr("Save")}
               </button>
             </div>
           </div>
@@ -2318,7 +2337,7 @@ export default function App() {
       {customQueryModal && (
         <div className="modal-backdrop" onClick={() => setCustomQueryModal(null)}>
           <div className="modal-card" style={{ width: 420, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 14.5, fontWeight: 600 }}>Refine Search Query</div>
+            <div style={{ fontSize: 14.5, fontWeight: 600 }}>{tr("Refine Search Query")}</div>
             <input
               className="field-input"
               autoFocus
@@ -2333,7 +2352,7 @@ export default function App() {
               }}
             />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-              <button className="btn" onClick={() => setCustomQueryModal(null)}>Cancel</button>
+              <button className="btn" onClick={() => setCustomQueryModal(null)}>{tr("Cancel")}</button>
               <button
                 className="btn btn-primary"
                 onClick={() => {
@@ -2342,12 +2361,43 @@ export default function App() {
                   lookupSingle(m.id, m.query);
                 }}
               >
-                Search
+                {tr("Search")}
               </button>
             </div>
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function LanguageRow({
+  value,
+  onChange,
+}: {
+  value: LanguageSetting;
+  onChange: (next: LanguageSetting) => void;
+}) {
+  return (
+    <div className="settings-row" style={{ gap: 8 }}>
+      <span>{tr("Language")}</span>
+      <select
+        className="field-input"
+        style={{ width: 168, padding: "3px 6px", fontSize: 11.5 }}
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value as LanguageSetting;
+          chooseLanguage(next);
+          onChange(next);
+        }}
+      >
+        <option value="system">{tr("System Default")}</option>
+        {LANGUAGES.map((l) => (
+          <option key={l.code} value={l.code}>
+            {l.name}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }
@@ -2393,7 +2443,7 @@ function BatchField({
       <div className="field-label">{label}</div>
       <input
         className="field-input"
-        placeholder={mixed ? "Mixed values" : ""}
+        placeholder={mixed ? tr("Mixed values") : ""}
         value={val}
         onChange={(e) => onChange(field, e.target.value)}
       />

@@ -1,6 +1,8 @@
 import React, { forwardRef, memo, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { Check, Loader2, Music2, Volume2 } from "lucide-react";
 import { centeredScrollTop, visibleRows } from "../stateLogic";
+import { tr } from "../i18n/i18n";
+import { useLanguage } from "../i18n/useLanguage";
 import { formatDuration, getModifiedFields, TrackState } from "../types";
 
 /** Must match `.track-row` in styles.css */
@@ -104,6 +106,7 @@ const TrackRow = memo(function TrackRow({
   onRowClick,
   onTogglePlay,
 }: TrackRowProps) {
+  useLanguage();
   const diff = getModifiedFields(track.draft, track.original);
   return (
     <div
@@ -168,7 +171,7 @@ const TrackRow = memo(function TrackRow({
       <div style={{ textAlign: "right" }}>
         {track.status.kind === "searching" && (
           <span className="badge badge-accent">
-            <Loader2 size={10} className="spin" /> Searching…
+            <Loader2 size={10} className="spin" /> {tr("Searching…")}
           </span>
         )}
         {track.status.kind === "matched" && (() => {
@@ -180,19 +183,19 @@ const TrackRow = memo(function TrackRow({
             </span>
           );
         })()}
-        {track.status.kind === "notFound" && <span className="badge badge-danger">Not Found</span>}
-        {track.status.kind === "error" && <span className="badge badge-danger">Error</span>}
+        {track.status.kind === "notFound" && <span className="badge badge-danger">{tr("Not Found")}</span>}
+        {track.status.kind === "error" && <span className="badge badge-danger">{tr("Error")}</span>}
         {track.status.kind === "idle" &&
           (track.saveError ? (
-            <span className="badge badge-danger">Save Error</span>
+            <span className="badge badge-danger">{tr("Save Error")}</span>
           ) : diff.size > 0 ? (
-            <span className="badge badge-accent">Modified</span>
+            <span className="badge badge-accent">{tr("Modified")}</span>
           ) : track.lastSavedAt ? (
             <span className="badge badge-success">
-              <Check size={10} /> Saved
+              <Check size={10} /> {tr("Saved")}
             </span>
           ) : (
-            <span style={{ fontSize: 11, color: "var(--text-ter)" }}>Ready</span>
+            <span style={{ fontSize: 11, color: "var(--text-ter)" }}>{tr("Ready")}</span>
           ))}
       </div>
     </div>

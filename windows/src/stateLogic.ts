@@ -1,3 +1,4 @@
+import { tr } from "./i18n/i18n.ts";
 import { getModifiedFields, mergeMetadata } from "./types.ts";
 import type {
   AudioMetadata,
@@ -191,7 +192,7 @@ export function applySaveOutcomes(
         };
       } else {
         failedCount++;
-        updated = { ...t, saveError: out.error ?? "Save error" };
+        updated = { ...t, saveError: out.error ?? "Save Error" };
       }
     }
     if (getModifiedFields(updated.draft, updated.original).size > 0) {
@@ -321,10 +322,10 @@ export function importSummary(
   added: number,
   unreadable: number
 ): { text: string; isError: boolean } {
-  if (found === 0) return { text: "No supported audio files found", isError: true };
-  if (unreadable > 0) return { text: `Added tracks: ${added}, could not read: ${unreadable}`, isError: true };
-  if (added === 0) return { text: "These files are already in the list", isError: false };
-  return { text: `Added tracks: ${added}`, isError: false };
+  if (found === 0) return { text: tr("No supported audio files found"), isError: true };
+  if (unreadable > 0) return { text: tr("Added: %lld, could not read: %lld", added, unreadable), isError: true };
+  if (added === 0) return { text: tr("These files are already in the list"), isError: false };
+  return { text: tr("Added %lld tracks", added), isError: false };
 }
 
 // --- Lookups

@@ -71,7 +71,7 @@ public struct TopToolbarView: View {
                             Divider()
 
                             Button {
-                                store.revertTracks()
+                                store.requestRevertAllTracks()
                             } label: {
                                 Label(String(localized: "Revert All Changes", comment: "Tools menu item to revert all unsaved edits"), systemImage: "arrow.uturn.backward")
                             }

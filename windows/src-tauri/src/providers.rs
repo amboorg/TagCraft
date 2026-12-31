@@ -19,7 +19,8 @@ use crate::models::{
     LookupTrackInput, SearchCandidate, TrackLookupResult,
 };
 
-pub const USER_AGENT: &str = "TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)";
+pub const USER_AGENT: &str =
+    concat!("TagCraft/", env!("CARGO_PKG_VERSION"), " (+https://github.com/amboorg/TagCraft)");
 
 static PROVIDER_CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
@@ -713,6 +714,27 @@ pub fn detect_fpcalc() -> FpcalcStatus {
     }
 }
 
+const FPCALC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Runs `fpcalc` and returns its output. The process is ended after `timeout`, and also when this
+/// future is dropped because the search was stopped.
+async fn run_fpcalc(program: &str, file_path: &str, timeout: Duration) -> Result<String, String> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(["-json", file_path])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW, otherwise a console flashes up
+
+    match tokio::time::timeout(timeout, command.output()).await {
+        Err(_) => Err("fpcalc took too long and was stopped".into()),
+        Ok(Err(_)) => Err("Failed to execute fpcalc".into()),
+        Ok(Ok(out)) if !out.status.success() => Err("fpcalc exited with an error".into()),
+        Ok(Ok(out)) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+    }
+}
+
 pub fn parse_fpcalc_output(raw: &str) -> Option<FingerprintOutput> {
     #[derive(Deserialize)]
     struct FpJson {
@@ -935,18 +957,10 @@ pub async fn lookup_acoustid_track(
         }
     };
 
-    let output = tokio::process::Command::new(&fpcalc_bin)
-        .args(["-json", file_path])
-        .output()
-        .await;
-
-    let Ok(out) = output else {
-        return AcoustIdOutcome::Failed("Failed to execute fpcalc".into());
+    let stdout = match run_fpcalc(&fpcalc_bin, file_path, FPCALC_TIMEOUT).await {
+        Ok(stdout) => stdout,
+        Err(message) => return AcoustIdOutcome::Failed(message),
     };
-    if !out.status.success() {
-        return AcoustIdOutcome::Failed("fpcalc exited with an error".into());
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
     let Some(fp) = parse_fpcalc_output(&stdout) else {
         return AcoustIdOutcome::Failed("Failed to parse fpcalc output".into());
     };
@@ -2565,5 +2579,56 @@ mod tests {
         assert_eq!((parsed.tracks[0].disc_number, parsed.tracks[0].track_number), (1, 1));
         assert_eq!((parsed.tracks[1].disc_number, parsed.tracks[1].track_number), (2, 1));
         assert_eq!((parsed.tracks[2].disc_number, parsed.tracks[2].track_number), (2, 2));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fpcalc_process_ends_after_timeout_and_after_stop() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("tagcraft-fpcalc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let program = dir.join("fpcalc");
+        std::fs::write(&program, "#!/bin/sh\necho $$ > \"$2\"\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let program = program.to_str().unwrap();
+
+        async fn wait_until_gone(pid_file: &std::path::Path) -> bool {
+            let pid = std::fs::read_to_string(pid_file).unwrap();
+            for _ in 0..100 {
+                let alive = std::process::Command::new("kill")
+                    .args(["-0", pid.trim()])
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                    .unwrap()
+                    .success();
+                if !alive {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            false
+        }
+
+        let timed_out = dir.join("timeout.pid");
+        let result = run_fpcalc(program, timed_out.to_str().unwrap(), Duration::from_secs(1)).await;
+        assert!(result.unwrap_err().contains("too long"));
+        assert!(wait_until_gone(&timed_out).await);
+
+        let stopped = dir.join("stopped.pid");
+        let runs = crate::jobs::LookupRuns::default();
+        let cancel = runs.begin("run");
+        let path = stopped.to_str().unwrap().to_string();
+        let (outcome, ()) = tokio::join!(
+            cancel.guard(run_fpcalc(program, &path, Duration::from_secs(30))),
+            async {
+                while !std::fs::read_to_string(&stopped).is_ok_and(|s| s.ends_with('\n')) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                runs.cancel("run");
+            }
+        );
+        assert!(outcome.is_none());
+        assert!(wait_until_gone(&stopped).await);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

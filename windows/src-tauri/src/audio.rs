@@ -1,4 +1,5 @@
 use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Cursor;
@@ -11,7 +12,7 @@ use image::ImageFormat;
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag};
+use lofty::tag::{Accessor, ItemKey, Tag, TagType};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
@@ -57,6 +58,10 @@ pub fn format_label(path: &Path) -> String {
 
 pub fn collect_audio_paths(input_paths: &[String]) -> Vec<PathBuf> {
     let mut results = Vec::new();
+    // A folder can be dropped together with its own files, and links can lead to the same file
+    let mut seen = HashSet::new();
+    let mut is_new =
+        |path: &PathBuf| seen.insert(fs::canonicalize(path).unwrap_or_else(|_| path.clone()));
     for raw in input_paths {
         let p = Path::new(raw);
         if !p.exists() {
@@ -78,9 +83,9 @@ pub fn collect_audio_paths(input_paths: &[String]) -> Vec<PathBuf> {
                 })
                 .collect();
             folder_files.sort();
-            results.extend(folder_files);
+            results.extend(folder_files.into_iter().filter(|f| is_new(f)));
         } else if is_supported_audio(p) {
-            results.push(p.to_path_buf());
+            results.extend(Some(p.to_path_buf()).filter(|f| is_new(f)));
         }
     }
     results
@@ -96,8 +101,11 @@ pub fn build_artwork_payload(raw: &[u8], hint_mime: Option<&str>) -> Option<Artw
     if raw.len() < 32 {
         return None;
     }
-    let (width, height) = image::load_from_memory(raw)
-        .map(|img| (img.width(), img.height()))
+    // Only the header is read: decoding every cover would take most of the import time
+    let (width, height) = image::ImageReader::new(std::io::Cursor::new(raw))
+        .with_guessed_format()
+        .ok()
+        .and_then(|reader| reader.into_dimensions().ok())
         .unwrap_or((0, 0));
 
     let mime = hint_mime
@@ -257,6 +265,13 @@ pub fn load_track(path: &Path) -> Result<LoadedTrack, String> {
         }
     }
 
+    // lofty reads ID3v1 as Latin-1; `read_id3v1` below also recognises Windows-1251
+    let is_id3v1 = tagged_file.primary_tag().is_none()
+        && tagged_file.first_tag().is_some_and(|t| t.tag_type() == TagType::Id3v1);
+    if is_id3v1 {
+        meta = AudioMetadata::default();
+    }
+
     show_repeated_id3_frames(path, tagged_file.file_type(), &mut meta);
 
     // Match ID3Codec.read: when an MP3's ID3v2 lacks title, artist and album, fill empty fields from ID3v1
@@ -340,11 +355,12 @@ fn show_repeated_id3_frames(path: &Path, file_type: FileType, meta: &mut AudioMe
             *field = tag.text_values(id).join(tag_writer::MULTI_VALUE_SEPARATOR);
         }
     }
-    if tag.has_repeated(b"TCON") {
-        meta.genre = tag
-            .text_values(b"TCON")
-            .into_iter()
-            .map(|v| id3_raw::decode_genre(&v))
+    // lofty shows "(4)Eurodisco" as two genres; the text after the number replaces the number
+    let genres = tag.text_values(b"TCON");
+    if !genres.is_empty() {
+        meta.genre = genres
+            .iter()
+            .map(|v| id3_raw::decode_genre(v))
             .collect::<Vec<_>>()
             .join(tag_writer::MULTI_VALUE_SEPARATOR);
     }
@@ -441,7 +457,7 @@ pub fn rename_track_file(input: &RenameTrackInput) -> RenameTrackOutcome {
         }
     }
 
-    match fs::rename(old_path, &dest) {
+    match file_ops::rename(old_path, &dest) {
         Ok(()) => RenameTrackOutcome {
             id: input.id.clone(),
             new_path: dest.to_string_lossy().to_string(),
@@ -488,7 +504,9 @@ mod tests {
         File::options().write(true).open(&stale_temp).unwrap().set_modified(old_time).unwrap();
         File::options().write(true).open(&other_temp).unwrap().set_modified(old_time).unwrap();
 
-        let found = collect_audio_paths(&[base.to_string_lossy().to_string()]);
+        // The folder, its subfolder and the file itself lead to one track
+        let input = [&base, &sub, &audio].map(|p| p.to_string_lossy().to_string());
+        let found = collect_audio_paths(&input);
         assert_eq!(found, vec![audio]);
         assert!(!stale_temp.exists(), "stale .tagcraft-*.tmp must be removed");
         assert!(fresh_temp.exists(), "fresh .tagcraft-*.tmp must be preserved");

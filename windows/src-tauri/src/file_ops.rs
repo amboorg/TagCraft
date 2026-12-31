@@ -22,9 +22,26 @@ fn is_cross_device(error: &io::Error) -> bool {
     error.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 })
 }
 
+/// Renames a file. The player closes its file a moment after it is told to, and antivirus programs
+/// open new files, so Windows gets half a second before "file is in use" counts as an error.
+pub fn rename(src: &Path, dest: &Path) -> io::Result<()> {
+    let mut result = fs::rename(src, dest);
+    for _ in 0..10 {
+        // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+        let in_use = cfg!(windows)
+            && matches!(&result, Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)));
+        if !in_use {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        result = fs::rename(src, dest);
+    }
+    result
+}
+
 /// Moves a file. After an error the source is still there and no copy is left at `dest`.
 pub fn move_file(src: &Path, dest: &Path) -> io::Result<()> {
-    match fs::rename(src, dest) {
+    match rename(src, dest) {
         Err(e) if is_cross_device(&e) => copy_then_remove(src, dest),
         other => other,
     }

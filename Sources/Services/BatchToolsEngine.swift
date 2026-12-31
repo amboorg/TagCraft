@@ -1341,19 +1341,6 @@ public enum FileOrganizerEngine {
         return err
     }
 
-    private static func syncFileToDisk(_ url: URL) throws {
-        let fd = url.path.withCString { open($0, O_RDONLY) }
-        guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        defer { close(fd) }
-        if fcntl(fd, F_FULLFSYNC) == -1 {
-            if fsync(fd) == -1 {
-                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            }
-        }
-    }
-
     /// Moves a file safely. Falls back to copy-then-remove only on EXDEV (cross-volume).
     /// On any failure the source remains intact and no partial/duplicate file is left at `dest`.
     public static func moveFile(
@@ -1432,7 +1419,7 @@ public enum FileOrganizerEngine {
                     userInfo: [NSLocalizedDescriptionKey: "The copy is incomplete"]
                 )
             }
-            try syncFileToDisk(temp)
+            try AtomicFileWriter.syncToDisk(temp)
             let err = renameExclusive(from: temp, to: dest, fileManager: fileManager)
             if err != 0 {
                 throw POSIXError(POSIXErrorCode(rawValue: err) ?? .EIO)

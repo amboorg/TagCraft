@@ -2,7 +2,10 @@ import { getModifiedFields, mergeMetadata } from "./types.ts";
 import type {
   AudioMetadata,
   EditableField,
+  RenameTrackOutcome,
   SaveTrackOutcome,
+  SearchCandidate,
+  TrackLookupResult,
   TrackState,
 } from "./types.ts";
 
@@ -295,4 +298,222 @@ export function canApplyPreview(
   actionableCount: number
 ): boolean {
   return !isPreviewStale && !hasError && actionableCount > 0;
+}
+
+// --- Import
+
+/** Files that are read and shown at once, so a big folder neither blocks the window nor one IPC message */
+export const IMPORT_PORTION = 40;
+
+/** Paths that are neither in the list nor repeated in `paths`. Windows ignores letter case. */
+export function selectNewPaths(existing: string[], paths: string[]): string[] {
+  const seen = new Set(existing.map((p) => p.toLowerCase()));
+  return paths.filter((path) => {
+    const key = path.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export function importSummary(
+  found: number,
+  added: number,
+  unreadable: number
+): { text: string; isError: boolean } {
+  if (found === 0) return { text: "No supported audio files found", isError: true };
+  if (unreadable > 0) return { text: `Added tracks: ${added}, could not read: ${unreadable}`, isError: true };
+  if (added === 0) return { text: "These files are already in the list", isError: false };
+  return { text: `Added tracks: ${added}`, isError: false };
+}
+
+// --- Lookups
+//
+// Every Auto-Tag, single search and candidate choice has its own run ID. A track remembers the
+// newest one, so an answer that comes after Stop or after a newer request changes nothing.
+
+export interface LookupMergeOptions {
+  overwriteExistingTags: boolean;
+  fetchArtwork: boolean;
+}
+
+export function beginTrackLookup(track: TrackState, runId: string): TrackState {
+  return {
+    ...track,
+    status: { kind: "searching" },
+    lookupRun: runId,
+    lookupSnapshot: { initial: { ...track.draft }, lastApplied: { ...track.draft } },
+  };
+}
+
+/** `isUpdate`: a later album-wide correction, which must not turn a match into "not found" */
+export function applyLookupResult(
+  track: TrackState,
+  runId: string,
+  result: TrackLookupResult,
+  options: LookupMergeOptions,
+  isUpdate = false
+): TrackState {
+  if (track.id !== result.trackId || track.lookupRun !== runId) return track;
+  const best = result.bestCandidate;
+  if (best && result.enrichedMetadata) {
+    const snapshot = track.lookupSnapshot ?? { initial: track.draft, lastApplied: track.draft };
+    const { merged, nextLastApplied } = mergeLookupPreservingUserEdits(
+      snapshot.initial,
+      snapshot.lastApplied,
+      track.draft,
+      result.enrichedMetadata,
+      options.overwriteExistingTags,
+      options.fetchArtwork
+    );
+    return {
+      ...track,
+      candidates: result.allCandidates,
+      selectedCandidateId: best.id,
+      status: { kind: "matched", confidence: best.score, source: best.source },
+      draft: merged,
+      lookupSnapshot: { initial: snapshot.initial, lastApplied: nextLastApplied },
+    };
+  }
+  if (isUpdate) return { ...track, candidates: result.allCandidates };
+  return {
+    ...track,
+    candidates: result.allCandidates,
+    status: result.errorMessage ? { kind: "error", message: result.errorMessage } : { kind: "notFound" },
+  };
+}
+
+/** Ends a run that was stopped, failed or finished: nothing may stay "Searching…" */
+export function endTrackLookup(track: TrackState, runId: string): TrackState {
+  if (track.lookupRun !== runId) return track;
+  return {
+    ...track,
+    lookupRun: null,
+    status: track.status.kind === "searching" ? { kind: "idle" } : track.status,
+  };
+}
+
+export function beginCandidateChoice(
+  track: TrackState,
+  runId: string,
+  candidate: SearchCandidate
+): TrackState {
+  return {
+    ...track,
+    lookupRun: runId,
+    selectedCandidateId: candidate.id,
+    status: { kind: "matched", confidence: candidate.score, source: candidate.source },
+  };
+}
+
+/** Replaces the tags of the previous candidate; values from before the search and manual edits stay */
+export function applyCandidateChoice(
+  track: TrackState,
+  runId: string,
+  enriched: AudioMetadata
+): TrackState {
+  if (track.lookupRun !== runId) return track;
+  const snapshot = track.lookupSnapshot ?? { initial: track.draft, lastApplied: track.draft };
+  const { merged, nextLastApplied } = mergeLookupPreservingUserEdits(
+    snapshot.initial,
+    snapshot.lastApplied,
+    track.draft,
+    enriched,
+    true,
+    true
+  );
+  return {
+    ...track,
+    lookupRun: null,
+    draft: merged,
+    lookupSnapshot: { initial: snapshot.initial, lastApplied: nextLastApplied },
+  };
+}
+
+/** Also forgets the search, otherwise its answer would bring the reverted values back */
+export function revertTrack(track: TrackState): TrackState {
+  if (getModifiedFields(track.draft, track.original).size === 0) return track;
+  return {
+    ...track,
+    draft: { ...track.original },
+    status: { kind: "idle" },
+    selectedCandidateId: null,
+    lookupRun: null,
+    lookupSnapshot: null,
+  };
+}
+
+// --- Files
+
+export interface SaveRequest {
+  id: string;
+  path: string;
+  metadata: AudioMetadata;
+  modifiedFields: (keyof AudioMetadata)[];
+}
+
+/** The cover is sent only when it was changed; without "artwork" in the fields it stays in the file */
+export function buildSaveRequest(track: TrackState): SaveRequest {
+  const modified = getModifiedFields(track.draft, track.original);
+  return {
+    id: track.id,
+    path: track.path,
+    metadata: modified.has("artwork") ? track.draft : { ...track.draft, artwork: null },
+    modifiedFields: [...modified],
+  };
+}
+
+export function applyRenameOutcomes(
+  tracks: TrackState[],
+  outcomes: RenameTrackOutcome[]
+): { tracks: TrackState[]; renamed: number; failed: number } {
+  const byId = new Map(outcomes.map((o) => [o.id, o]));
+  let renamed = 0;
+  const next = tracks.map((t) => {
+    const out = byId.get(t.id);
+    if (!out?.ok || out.newPath === t.path) return t;
+    renamed++;
+    const dot = out.newFileName.lastIndexOf(".");
+    return {
+      ...t,
+      path: out.newPath,
+      fileName: out.newFileName,
+      fileBaseName: dot > 0 ? out.newFileName.slice(0, dot) : out.newFileName,
+    };
+  });
+  return { tracks: next, renamed, failed: outcomes.filter((o) => !o.ok).length };
+}
+
+// --- Track list
+
+export interface RowRange {
+  start: number;
+  end: number;
+}
+
+/** Rows to render: the visible ones and `overscan` more on both sides */
+export function visibleRows(
+  scrollTop: number,
+  viewportHeight: number,
+  rowCount: number,
+  rowHeight: number,
+  overscan = 8
+): RowRange {
+  const visible = Math.ceil(viewportHeight / rowHeight) + 1;
+  // After filtering the list can be shorter than the old scroll position
+  const first = Math.max(0, Math.min(Math.floor(scrollTop / rowHeight), rowCount - visible));
+  return {
+    start: Math.max(0, first - overscan),
+    end: Math.min(rowCount, first + visible + overscan),
+  };
+}
+
+export function centeredScrollTop(
+  index: number,
+  viewportHeight: number,
+  rowCount: number,
+  rowHeight: number
+): number {
+  const max = Math.max(0, rowCount * rowHeight - viewportHeight);
+  return Math.max(0, Math.min(max, index * rowHeight - (viewportHeight - rowHeight) / 2));
 }

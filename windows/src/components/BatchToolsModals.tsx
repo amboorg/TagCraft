@@ -551,6 +551,7 @@ export function OrganizeFilesModal({
   selectedTracks,
   openedFolders,
   isFileOpBusy,
+  onNotify,
   onBeginOrganize,
   onEndOrganize,
   onExecuted,
@@ -561,6 +562,7 @@ export function OrganizeFilesModal({
   selectedTracks: TrackState[];
   openedFolders: string[];
   isFileOpBusy: boolean;
+  onNotify: (text: string, isError?: boolean) => void;
   onBeginOrganize: () => boolean;
   onEndOrganize: () => void;
   onBeforeMove: (movingIds: Set<string>) => void;
@@ -675,6 +677,8 @@ export function OrganizeFilesModal({
       });
       onExecuted(summary, mode);
       onClose();
+    } catch (e) {
+      onNotify(`Organize error: ${String(e)}`, true);
     } finally {
       onEndOrganize();
       setIsRunning(false);

@@ -466,6 +466,7 @@ button {
   grid-template-columns: 28px 38px minmax(140px, 1.5fr) minmax(100px, 1fr) 40px 76px 54px 108px;
   gap: 8px;
   align-items: center;
+  height: 52px; /* ROW_HEIGHT in TrackList.tsx */
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid transparent;

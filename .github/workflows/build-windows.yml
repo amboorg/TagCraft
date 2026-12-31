@@ -67,8 +67,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: windows
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.1' }}
-          releaseName: "TagCraft ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.1' }}"
+          # Without a tag name the action only builds: a manual run must not touch a published release
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: ${{ github.ref_type == 'tag' && format('TagCraft {0}', github.ref_name) || '' }}
           releaseBody: ${{ needs.release-notes.outputs.body }}
           releaseDraft: false
           prerelease: false
@@ -78,7 +79,7 @@ jobs:
       - name: Package Windows portable zip
         shell: pwsh
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
         run: |
           $zip = ../scripts/package-portable.ps1 -Version ($env:TAG -replace '^v', '')
           Get-FileHash $zip -Algorithm SHA256
@@ -135,7 +136,7 @@ jobs:
 
       - name: Package macOS zip
         env:
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v1.4.1' }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
         run: |
           VERSION="${TAG#v}"
           ZIP_NAME="TagCraft-${VERSION}-macOS.zip"
@@ -146,6 +147,7 @@ jobs:
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Upload macOS archive to GitHub Release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

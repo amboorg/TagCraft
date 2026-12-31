@@ -1,9 +1,27 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { emptyMetadata, getModifiedFields } from "../src/types.ts";
-import type { ArtworkPayload, TrackState } from "../src/types.ts";
+import type {
+  ArtworkPayload,
+  AudioMetadata,
+  SearchCandidate,
+  TrackLookupResult,
+  TrackState,
+} from "../src/types.ts";
 import {
   applySaveOutcomes,
+  applyCandidateChoice,
+  applyLookupResult,
+  applyRenameOutcomes,
+  beginCandidateChoice,
+  beginTrackLookup,
+  buildSaveRequest,
+  centeredScrollTop,
+  endTrackLookup,
+  importSummary,
+  revertTrack,
+  selectNewPaths,
+  visibleRows,
   canApplyPreview,
   createFileOperationLock,
   createImportQueue,
@@ -338,5 +356,162 @@ describe("№28 canApplyPreview / PREVIEW_DEBOUNCE_MS", () => {
     assert.equal(canApplyPreview(false, true, 3), false);
     assert.equal(canApplyPreview(false, false, 0), false);
     assert.equal(canApplyPreview(false, false, 3), true);
+  });
+});
+
+const LOOKUP = { overwriteExistingTags: true, fetchArtwork: true };
+
+function candidate(id: string, title: string): SearchCandidate {
+  return {
+    id,
+    source: "iTunes",
+    metadata: { ...emptyMetadata(), title },
+    artworkUrl: null,
+    thumbnailUrl: null,
+    duration: null,
+    score: 0.9,
+    releaseId: null,
+  } as unknown as SearchCandidate;
+}
+
+function lookupResult(trackId: string, fields: Partial<AudioMetadata>): TrackLookupResult {
+  const best = candidate("c1", fields.title ?? "");
+  return {
+    trackId,
+    bestCandidate: best,
+    allCandidates: [best],
+    enrichedMetadata: { ...emptyMetadata(), ...fields },
+    errorMessage: null,
+  };
+}
+
+function art(hash: string): ArtworkPayload {
+  return { dataUrl: "data:,", mimeType: "image/png", width: 1, height: 1, byteSize: 1, contentHash: hash };
+}
+
+describe("Lookup runs", () => {
+  it("ignores answers after Stop and after a newer request", () => {
+    const first = beginTrackLookup(makeTrack("a", "Old"), "run1");
+    assert.equal(first.status.kind, "searching");
+    const stopped = endTrackLookup(first, "run1");
+    assert.equal(stopped.status.kind, "idle", "nothing may stay on Searching");
+    assert.equal(applyLookupResult(stopped, "run1", lookupResult("a", { title: "Late" }), LOOKUP), stopped);
+
+    const second = beginTrackLookup(stopped, "run2");
+    assert.equal(applyLookupResult(second, "run1", lookupResult("a", { title: "Late" }), LOOKUP), second);
+    assert.equal(endTrackLookup(second, "run1"), second, "ending the old run must not stop the new one");
+    const done = applyLookupResult(second, "run2", lookupResult("a", { title: "New" }), LOOKUP);
+    assert.equal(done.draft.title, "New");
+    assert.equal(endTrackLookup(done, "run2").status.kind, "matched");
+  });
+
+  it("keeps edits made during the search and reports notFound and errors", () => {
+    let track = beginTrackLookup(makeTrack("a", "Old"), "r");
+    track = { ...track, draft: { ...track.draft, artist: "Typed" } };
+    const done = applyLookupResult(track, "r", lookupResult("a", { title: "New", artist: "Found" }), LOOKUP);
+    assert.equal(done.draft.title, "New");
+    assert.equal(done.draft.artist, "Typed");
+
+    const empty = { ...lookupResult("a", {}), bestCandidate: null, enrichedMetadata: null };
+    assert.equal(applyLookupResult(track, "r", empty, LOOKUP).status.kind, "notFound");
+    assert.equal(applyLookupResult(done, "r", empty, LOOKUP, true).status.kind, "matched");
+    const failed = applyLookupResult(track, "r", { ...empty, errorMessage: "x" }, LOOKUP);
+    assert.deepEqual(failed.status, { kind: "error", message: "x" });
+  });
+
+  it("switches candidates from the state before the search", () => {
+    let track = makeTrack("a", "Old");
+    track.draft.album = "Own album";
+    track = beginTrackLookup(track, "r");
+    track = applyLookupResult(track, "r", lookupResult("a", { title: "One", album: "First", isrc: "X1" }), LOOKUP);
+    track = { ...track, draft: { ...track.draft, genre: "Typed" } };
+
+    const slow = beginCandidateChoice(track, "p1", candidate("c2", "Two"));
+    const fast = beginCandidateChoice(slow, "p2", candidate("c3", "Three"));
+    const chosen = applyCandidateChoice(fast, "p2", { ...emptyMetadata(), title: "Three", genre: "House" });
+    assert.equal(chosen.draft.title, "Three");
+    assert.equal(chosen.draft.album, "Own album", "the album of the previous candidate must not stay");
+    assert.equal(chosen.draft.isrc, "");
+    assert.equal(chosen.draft.genre, "Typed");
+    const late = applyCandidateChoice(chosen, "p1", { ...emptyMetadata(), title: "Two" });
+    assert.equal(late, chosen);
+  });
+
+  it("revert forgets the search, so a late answer or another candidate starts clean", () => {
+    const searching = beginTrackLookup(makeTrack("a", "Old"), "r");
+    const matched = applyLookupResult(searching, "r", lookupResult("a", { title: "New" }), LOOKUP);
+    const reverted = revertTrack(matched);
+    assert.equal(reverted.draft.title, "Old");
+    assert.equal(applyLookupResult(reverted, "r", lookupResult("a", { title: "New" }), LOOKUP, true), reverted);
+    const chosen = applyCandidateChoice(
+      beginCandidateChoice(reverted, "p", candidate("c2", "Two")),
+      "p",
+      { ...emptyMetadata(), title: "Two" }
+    );
+    assert.equal(chosen.draft.title, "Two");
+    assert.equal(revertTrack(searching), searching, "an unchanged track keeps its search");
+  });
+});
+
+describe("Import, save and rename requests", () => {
+  it("skips known and repeated paths and reports unreadable files", () => {
+    assert.deepEqual(
+      selectNewPaths(["C:\\Music\\A.mp3"], ["c:\\music\\a.MP3", "C:\\B.mp3", "C:\\b.mp3"]),
+      ["C:\\B.mp3"]
+    );
+    assert.equal(importSummary(0, 0, 0).isError, true);
+    assert.match(importSummary(3, 2, 1).text, /could not read: 1/);
+    assert.match(importSummary(3, 0, 0).text, /already in the list/);
+    assert.equal(importSummary(3, 3, 0).isError, false);
+  });
+
+  it("sends the cover only when it was changed", () => {
+    const track = makeTrack("a", "Old");
+    track.original.artwork = art("1");
+    track.draft = { ...track.draft, artwork: art("1"), title: "New" };
+    const textOnly = buildSaveRequest(track);
+    assert.deepEqual(textOnly.modifiedFields, ["title"]);
+    assert.equal(textOnly.metadata.artwork, null);
+    assert.equal(textOnly.metadata.title, "New");
+
+    track.draft.artwork = art("2");
+    const withCover = buildSaveRequest(track);
+    assert.ok(withCover.modifiedFields.includes("artwork"));
+    assert.equal(withCover.metadata.artwork?.contentHash, "2");
+
+    track.draft.artwork = null;
+    const removed = buildSaveRequest(track);
+    assert.ok(removed.modifiedFields.includes("artwork"));
+    assert.equal(removed.metadata.artwork, null);
+  });
+
+  it("moves only renamed tracks and counts failures", () => {
+    const tracks = [makeTrack("a", "A"), makeTrack("b", "B"), makeTrack("c", "C")];
+    const { tracks: next, renamed, failed } = applyRenameOutcomes(tracks, [
+      { id: "a", newPath: "C:\\Music\\Album\\1. A.flac", newFileName: "1. A.flac", ok: true, error: null },
+      { id: "b", newPath: tracks[1].path, newFileName: "b.flac", ok: false, error: "in use" },
+    ]);
+    assert.deepEqual([renamed, failed], [1, 1]);
+    assert.equal(next[0].path, "C:\\Music\\Album\\1. A.flac");
+    assert.equal(next[0].fileBaseName, "1. A");
+    assert.equal(next[1], tracks[1]);
+    assert.equal(next[2], tracks[2]);
+  });
+});
+
+describe("Track list window", () => {
+  it("renders the visible part and stays valid at both ends and after filtering", () => {
+    assert.deepEqual(visibleRows(0, 520, 5000, 52, 2), { start: 0, end: 13 });
+    assert.deepEqual(visibleRows(52 * 1000, 520, 5000, 52, 2), { start: 998, end: 1013 });
+    assert.deepEqual(visibleRows(1e9, 520, 5000, 52, 2), { start: 4987, end: 5000 });
+    assert.deepEqual(visibleRows(52 * 1000, 520, 3, 52, 2), { start: 0, end: 3 });
+    assert.deepEqual(visibleRows(0, 520, 0, 52, 2), { start: 0, end: 0 });
+  });
+
+  it("centers a row without leaving the list", () => {
+    assert.equal(centeredScrollTop(0, 520, 5000, 52), 0);
+    assert.equal(centeredScrollTop(100, 520, 5000, 52), 5200 - 234);
+    assert.equal(centeredScrollTop(4999, 520, 5000, 52), 5000 * 52 - 520);
+    assert.equal(centeredScrollTop(2, 520, 4, 52), 0);
   });
 });

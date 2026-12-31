@@ -4,6 +4,7 @@ mod cache;
 mod credentials;
 mod file_ops;
 mod id3_raw;
+mod jobs;
 mod lookup;
 mod models;
 mod paths;
@@ -12,37 +13,49 @@ mod tag_writer;
 mod updater;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
 use std::sync::Arc;
 
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Semaphore;
 
 use models::{
-    ArtworkPayload, AudioMetadata, AutoTagOptions, CoverArtOption, FpcalcStatus, LoadedTrack,
-    LookupTrackInput, RenameTrackInput, RenameTrackOutcome, SaveTrackInput, SaveTrackOutcome,
+    ArtworkPayload, AudioMetadata, AutoTagOptions, CoverArtOption, FpcalcStatus, LoadFailure,
+    LoadedTracks, LookupTrackInput, RenameTrackInput, RenameTrackOutcome, SaveTrackInput, SaveTrackOutcome,
     SearchCandidate, StoredCredentials, TrackLookupResult, UpdateCheckResult,
 };
 
-struct AppState {
-    cancel_lookup: Arc<AtomicBool>,
+/// Events of Auto-Tag carry the ID of their run, so the UI can ignore a stopped one
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RunEvent<T> {
+    run_id: String,
+    payload: T,
+}
+
+/// Finds the audio files behind files and folders. `load_tracks` then reads them in portions.
+#[tauri::command]
+async fn scan_audio_paths(paths: Vec<String>) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        audio::collect_audio_paths(&paths)
+            .into_iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn import_paths(paths: Vec<String>) -> Result<Vec<LoadedTrack>, String> {
-    let audio_paths = tokio::task::spawn_blocking(move || audio::collect_audio_paths(&paths))
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let mut handles = Vec::with_capacity(audio_paths.len());
-    for p in audio_paths {
-        handles.push(tokio::task::spawn_blocking(move || audio::load_track(&p)));
-    }
-
-    let mut loaded = Vec::new();
-    for h in handles {
-        if let Ok(Ok(track)) = h.await {
-            loaded.push(track);
+async fn load_tracks(paths: Vec<String>) -> Result<LoadedTracks, String> {
+    let results =
+        jobs::run_bounded(paths.clone(), jobs::FILE_JOBS, |p| audio::load_track(Path::new(&p))).await;
+    let mut loaded = LoadedTracks::default();
+    for (path, result) in paths.into_iter().zip(results) {
+        match result.and_then(|r| r) {
+            Ok(track) => loaded.tracks.push(track),
+            Err(error) => loaded.failed.push(LoadFailure { path, error }),
         }
     }
     Ok(loaded)
@@ -50,17 +63,13 @@ async fn import_paths(paths: Vec<String>) -> Result<Vec<LoadedTrack>, String> {
 
 #[tauri::command]
 async fn save_tracks(inputs: Vec<SaveTrackInput>) -> Result<Vec<SaveTrackOutcome>, String> {
-    let mut handles = Vec::with_capacity(inputs.len());
-    for inp in inputs {
-        handles.push(tokio::task::spawn_blocking(move || audio::save_track(&inp)));
-    }
-    let mut outcomes = Vec::new();
-    for h in handles {
-        if let Ok(o) = h.await {
-            outcomes.push(o);
-        }
-    }
-    Ok(outcomes)
+    let ids: Vec<String> = inputs.iter().map(|i| i.id.clone()).collect();
+    let results = jobs::run_bounded(inputs, jobs::FILE_JOBS, |i| audio::save_track(&i)).await;
+    Ok(ids
+        .into_iter()
+        .zip(results)
+        .map(|(id, r)| r.unwrap_or_else(|error| SaveTrackOutcome { id, ok: false, error: Some(error) }))
+        .collect())
 }
 
 fn inject_credentials(app: &AppHandle, mut options: AutoTagOptions) -> AutoTagOptions {
@@ -119,12 +128,19 @@ async fn lookup_fingerprint_track(
 #[tauri::command]
 async fn lookup_batch_tracks(
     app: AppHandle,
-    state: State<'_, AppState>,
+    runs: State<'_, jobs::LookupRuns>,
+    run_id: String,
     inputs: Vec<LookupTrackInput>,
     options: AutoTagOptions,
 ) -> Result<(), String> {
-    state.cancel_lookup.store(false, Ordering::SeqCst);
-    let cancel_flag = state.cancel_lookup.clone();
+    let cancel = runs.begin(&run_id);
+    let emit = {
+        let app = app.clone();
+        let run_id = run_id.clone();
+        move |event: &str, payload: serde_json::Value| {
+            let _ = app.emit(event, RunEvent { run_id: run_id.clone(), payload });
+        }
+    };
     let opts = Arc::new(inject_credentials(&app, options));
     let mut remaining_inputs: Vec<LookupTrackInput> = Vec::new();
     let mut release_matched_ids: HashSet<String> = HashSet::new();
@@ -142,7 +158,7 @@ async fn lookup_batch_tracks(
         }
 
         for dir_key in dir_order {
-            if cancel_flag.load(Ordering::SeqCst) {
+            if cancel.is_cancelled() {
                 break;
             }
             let Some(group) = groups.remove(&dir_key) else {
@@ -175,7 +191,7 @@ async fn lookup_batch_tracks(
             }
 
             for inp in &group {
-                let _ = app.emit("lookup-start", &inp.id);
+                emit("lookup-start", serde_json::json!(inp.id));
             }
 
             let mut per_disc_counts: HashMap<u32, usize> = HashMap::new();
@@ -197,19 +213,17 @@ async fn lookup_batch_tracks(
                 1
             };
 
-            let releases = providers::fetch_releases_for_folder(
+            let search = providers::fetch_releases_for_folder(
                 &artist_hint,
                 &album_hint,
                 group.len(),
                 &opts,
                 disc_count,
                 &per_disc_counts,
-            )
-            .await;
-
-            if cancel_flag.load(Ordering::SeqCst) {
+            );
+            let Some(releases) = cancel.guard(search).await else {
                 break;
-            }
+            };
 
             let empty_art = HashMap::new();
             if let Some(folder_match) =
@@ -217,7 +231,7 @@ async fn lookup_batch_tracks(
             {
                 let shared_art = if opts.fetch_artwork {
                     if let Some(url) = &folder_match.release.artwork_url {
-                        lookup::fetch_artwork(url).await
+                        cancel.guard(lookup::fetch_artwork(url)).await.flatten()
                     } else {
                         None
                     }
@@ -225,6 +239,9 @@ async fn lookup_batch_tracks(
                     None
                 };
 
+                if cancel.is_cancelled() {
+                    break;
+                }
                 for mut res in folder_match.matched_results {
                     if let Some(ref art) = shared_art {
                         if let Some(ref mut meta) = res.enriched_metadata {
@@ -232,7 +249,7 @@ async fn lookup_batch_tracks(
                         }
                     }
                     release_matched_ids.insert(res.track_id.clone());
-                    let _ = app.emit("lookup-complete", &res);
+                    emit("lookup-complete", serde_json::json!(res));
                 }
 
                 for inp in group {
@@ -248,7 +265,7 @@ async fn lookup_batch_tracks(
         remaining_inputs = inputs;
     }
 
-    if !cancel_flag.load(Ordering::SeqCst) && !remaining_inputs.is_empty() {
+    if !cancel.is_cancelled() && !remaining_inputs.is_empty() {
         let concurrency = opts.max_concurrency.clamp(1, 16);
         let sem = Arc::new(Semaphore::new(concurrency));
         let inputs_for_consensus = remaining_inputs.clone();
@@ -256,22 +273,20 @@ async fn lookup_batch_tracks(
         for inp in remaining_inputs {
             let sem = sem.clone();
             let opts = opts.clone();
-            let app = app.clone();
-            let cancel_flag = cancel_flag.clone();
+            let emit = emit.clone();
+            let cancel = cancel.clone();
 
             tasks.push(tokio::spawn(async move {
-                let Ok(_permit) = sem.acquire().await else {
-                    return None;
-                };
-                if cancel_flag.load(Ordering::SeqCst) {
+                let _permit = cancel.guard(sem.acquire()).await?.ok()?;
+                if cancel.is_cancelled() {
                     return None;
                 }
-                let _ = app.emit("lookup-start", &inp.id);
-                let result = lookup::lookup_single(inp, opts).await;
-                if cancel_flag.load(Ordering::SeqCst) {
+                emit("lookup-start", serde_json::json!(inp.id));
+                let result = cancel.guard(lookup::lookup_single(inp, opts)).await?;
+                if cancel.is_cancelled() {
                     return None;
                 }
-                let _ = app.emit("lookup-complete", &result);
+                emit("lookup-complete", serde_json::json!(result));
                 Some(result)
             }));
         }
@@ -283,23 +298,22 @@ async fn lookup_batch_tracks(
             }
         }
 
-        if !cancel_flag.load(Ordering::SeqCst) && collected_results.len() >= 2 {
-            let changed = lookup::apply_album_consensus(
+        if !cancel.is_cancelled() && collected_results.len() >= 2 {
+            let consensus = lookup::apply_album_consensus(
                 &inputs_for_consensus,
                 &mut collected_results,
                 &opts,
                 true,
-            )
-            .await;
-            if !cancel_flag.load(Ordering::SeqCst) {
+            );
+            if let Some(changed) = cancel.guard(consensus).await {
                 for idx in changed {
-                    let _ = app.emit("lookup-consensus-update", &collected_results[idx]);
+                    emit("lookup-consensus-update", serde_json::json!(collected_results[idx]));
                 }
             }
         }
     }
 
-    let _ = app.emit("lookup-finished", cancel_flag.load(Ordering::SeqCst));
+    emit("lookup-finished", serde_json::json!(cancel.is_cancelled()));
     Ok(())
 }
 
@@ -344,8 +358,8 @@ async fn clear_lookup_cache() -> usize {
 }
 
 #[tauri::command]
-fn cancel_batch_lookup(state: State<'_, AppState>) {
-    state.cancel_lookup.store(true, Ordering::SeqCst);
+fn cancel_batch_lookup(runs: State<'_, jobs::LookupRuns>, run_id: String) {
+    runs.cancel(&run_id);
 }
 
 #[tauri::command]
@@ -354,7 +368,7 @@ async fn enrich_candidate(
     all_candidates: Vec<SearchCandidate>,
     fetch_artwork: bool,
 ) -> Result<AudioMetadata, String> {
-    Ok(lookup::build_enriched_metadata(&candidate, &all_candidates, fetch_artwork).await)
+    Ok(lookup::build_enriched_metadata(&candidate, &all_candidates, fetch_artwork, false).await)
 }
 
 #[tauri::command]
@@ -451,6 +465,7 @@ async fn export_tracklist_to_file(
 ) -> Result<usize, String> {
     let count = tracks.len();
     tokio::task::spawn_blocking(move || {
+        batch_tools::check_export_path(Path::new(&output_path), format)?;
         let content = batch_tools::export_file_content(&tracks, format);
         std::fs::write(&output_path, content.as_bytes()).map_err(|e| e.to_string())?;
         Ok(count)
@@ -486,11 +501,10 @@ pub fn run() {
             }
             Ok(())
         })
-        .manage(AppState {
-            cancel_lookup: Arc::new(AtomicBool::new(false)),
-        })
+        .manage(jobs::LookupRuns::default())
         .invoke_handler(tauri::generate_handler![
-            import_paths,
+            scan_audio_paths,
+            load_tracks,
             save_tracks,
             lookup_single_track,
             lookup_fingerprint_track,
@@ -515,6 +529,11 @@ pub fn run() {
             get_lookup_cache_stats,
             clear_lookup_cache,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running TagCraft");
+        .build(tauri::generate_context!())
+        .expect("error while running TagCraft")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                cache::shared().flush_index();
+            }
+        });
 }

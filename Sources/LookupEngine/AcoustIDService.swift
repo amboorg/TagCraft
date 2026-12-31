@@ -78,8 +78,12 @@ public enum AcoustIDService {
         return .notFound
     }
 
-    /// Runs `fpcalc -json <file>` via Foundation Process (zero third-party dependencies).
-    public static func computeFingerprint(for fileURL: URL, fpcalcPath: String? = nil) async -> FingerprintOutput? {
+    /// Runs `fpcalc -json <file>`. The process is ended after `timeout` and when the task is cancelled.
+    public static func computeFingerprint(
+        for fileURL: URL,
+        fpcalcPath: String? = nil,
+        timeout: TimeInterval = 30
+    ) async -> FingerprintOutput? {
         let resolvedPath: String
         if let fpcalcPath, FileManager.default.isExecutableFile(atPath: fpcalcPath) {
             resolvedPath = fpcalcPath
@@ -89,29 +93,52 @@ public enum AcoustIDService {
             return nil
         }
 
-        return await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: resolvedPath)
-                process.arguments = ["-json", fileURL.path]
-
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-
-                do {
-                    try process.run()
-                    let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    process.waitUntilExit()
-                    guard process.terminationStatus == 0 else {
-                        continuation.resume(returning: nil)
-                        return
-                    }
-                    continuation.resume(returning: parseFpcalcOutput(data))
-                } catch {
-                    continuation.resume(returning: nil)
+        let run = FpcalcRun()
+        let data = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: run.output(of: resolvedPath, file: fileURL.path, timeout: timeout))
                 }
+            }
+        } onCancel: {
+            run.stop()
+        }
+        return data.flatMap(parseFpcalcOutput)
+    }
+
+    /// One `fpcalc` process that can be stopped from another thread, even before it has started
+    private final class FpcalcRun: @unchecked Sendable {
+        private let lock = NSLock()
+        private let process = Process()
+        private var isStarted = false
+        private var isStopped = false
+
+        func output(of program: String, file: String, timeout: TimeInterval) -> Data? {
+            let pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: program)
+            process.arguments = ["-json", file]
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            do {
+                lock.lock()
+                defer { lock.unlock() }
+                guard !isStopped else { return nil }
+                do { try process.run() } catch { return nil }
+                isStarted = true
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in self?.stop() }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return process.terminationReason == .exit && process.terminationStatus == 0 ? data : nil
+        }
+
+        func stop() {
+            lock.lock()
+            defer { lock.unlock() }
+            isStopped = true
+            if isStarted && process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
             }
         }
     }
@@ -190,7 +217,7 @@ public enum AcoustIDService {
                 guard let url = comps?.url else { return .failed("Invalid AcoustID URL") }
 
                 var req = URLRequest(url: url)
-                req.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                req.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
                 let (fetched, resp) = try await session.data(for: req)
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                     return .failed("AcoustID service returned an error")

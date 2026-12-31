@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -49,8 +50,7 @@ import {
   formatDuration,
   FpcalcStatus,
   getModifiedFields,
-  LoadedTrack,
-  mergeMetadata,
+  LoadedTracks,
   OrganizeExecutionSummary,
   OrganizeMode,
   RenameTrackOutcome,
@@ -64,18 +64,29 @@ import {
   UpdateCheckResult,
 } from "./types";
 import {
+  applyCandidateChoice,
+  applyLookupResult,
+  applyRenameOutcomes,
   applySaveOutcomes,
+  beginCandidateChoice,
+  beginTrackLookup,
+  buildSaveRequest,
   createFileOperationLock,
   createImportQueue,
+  endTrackLookup,
   evaluateCloseGuard,
   evaluatePostSaveAction,
   extractOpenedFolders,
   FileOperationKind,
-  mergeLookupPreservingUserEdits,
+  IMPORT_PORTION,
+  importSummary,
   mergeOpenedFolders,
   QueuedImportBatch,
+  revertTrack,
+  selectNewPaths,
 } from "./stateLogic";
 import appIconUrl from "./assets/app-icon.png";
+import { TrackList, TrackListHandle } from "./components/TrackList";
 import { WaveformPlayerBar } from "./components/WaveformPlayerBar";
 import {
   ExportTracklistModal,
@@ -135,6 +146,21 @@ function adjustHexBrightness(hex: string, delta: number): string {
   );
 }
 
+/** Function that never changes but always runs the code of the last render */
+function useLatest<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(fn);
+  useLayoutEffect(() => {
+    ref.current = fn;
+  });
+  return useCallback((...args: A) => ref.current(...args), []);
+}
+
+/** Event of Auto-Tag together with the run it belongs to */
+interface RunEvent<T> {
+  runId: string;
+  payload: T;
+}
+
 export default function App() {
   const [tracks, setTracks] = useState<TrackState[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -145,6 +171,10 @@ export default function App() {
 
   const [isAutoTagging, setIsAutoTagging] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, found: 0 });
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
+  /** Running Auto-Tag; events of any other run are ignored */
+  const activeRunRef = useRef<string | null>(null);
   const fileOpLockRef = useRef(createFileOperationLock());
   const importQueueRef = useRef(createImportQueue(fileOpLockRef.current));
   const [activeFileOp, setActiveFileOp] = useState<FileOperationKind | null>(null);
@@ -183,7 +213,7 @@ export default function App() {
   });
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
-  const [currentVersion, setCurrentVersion] = useState("1.1.0");
+  const [currentVersion, setCurrentVersion] = useState("");
 
   // Modals
   const [showCoverModal, setShowCoverModal] = useState(false);
@@ -202,13 +232,13 @@ export default function App() {
   // Rename files state
   const [renameTemplate, setRenameTemplate] = useState("{track} - {artist} - {title}");
   const [renameOnlySelected, setRenameOnlySelected] = useState(false);
+  const [showRevertConfirm, setShowRevertConfirm] = useState(false);
 
   // Audio preview player
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState<number>(() => {
     try {
@@ -231,7 +261,9 @@ export default function App() {
   });
   const [highlightedTrackId, setHighlightedTrackId] = useState<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
-  const listScrollRef = useRef<HTMLDivElement | null>(null);
+  const trackListRef = useRef<TrackListHandle | null>(null);
+  /** What to load again after the file of the current track has been written or renamed */
+  const releasedRef = useRef<{ id: string; time: number; wasPlaying: boolean } | null>(null);
 
   const toastTimer = useRef<number | null>(null);
   const optionsRef = useRef(options);
@@ -325,6 +357,7 @@ export default function App() {
 
   // Initial load of saved credentials, fpcalc status & silent update check
   useEffect(() => {
+    getVersion().then(setCurrentVersion).catch(() => {});
     (async () => {
       try {
         const creds = await invoke<StoredCredentials>("get_credentials");
@@ -391,54 +424,54 @@ export default function App() {
         return;
       }
       setActiveFileOp("importing");
+      const known = tracksRef.current.map((t) => t.path);
+      let listIsEmpty = known.length === 0;
       try {
         let batch: QueuedImportBatch | null = { paths, explicitFolders };
         while (batch) {
           try {
-            const loaded = await invoke<LoadedTrack[]>("import_paths", { paths: batch.paths });
-            const detectedFolders = extractOpenedFolders(
-              batch.paths,
-              loaded.map((item) => item.path),
-              batch.explicitFolders
-            );
+            const found = await invoke<string[]>("scan_audio_paths", { paths: batch.paths });
+            const detectedFolders = extractOpenedFolders(batch.paths, found, batch.explicitFolders);
             if (detectedFolders.length > 0) {
               setOpenedFolders((prev) => mergeOpenedFolders(prev, detectedFolders));
             }
-            if (!loaded.length) {
-              notify("No supported audio files found", true);
-            } else {
-              setTracks((prev) => {
-                const existing = new Set(prev.map((t) => t.path.toLowerCase()));
-                const fresh: TrackState[] = loaded
-                  .filter((item) => !existing.has(item.path.toLowerCase()))
-                  .map((item) => ({
-                    id: item.id,
-                    path: item.path,
-                    fileName: item.fileName,
-                    fileBaseName: item.fileBaseName,
-                    parentFolder: item.parentFolder,
-                    format: item.format,
-                    properties: item.properties,
-                    original: item.metadata,
-                    draft: { ...item.metadata },
-                    status: { kind: "idle" },
-                    candidates: [],
-                    selectedCandidateId: null,
-                    lastSavedAt: null,
-                    saveError: null,
-                  }));
-                if (fresh.length === 0) {
-                  notify("These files are already in the list");
-                  return prev;
-                }
-                if (prev.length === 0) {
-                  setSelectedIds(new Set([fresh[0].id]));
-                  setLastClickedId(fresh[0].id);
-                }
-                notify(`Added tracks: ${fresh.length}`);
-                return [...prev, ...fresh];
+            const wanted = selectNewPaths(known, found);
+            known.push(...wanted);
+            let added = 0;
+            let unreadable = 0;
+            for (let i = 0; i < wanted.length; i += IMPORT_PORTION) {
+              if (wanted.length > IMPORT_PORTION) notify(`Loading ${i} of ${wanted.length}…`);
+              const portion = await invoke<LoadedTracks>("load_tracks", {
+                paths: wanted.slice(i, i + IMPORT_PORTION),
               });
+              unreadable += portion.failed.length;
+              if (!portion.tracks.length) continue;
+              const fresh: TrackState[] = portion.tracks.map((item) => ({
+                id: item.id,
+                path: item.path,
+                fileName: item.fileName,
+                fileBaseName: item.fileBaseName,
+                parentFolder: item.parentFolder,
+                format: item.format,
+                properties: item.properties,
+                original: item.metadata,
+                draft: { ...item.metadata },
+                status: { kind: "idle" },
+                candidates: [],
+                selectedCandidateId: null,
+                lastSavedAt: null,
+                saveError: null,
+              }));
+              if (listIsEmpty) {
+                listIsEmpty = false;
+                setSelectedIds(new Set([fresh[0].id]));
+                setLastClickedId(fresh[0].id);
+              }
+              added += fresh.length;
+              setTracks((prev) => [...prev, ...fresh]);
             }
+            const summary = importSummary(found.length, added, unreadable);
+            notify(summary.text, summary.isError);
           } catch (e) {
             notify(`Load error: ${String(e)}`, true);
           }
@@ -502,6 +535,12 @@ export default function App() {
     [notify]
   );
 
+  const finishRun = useCallback((runId: string) => {
+    if (activeRunRef.current === runId) activeRunRef.current = null;
+    setIsAutoTagging(activeRunRef.current !== null);
+    setTracks((prev) => prev.map((t) => endTrackLookup(t, runId)));
+  }, []);
+
   // Listen for native Tauri drag-drop + batch lookup events
   useEffect(() => {
     const unlistenDrop = getCurrentWebview().onDragDropEvent((event) => {
@@ -518,119 +557,43 @@ export default function App() {
       }
     });
 
-    const unlistenStart = listen<string>("lookup-start", (ev) => {
-      const id = ev.payload;
-      setTracks((prev) => prev.map((t) => (t.id === id ? { ...t, status: { kind: "searching" } } : t)));
-    });
+    const isActive = (ev: { payload: RunEvent<unknown> }) => ev.payload.runId === activeRunRef.current;
 
-    const unlistenComplete = listen<TrackLookupResult>("lookup-complete", (ev) => {
-      const res = ev.payload;
-      const opts = optionsRef.current;
-      setProgress((p) => ({
-        done: p.done + 1,
-        total: p.total,
-        found: p.found + (res.bestCandidate ? 1 : 0),
-      }));
+    const unlistenStart = listen<RunEvent<string>>("lookup-start", (ev) => {
+      if (!isActive(ev)) return;
+      const { runId, payload: id } = ev.payload;
       setTracks((prev) =>
-        prev.map((t) => {
-          if (t.id !== res.trackId) return t;
-          if (res.bestCandidate && res.enrichedMetadata) {
-            const snap = t.lookupSnapshot;
-            const mergedResult = snap
-              ? mergeLookupPreservingUserEdits(
-                  snap.initial,
-                  snap.lastApplied,
-                  t.draft,
-                  res.enrichedMetadata,
-                  opts.overwriteExistingTags,
-                  opts.fetchArtwork
-                )
-              : null;
-            return {
-              ...t,
-              candidates: res.allCandidates,
-              selectedCandidateId: res.bestCandidate.id,
-              status: {
-                kind: "matched",
-                confidence: res.bestCandidate.score,
-                source: res.bestCandidate.source,
-              },
-              draft: mergedResult
-                ? mergedResult.merged
-                : mergeMetadata(t.draft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
-              lookupSnapshot:
-                snap && mergedResult
-                  ? { initial: snap.initial, lastApplied: mergedResult.nextLastApplied }
-                  : t.lookupSnapshot,
-            };
-          }
-          if (res.errorMessage) {
-            return { ...t, candidates: res.allCandidates, status: { kind: "error", message: res.errorMessage } };
-          }
-          return { ...t, candidates: res.allCandidates, status: { kind: "notFound" } };
-        })
+        prev.map((t) => (t.id === id && t.lookupRun === runId ? { ...t, status: { kind: "searching" } } : t))
       );
     });
 
-    const unlistenConsensus = listen<TrackLookupResult>("lookup-consensus-update", (ev) => {
-      const res = ev.payload;
+    const unlistenComplete = listen<RunEvent<TrackLookupResult>>("lookup-complete", (ev) => {
+      if (!isActive(ev)) return;
+      const { runId, payload: res } = ev.payload;
       const opts = optionsRef.current;
-      setTracks((prev) => {
-        let newlyMatched = false;
-        const next = prev.map((t) => {
-          if (t.id !== res.trackId) return t;
-          if (res.bestCandidate && res.enrichedMetadata) {
-            if (t.status.kind !== "matched") {
-              newlyMatched = true;
-            }
-            const snap = t.lookupSnapshot;
-            const mergedResult = snap
-              ? mergeLookupPreservingUserEdits(
-                  snap.initial,
-                  snap.lastApplied,
-                  t.draft,
-                  res.enrichedMetadata,
-                  opts.overwriteExistingTags,
-                  opts.fetchArtwork
-                )
-              : null;
-            return {
-              ...t,
-              candidates: res.allCandidates,
-              selectedCandidateId: res.bestCandidate.id,
-              status: {
-                kind: "matched" as const,
-                confidence: res.bestCandidate.score,
-                source: res.bestCandidate.source,
-              },
-              draft: mergedResult
-                ? mergedResult.merged
-                : mergeMetadata(t.draft, res.enrichedMetadata, opts.overwriteExistingTags, opts.fetchArtwork),
-              lookupSnapshot:
-                snap && mergedResult
-                  ? { initial: snap.initial, lastApplied: mergedResult.nextLastApplied }
-                  : t.lookupSnapshot,
-            };
-          }
-          return { ...t, candidates: res.allCandidates };
-        });
-        if (newlyMatched) {
-          setProgress((p) => ({ ...p, found: p.found + 1 }));
-        }
-        return next;
-      });
+      setProgress((p) => ({ ...p, done: p.done + 1, found: p.found + (res.bestCandidate ? 1 : 0) }));
+      setTracks((prev) => prev.map((t) => applyLookupResult(t, runId, res, opts)));
     });
 
-    const unlistenFinished = listen<boolean>("lookup-finished", (ev) => {
-      setIsAutoTagging(false);
-      setProgress((p) => {
-        if (ev.payload) {
-          notify("Search stopped");
-        } else if (p.total > 0) {
-          notify(`Found ${p.found} of ${p.total} tracks`);
-        }
-        return p;
-      });
+    const unlistenConsensus = listen<RunEvent<TrackLookupResult>>("lookup-consensus-update", (ev) => {
+      if (!isActive(ev)) return;
+      const { runId, payload: res } = ev.payload;
+      const opts = optionsRef.current;
+      const before = tracksRef.current.find((t) => t.id === res.trackId);
+      if (res.bestCandidate && before?.lookupRun === runId && before.status.kind !== "matched") {
+        setProgress((p) => ({ ...p, found: p.found + 1 }));
+      }
+      setTracks((prev) => prev.map((t) => applyLookupResult(t, runId, res, opts, true)));
+    });
+
+    const unlistenFinished = listen<RunEvent<boolean>>("lookup-finished", (ev) => {
+      if (!isActive(ev)) return;
+      finishRun(ev.payload.runId);
+      // The last results may not be rendered yet
+      window.setTimeout(() => {
+        const { found, total } = progressRef.current;
+        if (total > 0) notify(`Found ${found} of ${total} tracks`);
+      }, 50);
     });
 
     const unlistenClose = getCurrentWindow().onCloseRequested((event) => {
@@ -652,21 +615,22 @@ export default function App() {
       unlistenFinished.then((fn) => fn());
       unlistenClose.then((fn) => fn());
     };
-  }, [importPaths, notify]);
+  }, [importPaths, notify, finishRun]);
 
   // Batch Auto-Tag
   const startAutoTag = useCallback(
     async (onlySelected = false) => {
       const targets = onlySelected && selectedIds.size > 0 ? selectedTracks : tracks;
       if (!targets.length) return;
+      const runId = crypto.randomUUID();
+      activeRunRef.current = runId;
       setIsAutoTagging(true);
       setProgress({ done: 0, total: targets.length, found: 0 });
       const targetIdSet = new Set(targets.map((t) => t.id));
       setTracks((prev) =>
         prev.map((t) =>
-          targetIdSet.has(t.id)
-            ? { ...t, lookupSnapshot: { initial: { ...t.draft }, lastApplied: { ...t.draft } } }
-            : t
+          // Waiting for its turn, so the status changes with the "lookup-start" event
+          targetIdSet.has(t.id) ? { ...beginTrackLookup(t, runId), status: { kind: "idle" } } : t
         )
       );
       const inputs = targets.map((t) => ({
@@ -674,143 +638,135 @@ export default function App() {
         path: t.path,
         fileBaseName: t.fileBaseName,
         duration: t.properties.duration,
-        current: t.draft,
+        current: { ...t.draft, artwork: null },
         customQuery: null,
       }));
       try {
-        await invoke("lookup_batch_tracks", { inputs, options });
+        await invoke("lookup_batch_tracks", { runId, inputs, options });
       } catch (e) {
-        setIsAutoTagging(false);
+        finishRun(runId);
         notify(`Search error: ${String(e)}`, true);
       }
     },
-    [selectedIds, selectedTracks, tracks, options, notify]
+    [selectedIds, selectedTracks, tracks, options, notify, finishRun]
   );
 
-  const stopAutoTag = useCallback(async () => {
-    await invoke("cancel_batch_lookup");
-  }, []);
+  const stopAutoTag = useCallback(() => {
+    const runId = activeRunRef.current;
+    if (!runId) return;
+    finishRun(runId);
+    notify("Search stopped");
+    invoke("cancel_batch_lookup", { runId }).catch(() => {});
+  }, [finishRun, notify]);
 
-  const lookupSingle = useCallback(
-    async (trackId: string, customQuery: string | null = null) => {
-      const target = tracks.find((t) => t.id === trackId);
+  const runTrackLookup = useCallback(
+    async (
+      command: "lookup_single_track" | "lookup_fingerprint_track",
+      trackId: string,
+      customQuery: string | null,
+      messages: { matched: string; notFound: string }
+    ) => {
+      const target = tracksRef.current.find((t) => t.id === trackId);
       if (!target) return;
-      setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, status: { kind: "searching" } } : t)));
+      const runId = crypto.randomUUID();
+      const opts = optionsRef.current;
+      setTracks((prev) => prev.map((t) => (t.id === trackId ? beginTrackLookup(t, runId) : t)));
       try {
-        const res = await invoke<TrackLookupResult>("lookup_single_track", {
+        const res = await invoke<TrackLookupResult>(command, {
           input: {
             id: target.id,
             path: target.path,
             fileBaseName: target.fileBaseName,
             duration: target.properties.duration,
-            current: target.draft,
+            current: { ...target.draft, artwork: null },
             customQuery,
           },
-          options,
+          options: opts,
         });
-        setTracks((prev) =>
-          prev.map((t) => {
-            if (t.id !== trackId) return t;
-            if (res.bestCandidate && res.enrichedMetadata) {
-              notify("Tags and cover art updated");
-              return {
-                ...t,
-                candidates: res.allCandidates,
-                selectedCandidateId: res.bestCandidate.id,
-                status: {
-                  kind: "matched",
-                  confidence: res.bestCandidate.score,
-                  source: res.bestCandidate.source,
-                },
-                draft: mergeMetadata(t.draft, res.enrichedMetadata, options.overwriteExistingTags, options.fetchArtwork),
-              };
-            }
-            notify("No matches found — try refining the query", true);
-            return { ...t, candidates: res.allCandidates, status: { kind: "notFound" } };
-          })
-        );
+        // A newer request for this track replaced this one
+        if (tracksRef.current.find((t) => t.id === trackId)?.lookupRun !== runId) return;
+        setTracks((prev) => prev.map((t) => applyLookupResult(t, runId, res, opts)));
+        if (res.bestCandidate && res.enrichedMetadata) notify(messages.matched);
+        else notify(res.errorMessage ?? messages.notFound, true);
       } catch (e) {
         notify(String(e), true);
+      } finally {
+        setTracks((prev) => prev.map((t) => endTrackLookup(t, runId)));
       }
     },
-    [tracks, options, notify]
+    [notify]
+  );
+
+  const lookupSingle = useCallback(
+    (trackId: string, customQuery: string | null = null) =>
+      runTrackLookup("lookup_single_track", trackId, customQuery, {
+        matched: "Tags and cover art updated",
+        notFound: "No matches found — try refining the query",
+      }),
+    [runTrackLookup]
   );
 
   const lookupFingerprint = useCallback(
-    async (trackId: string) => {
-      const target = tracks.find((t) => t.id === trackId);
-      if (!target) return;
-      setTracks((prev) => prev.map((t) => (t.id === trackId ? { ...t, status: { kind: "searching" } } : t)));
+    (trackId: string) =>
+      runTrackLookup("lookup_fingerprint_track", trackId, null, {
+        matched: "Fingerprint match applied",
+        notFound: "No AcoustID fingerprint match found",
+      }),
+    [runTrackLookup]
+  );
+
+  const pickCandidate = useCallback(
+    async (track: TrackState, cand: SearchCandidate) => {
+      const runId = crypto.randomUUID();
+      setTracks((prev) => prev.map((t) => (t.id === track.id ? beginCandidateChoice(t, runId, cand) : t)));
       try {
-        const res = await invoke<TrackLookupResult>("lookup_fingerprint_track", {
-          input: {
-            id: target.id,
-            path: target.path,
-            fileBaseName: target.fileBaseName,
-            duration: target.properties.duration,
-            current: target.draft,
-            customQuery: null,
-          },
-          options,
+        const enriched = await invoke<AudioMetadata>("enrich_candidate", {
+          candidate: cand,
+          allCandidates: track.candidates,
+          fetchArtwork: true,
         });
-        setTracks((prev) =>
-          prev.map((t) => {
-            if (t.id !== trackId) return t;
-            if (res.bestCandidate && res.enrichedMetadata) {
-              notify("Fingerprint match applied");
-              return {
-                ...t,
-                candidates: res.allCandidates,
-                selectedCandidateId: res.bestCandidate.id,
-                status: {
-                  kind: "matched",
-                  confidence: res.bestCandidate.score,
-                  source: res.bestCandidate.source,
-                },
-                draft: mergeMetadata(t.draft, res.enrichedMetadata, options.overwriteExistingTags, options.fetchArtwork),
-              };
-            }
-            if (res.errorMessage) {
-              notify(res.errorMessage, true);
-              return { ...t, candidates: res.allCandidates, status: { kind: "error", message: res.errorMessage } };
-            }
-            notify("No AcoustID fingerprint match found", true);
-            return { ...t, candidates: res.allCandidates, status: { kind: "notFound" } };
-          })
-        );
+        setTracks((prev) => prev.map((t) => applyCandidateChoice(t, runId, enriched)));
       } catch (e) {
+        setTracks((prev) => prev.map((t) => endTrackLookup(t, runId)));
         notify(String(e), true);
       }
     },
-    [tracks, options, notify]
+    [notify]
   );
 
-  const pickCandidate = useCallback(async (track: TrackState, cand: SearchCandidate) => {
-    setTracks((prev) =>
-      prev.map((t) =>
-        t.id === track.id
-          ? {
-              ...t,
-              selectedCandidateId: cand.id,
-              status: { kind: "matched", confidence: cand.score, source: cand.source },
-            }
-          : t
-      )
-    );
-    const enriched = await invoke<AudioMetadata>("enrich_candidate", {
-      candidate: cand,
-      allCandidates: track.candidates,
-      fetchArtwork: true,
-    });
-    setTracks((prev) =>
-      prev.map((t) =>
-        t.id === track.id ? { ...t, draft: mergeMetadata(t.draft, enriched, true, true) } : t
-      )
-    );
-  }, []);
+  // The player keeps its file open, and Windows cannot replace or rename an open file
+  const releasePlayer = (ids: Set<string>) => {
+    const el = audioRef.current;
+    if (!el || !playingId || !ids.has(playingId)) return;
+    releasedRef.current = {
+      id: playingId,
+      time: pendingSeekRef.current ?? el.currentTime,
+      wasPlaying: isPlaying,
+    };
+    pendingSeekRef.current = null;
+    el.pause();
+    el.removeAttribute("src");
+    el.load();
+    setIsPlaying(false);
+  };
+
+  const restorePlayer = () => {
+    const released = releasedRef.current;
+    const el = audioRef.current;
+    releasedRef.current = null;
+    const track = tracksRef.current.find((t) => t.id === released?.id);
+    if (!released || !el || !track) return;
+    pendingSeekRef.current = released.time > 0 ? released.time : null;
+    // The new address keeps the browser from mixing cached parts of the old file with the new one
+    el.src = `${convertFileSrc(track.path)}?v=${Date.now()}`;
+    if (released.wasPlaying) {
+      el.play().catch(() => {});
+      setIsPlaying(true);
+    }
+  };
 
   // Save all modified tracks
-  const saveAll = useCallback(async (): Promise<{ ok: boolean; remainingModified: number }> => {
+  const saveAll = useLatest(async (): Promise<{ ok: boolean; remainingModified: number }> => {
     const currentTracks = tracksRef.current;
     const dirty = currentTracks.filter((t) => getModifiedFields(t.draft, t.original).size > 0);
     if (!dirty.length) {
@@ -821,21 +777,13 @@ export default function App() {
       notify("Another file operation is already in progress", true);
       return { ok: false, remainingModified: modifiedCountRef.current };
     }
-    if (playingId && dirty.some((d) => d.id === playingId)) {
-      audioRef.current?.pause();
-      setIsPlaying(false);
-    }
+    releasePlayer(new Set(dirty.map((t) => t.id)));
     const savedSnapshots = new Map<string, AudioMetadata>(
       dirty.map((t) => [t.id, { ...t.draft }])
     );
     try {
       const outcomes = await invoke<SaveTrackOutcome[]>("save_tracks", {
-        inputs: dirty.map((t) => ({
-          id: t.id,
-          path: t.path,
-          metadata: savedSnapshots.get(t.id) ?? t.draft,
-          modifiedFields: [...getModifiedFields(t.draft, t.original)],
-        })),
+        inputs: dirty.map(buildSaveRequest),
       });
       const now = Date.now();
       const saved = outcomes.filter((o) => o.ok).length;
@@ -855,8 +803,9 @@ export default function App() {
       return { ok: false, remainingModified: modifiedCountRef.current };
     } finally {
       endFileOp("saving");
+      restorePlayer();
     }
-  }, [playingId, notify, tryBeginFileOp, endFileOp]);
+  });
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -933,21 +882,6 @@ export default function App() {
     }
   }, [volume, isMuted]);
 
-  // Smooth 60fps playhead updates while playing
-  useEffect(() => {
-    if (!isPlaying) return;
-    let rafId = 0;
-    const tick = () => {
-      const el = audioRef.current;
-      if (el && !el.paused) {
-        setCurrentTime(el.currentTime);
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying]);
-
   const handleVolumeChange = (nextVol: number) => {
     const clamped = Math.min(1, Math.max(0, nextVol));
     setVolume(clamped);
@@ -968,14 +902,20 @@ export default function App() {
   };
 
   // Playback
+  const isWritingFiles = () => {
+    const op = fileOpLockRef.current.current();
+    if (op === null || op === "importing") return false;
+    notify("Wait for the current file operation to finish first", true);
+    return true;
+  };
+
   const playTrack = (track: TrackState, startAt?: number) => {
     const el = audioRef.current;
-    if (!el) return;
+    if (!el || isWritingFiles()) return;
     pendingSeekRef.current = startAt !== undefined && startAt > 0 ? startAt : null;
     setPlayingId(track.id);
     setDuration(track.properties.duration);
-    setCurrentTime(startAt ?? 0);
-    el.src = convertFileSrc(track.path);
+    el.src = `${convertFileSrc(track.path)}?v=${track.lastSavedAt ?? 0}`;
     el.volume = isMuted ? 0 : volume;
     el.play().catch(() => {});
     setIsPlaying(true);
@@ -988,7 +928,7 @@ export default function App() {
       if (isPlaying) {
         el.pause();
         setIsPlaying(false);
-      } else {
+      } else if (!isWritingFiles()) {
         el.play().catch(() => {});
         setIsPlaying(true);
       }
@@ -1004,12 +944,28 @@ export default function App() {
     const maxDur = Math.max(0, playingId === playingTrack.id && duration > 0 ? duration : playingTrack.properties.duration);
     const clamped = Math.min(maxDur, Math.max(0, seconds));
     if (playingId === playingTrack.id) {
-      el.currentTime = clamped;
-      setCurrentTime(clamped);
+      if (releasedRef.current) releasedRef.current.time = clamped;
+      else el.currentTime = clamped;
     } else {
       playTrack(playingTrack, clamped);
     }
   };
+
+  const playerBarTrack = useMemo(
+    () =>
+      playingTrack
+        ? {
+            id: playingTrack.id,
+            path: playingTrack.path,
+            title: playingTrack.draft.title || playingTrack.fileBaseName,
+            artist: playingTrack.draft.artist || "Unknown Artist",
+            duration: playingTrack.properties.duration,
+            fileSizeBytes: playingTrack.properties.fileSizeBytes,
+            artworkDataUrl: playingTrack.draft.artwork?.dataUrl ?? null,
+          }
+        : null,
+    [playingTrack]
+  );
 
   const navigationList = useMemo(() => {
     if (playingTrack && filteredTracks.some((t) => t.id === playingTrack.id)) {
@@ -1023,18 +979,12 @@ export default function App() {
     return navigationList.findIndex((t) => t.id === playingTrack.id);
   }, [navigationList, playingTrack]);
 
-  const canPlayPrevious =
-    activeNavIndex > 0 ||
-    (playingTrack !== null && playingId === playingTrack.id && currentTime > 1.5);
+  const canPlayPrevious = activeNavIndex > 0;
   const canPlayNext = activeNavIndex >= 0 && activeNavIndex + 1 < navigationList.length;
 
   const scrollTrackRowIntoView = useCallback((trackId: string) => {
-    window.requestAnimationFrame(() => {
-      const container = listScrollRef.current;
-      if (!container) return;
-      const row = container.querySelector<HTMLElement>(`[data-track-id="${CSS.escape(trackId)}"]`);
-      row?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
+    // After the render, because the filter may have just been reset
+    window.requestAnimationFrame(() => trackListRef.current?.reveal(trackId));
   }, []);
 
   const revealTrackInList = useCallback(
@@ -1096,6 +1046,9 @@ export default function App() {
     }
   };
 
+  const onRowClick = useLatest(handleRowClick);
+  const onTogglePlay = useLatest(togglePlay);
+
   // Editing helpers
   const updateSingleField = (id: string, field: EditableField, value: string) => {
     setTracks((prev) => prev.map((t) => (t.id === id ? { ...t, draft: { ...t.draft, [field]: value } } : t)));
@@ -1109,10 +1062,7 @@ export default function App() {
 
   const revertTracks = (ids?: Set<string>) => {
     setTracks((prev) =>
-      prev.map((t) => {
-        if (ids && !ids.has(t.id)) return t;
-        return { ...t, draft: { ...t.original }, status: { kind: "idle" }, selectedCandidateId: null };
-      })
+      prev.map((t) => (ids && !ids.has(t.id) ? t : revertTrack(t)))
     );
     notify("Changes reverted");
   };
@@ -1228,21 +1178,24 @@ export default function App() {
       el.load();
     }
     setIsPlaying(false);
+    releasedRef.current = null;
+    pendingSeekRef.current = null;
     setPlayingId(null);
-    setCurrentTime(0);
     setDuration(0);
   }, []);
 
   const performClearList = useCallback(() => {
-    if (isAutoTagging) {
-      invoke("cancel_batch_lookup").catch(() => {});
+    const runId = activeRunRef.current;
+    if (runId) {
+      finishRun(runId);
+      invoke("cancel_batch_lookup", { runId }).catch(() => {});
     }
     stopAndUnloadPlayer();
     setTracks([]);
     setSelectedIds(new Set());
     setLastClickedId(null);
     setOpenedFolders([]);
-  }, [isAutoTagging, stopAndUnloadPlayer]);
+  }, [finishRun, stopAndUnloadPlayer]);
 
   const requestClearList = useCallback(() => {
     const decision = evaluateCloseGuard(modifiedCountRef.current, fileOpLockRef.current.current());
@@ -1340,31 +1293,24 @@ export default function App() {
       notify("Another file operation is already in progress", true);
       return;
     }
+    const targets = renameOnlySelected && selectedIds.size > 0 ? selectedTracks : tracks;
+    const inputs = targets
+      .map((t) => ({ id: t.id, path: t.path, newFileName: buildProposedFileName(t, renameTemplate) }))
+      .filter((input, i) => input.newFileName !== targets[i].fileName);
     try {
-      const targets = renameOnlySelected && selectedIds.size > 0 ? selectedTracks : tracks;
-      const outcomes = await invoke<RenameTrackOutcome[]>("rename_tracks", {
-        inputs: targets.map((t) => ({
-          id: t.id,
-          path: t.path,
-          newFileName: buildProposedFileName(t, renameTemplate),
-        })),
-      });
-      const map = new Map(outcomes.map((o) => [o.id, o]));
-      let okCount = 0;
-      setTracks((prev) =>
-        prev.map((t) => {
-          const out = map.get(t.id);
-          if (!out || !out.ok) return t;
-          if (out.newFileName !== t.fileName) okCount++;
-          const dot = out.newFileName.lastIndexOf(".");
-          const base = dot >= 0 ? out.newFileName.slice(0, dot) : out.newFileName;
-          return { ...t, path: out.newPath, fileName: out.newFileName, fileBaseName: base };
-        })
-      );
+      releasePlayer(new Set(inputs.map((i) => i.id)));
+      const outcomes = await invoke<RenameTrackOutcome[]>("rename_tracks", { inputs });
+      const { tracks: next, renamed, failed } = applyRenameOutcomes(tracksRef.current, outcomes);
+      tracksRef.current = next;
+      setTracks((prev) => applyRenameOutcomes(prev, outcomes).tracks);
       setShowRenameModal(false);
-      notify(okCount > 0 ? `Renamed files: ${okCount}` : "Filenames already match the pattern");
+      if (failed > 0) notify(`Renamed: ${renamed}, failed: ${failed}`, true);
+      else notify(renamed > 0 ? `Renamed files: ${renamed}` : "Filenames already match the pattern");
+    } catch (e) {
+      notify(`Rename error: ${String(e)}`, true);
     } finally {
       endFileOp("renaming");
+      restorePlayer();
     }
   };
 
@@ -1374,7 +1320,6 @@ export default function App() {
     <div className="app-shell" onClick={() => { if (showToolsMenu) setShowToolsMenu(false); if (showSettings) setShowSettings(false); if (showAccentPicker) setShowAccentPicker(false); }}>
       <audio
         ref={audioRef}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => {
           const el = e.currentTarget;
           const dur = el.duration || 0;
@@ -1382,13 +1327,12 @@ export default function App() {
           if (pendingSeekRef.current !== null) {
             const target = Math.min(dur > 0 ? dur : pendingSeekRef.current, Math.max(0, pendingSeekRef.current));
             el.currentTime = target;
-            setCurrentTime(target);
             pendingSeekRef.current = null;
           }
         }}
-        onEnded={() => {
+        onEnded={(e) => {
           setIsPlaying(false);
-          setCurrentTime(0);
+          e.currentTarget.currentTime = 0;
         }}
       />
 
@@ -1445,7 +1389,7 @@ export default function App() {
                     <ListOrdered size={14} /> Number Tracks (1…N)
                   </button>
                   <div className="menu-sep" />
-                  <button className="menu-item" disabled={modifiedCount === 0} onClick={() => { setShowToolsMenu(false); revertTracks(); }}>
+                  <button className="menu-item" disabled={modifiedCount === 0} onClick={() => { setShowToolsMenu(false); setShowRevertConfirm(true); }}>
                     <RotateCcw size={14} /> Revert All Changes
                   </button>
                   <button className="menu-item danger" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); requestClearList(); }}>
@@ -1923,107 +1867,15 @@ export default function App() {
               <span style={{ textAlign: "right" }}>Status</span>
             </div>
 
-            <div className="list-scroll" ref={listScrollRef}>
-              {filteredTracks.map((track, idx) => {
-                const diff = getModifiedFields(track.draft, track.original);
-                const selected = selectedIds.has(track.id);
-                const rowPlaying = playingId === track.id && isPlaying;
-                const rowHighlighted = highlightedTrackId === track.id;
-                return (
-                  <div
-                    key={track.id}
-                    data-track-id={track.id}
-                    className={`track-row ${selected ? "selected" : ""} ${rowHighlighted ? "highlighted" : ""}`}
-                    onClick={(e) => handleRowClick(e, track.id)}
-                  >
-                    <button
-                      className={`row-play ${rowPlaying ? "playing" : ""}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        togglePlay(track);
-                      }}
-                    >
-                      {rowPlaying ? <Volume2 size={13} /> : idx + 1}
-                    </button>
-
-                    <div className="art-thumb">
-                      {track.draft.artwork ? (
-                        <img src={track.draft.artwork.dataUrl} alt="" />
-                      ) : (
-                        <Music2 size={15} />
-                      )}
-                      {diff.has("artwork") && <span className="art-mod-dot" />}
-                    </div>
-
-                    <div className="cell-ellipsis">
-                      <div className={`cell-title cell-ellipsis ${diff.has("title") ? "mod-text" : ""}`}>
-                        {track.draft.title || track.fileBaseName}
-                        {track.draft.trackNumber && (
-                          <span style={{ marginLeft: 6, fontSize: 10, color: "var(--text-ter)" }}>
-                            #{track.draft.trackNumber}
-                          </span>
-                        )}
-                      </div>
-                      <div className={`cell-sub cell-ellipsis ${diff.has("artist") ? "mod-text" : ""}`}>
-                        {track.draft.artist || track.fileName}
-                      </div>
-                    </div>
-
-                    <div className={`cell-ellipsis ${diff.has("album") ? "mod-text" : ""}`} style={{ fontSize: 12, color: "var(--text-sec)" }}>
-                      {track.draft.album || "—"}
-                    </div>
-
-                    <div className={diff.has("year") ? "mod-text" : ""} style={{ fontSize: 12, color: "var(--text-sec)", fontVariantNumeric: "tabular-nums" }}>
-                      {track.draft.year || "—"}
-                    </div>
-
-                    <div className={`cell-ellipsis ${diff.has("genre") ? "mod-text" : ""}`} style={{ fontSize: 11.5, color: "var(--text-sec)" }}>
-                      {track.draft.genre || "—"}
-                    </div>
-
-                    <div style={{ textAlign: "right" }}>
-                      <div style={{ fontSize: 11.5, color: "var(--text-sec)", fontVariantNumeric: "tabular-nums" }}>
-                        {formatDuration(track.properties.duration)}
-                      </div>
-                      <div style={{ fontSize: 9.5, color: "var(--text-ter)", fontFamily: "ui-monospace, Consolas, monospace" }}>
-                        {track.format}
-                      </div>
-                    </div>
-
-                    <div style={{ textAlign: "right" }}>
-                      {track.status.kind === "searching" && (
-                        <span className="badge badge-accent">
-                          <Loader2 size={10} className="spin" /> Searching…
-                        </span>
-                      )}
-                      {track.status.kind === "matched" && (() => {
-                        const p = Math.round(track.status.confidence * 100);
-                        const cls = p >= 80 ? "badge-success" : p >= 62 ? "badge-warning" : "badge-accent";
-                        return (
-                          <span className={`badge ${cls}`}>
-                            {track.status.source} {p}%
-                          </span>
-                        );
-                      })()}
-                      {track.status.kind === "notFound" && <span className="badge badge-danger">Not Found</span>}
-                      {track.status.kind === "error" && <span className="badge badge-danger">Error</span>}
-                      {track.status.kind === "idle" &&
-                        (track.saveError ? (
-                          <span className="badge badge-danger">Save Error</span>
-                        ) : diff.size > 0 ? (
-                          <span className="badge badge-accent">Modified</span>
-                        ) : track.lastSavedAt ? (
-                          <span className="badge badge-success">
-                            <Check size={10} /> Saved
-                          </span>
-                        ) : (
-                          <span style={{ fontSize: 11, color: "var(--text-ter)" }}>Ready</span>
-                        ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <TrackList
+              ref={trackListRef}
+              tracks={filteredTracks}
+              selectedIds={selectedIds}
+              highlightedId={highlightedTrackId}
+              playingId={isPlaying ? playingId : null}
+              onRowClick={onRowClick}
+              onTogglePlay={onTogglePlay}
+            />
           </section>
 
           {/* Inspector Panel */}
@@ -2233,22 +2085,10 @@ export default function App() {
 
       {/* Audition Bar with Interactive Waveform */}
       <WaveformPlayerBar
-        track={
-          playingTrack
-            ? {
-                id: playingTrack.id,
-                path: playingTrack.path,
-                title: playingTrack.draft.title || playingTrack.fileBaseName,
-                artist: playingTrack.draft.artist || "Unknown Artist",
-                duration: playingTrack.properties.duration,
-                fileSizeBytes: playingTrack.properties.fileSizeBytes,
-                artworkDataUrl: playingTrack.draft.artwork?.dataUrl ?? null,
-              }
-            : null
-        }
+        track={playerBarTrack}
+        audioRef={audioRef}
         isCurrentLoaded={playingTrack !== null && playingId === playingTrack.id}
         isPlaying={isPlaying}
-        currentTime={currentTime}
         duration={duration}
         volume={volume}
         isMuted={isMuted}
@@ -2360,6 +2200,7 @@ export default function App() {
           selectedTracks={selectedTracks}
           openedFolders={openedFolders}
           isFileOpBusy={isFileOpBusy}
+          onNotify={notify}
           onBeginOrganize={() => tryBeginFileOp("organizing")}
           onEndOrganize={() => endFileOp("organizing")}
           onBeforeMove={handleBeforeOrganizeMove}
@@ -2380,7 +2221,7 @@ export default function App() {
 
       {/* Rename Files Modal */}
       {showRenameModal && (
-        <div className="modal-backdrop" onClick={() => setShowRenameModal(false)}>
+        <div className="modal-backdrop" onClick={() => { if (!isFileOpBusy) setShowRenameModal(false); }}>
           <div className="modal-card" style={{ width: 560, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
             <div style={{ fontSize: 15, fontWeight: 600 }}>Rename Files from Tags</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)" }}>
@@ -2404,6 +2245,28 @@ export default function App() {
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
               <button className="btn" onClick={() => setShowRenameModal(false)} disabled={isFileOpBusy}>Cancel</button>
               <button className="btn btn-primary" onClick={applyRenameFiles} disabled={isFileOpBusy}>Rename</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Revert All Confirmation Modal */}
+      {showRevertConfirm && (
+        <div className="modal-backdrop" onClick={() => setShowRevertConfirm(false)}>
+          <div className="modal-card" style={{ width: 400, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ fontSize: 15, fontWeight: 600 }}>Revert all unsaved changes?</div>
+            <div style={{ fontSize: 12.5, color: "var(--text-sec)", lineHeight: 1.45 }}>
+              Unsaved tag changes in {modifiedCount} {modifiedCount === 1 ? "track" : "tracks"} will be lost.
+            </div>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+              <button className="btn" onClick={() => setShowRevertConfirm(false)}>Cancel</button>
+              <button
+                className="btn"
+                style={{ color: "var(--danger)", borderColor: "var(--danger)" }}
+                onClick={() => { setShowRevertConfirm(false); revertTracks(); }}
+              >
+                Revert All
+              </button>
             </div>
           </div>
         </div>

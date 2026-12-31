@@ -541,7 +541,7 @@ public enum ReleaseFirstMatcher {
                 ]
                 guard let url = comps?.url else { return nil }
                 var req = URLRequest(url: url)
-                req.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                req.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
                 guard let (fetched, http) = try await OnlineProviders.fetchDataWithRetry(for: req) else { return nil }
                 return (fetched, http.statusCode)
             }
@@ -590,7 +590,7 @@ public enum ReleaseFirstMatcher {
                         return nil
                     }
                     var dReq = URLRequest(url: detailURL)
-                    dReq.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                    dReq.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
                     guard let (fetched, dHttp) = try await OnlineProviders.fetchDataWithRetry(for: dReq) else { return nil }
                     return (fetched, dHttp.statusCode)
                 }

@@ -1138,4 +1138,201 @@ final class BatchToolsTests: XCTestCase {
         XCTAssertEqual(store.tracks[0].draft.title, "Changed")
         XCTAssertEqual(store.tracks[0].draft.artist, "Title")
     }
+
+    // MARK: - Lookup runs, import and cleanup
+
+    private func lookupResult(_ id: UUID, title: String, album: String = "") -> TrackLookupResult {
+        var meta = AudioMetadata()
+        meta.title = title
+        meta.album = album
+        let candidate = SearchCandidate(source: .itunes, metadata: meta, score: 0.9)
+        return TrackLookupResult(
+            trackID: id, bestCandidate: candidate, allCandidates: [candidate],
+            enrichedMetadata: meta, errorMessage: nil
+        )
+    }
+
+    @MainActor
+    func testCandidateChoiceStartsFromTagsBeforeSearchAndIgnoresLateAnswers() {
+        let store = AppStore()
+        let track = makeTrack(path: "/tmp/a.mp3", title: "Old", artist: "A", album: "Own album")
+        store.tracks = [track]
+        store.beginBatchLookupSnapshots(for: store.tracks)
+        store.applyLookupResult(
+            lookupResult(track.id, title: "One", album: "First"),
+            options: AutoTagOptions(), preserveUserEditsFromBatch: true
+        )
+        XCTAssertEqual(store.tracks[0].draft.album, "First")
+        store.updateField(.genre, value: "Typed", for: track.id)
+
+        let slow = store.beginLookup(for: track.id)
+        let fast = store.beginLookup(for: track.id)
+        var third = AudioMetadata()
+        third.title = "Three"
+        third.genre = "House"
+        store.applyCandidate(third, run: fast, to: track.id)
+        XCTAssertEqual(store.tracks[0].draft.title, "Three")
+        XCTAssertEqual(store.tracks[0].draft.album, "Own album", "The album of the previous candidate must not stay")
+        XCTAssertEqual(store.tracks[0].draft.genre, "Typed")
+
+        var late = AudioMetadata()
+        late.title = "Late"
+        store.applyCandidate(late, run: slow, to: track.id)
+        XCTAssertEqual(store.tracks[0].draft.title, "Three")
+
+        // After Revert the search is forgotten and another candidate can still be chosen
+        let pending = store.beginLookup(for: track.id)
+        store.revertTracks()
+        store.applyCandidate(late, run: pending, to: track.id)
+        XCTAssertEqual(store.tracks[0].draft.title, "Old")
+        store.applyCandidate(late, run: store.beginLookup(for: track.id), to: track.id)
+        XCTAssertEqual(store.tracks[0].draft.title, "Late")
+    }
+
+    @MainActor
+    func testStoppedOrReplacedAutoTagRunLeavesNothingSearching() async {
+        let store = AppStore()
+        store.tracks = [makeTrack(path: "/tmp/a.mp3", title: "A", artist: "A")]
+        store.autoTagOptions.useITunes = false
+        store.autoTagOptions.useDeezer = false
+        store.autoTagOptions.useMusicBrainzFallback = false
+        store.startAutoTagging()
+        store.cancelAutoTagging()
+        XCTAssertFalse(store.isAutoTagging)
+        store.startAutoTagging()
+        XCTAssertTrue(store.isAutoTagging, "The end of the stopped run must not end the new one")
+        for _ in 0..<200 where store.isAutoTagging {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(store.isAutoTagging)
+        XCTAssertFalse(store.tracks[0].status.isSearching)
+        XCTAssertEqual(store.autoTagCompleted, 1)
+    }
+
+    func testBoundedJobsKeepOrderAndLimit() async {
+        actor Peak {
+            var running = 0, highest = 0
+            func enter() { running += 1; highest = max(highest, running) }
+            func leave() { running -= 1 }
+        }
+        let peak = Peak()
+        let results = await AppStore.runBounded(Array(0..<40), limit: 4) { i in
+            await peak.enter()
+            try? await Task.sleep(nanoseconds: 2_000_000)
+            await peak.leave()
+            return i * 2
+        }
+        XCTAssertEqual(results, (0..<40).map { $0 * 2 })
+        let highest = await peak.highest
+        XCTAssertLessThanOrEqual(highest, 4)
+    }
+
+    @MainActor
+    func testImportSkipsRepeatedFilesCountsUnreadableAndRemovesStaleTempFiles() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-import-\(UUID().uuidString)")
+        let sub = base.appendingPathComponent("Album")
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let good = sub.appendingPathComponent("good.mp3")
+        var frame = Data(repeating: 0, count: 417)
+        frame.replaceSubrange(0..<4, with: [0xFF, 0xFB, 0x90, 0x00])
+        try Data((0..<50).flatMap { _ in frame }).write(to: good)
+        try Data("not audio".utf8).write(to: sub.appendingPathComponent("broken.flac"))
+        try fm.createSymbolicLink(at: base.appendingPathComponent("link.mp3"), withDestinationURL: good)
+
+        let old = [FileAttributeKey.modificationDate: Date(timeIntervalSinceNow: -48 * 3600)]
+        let stale = [".tagcraft-\(UUID().uuidString).tmp", ".good.mp3.tagcraft-0A1B2C3D.tmp"].map(sub.appendingPathComponent)
+        let kept = [".tagcraft-\(UUID().uuidString).tmp", ".notes.tmp", "notes.tmp"].map(sub.appendingPathComponent)
+        for url in stale + kept { try Data("x".utf8).write(to: url) }
+        for url in stale + kept.dropFirst() { try fm.setAttributes(old, ofItemAtPath: url.path) }
+
+        let store = AppStore()
+        await store.importURLs([base, sub, good])
+        XCTAssertEqual(store.tracks.count, 1)
+        XCTAssertEqual(store.toast?.isError, true)
+        XCTAssertTrue(store.toast?.text.contains("1") == true)
+        XCTAssertTrue(stale.allSatisfy { !fm.fileExists(atPath: $0.path) })
+        XCTAssertTrue(kept.allSatisfy { fm.fileExists(atPath: $0.path) })
+    }
+
+    func testFpcalcEndsAfterTimeoutAndCancellation() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-fpcalc-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let program = base.appendingPathComponent("fpcalc")
+        try Data("#!/bin/sh\necho $$ > \"$2\"\nexec sleep 60\n".utf8).write(to: program)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+
+        func pid(_ url: URL) async -> pid_t? {
+            for _ in 0..<300 {
+                if let text = try? String(contentsOf: url, encoding: .utf8), text.hasSuffix("\n") {
+                    return pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
+            return nil
+        }
+
+        let started = Date()
+        let slow = base.appendingPathComponent("timeout.pid")
+        let timedOut = await AcoustIDService.computeFingerprint(for: slow, fpcalcPath: program.path, timeout: 1)
+        XCTAssertNil(timedOut)
+        let slowPID = await pid(slow)
+        XCTAssertEqual(kill(try XCTUnwrap(slowPID), 0), -1)
+
+        let stopped = base.appendingPathComponent("stopped.pid")
+        let task = Task { await AcoustIDService.computeFingerprint(for: stopped, fpcalcPath: program.path) }
+        let stoppedPID = await pid(stopped)
+        task.cancel()
+        let cancelled = await task.value
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(kill(try XCTUnwrap(stoppedPID), 0), -1)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 20)
+    }
+
+    func testID3v1InWindows1251IsShownAndMigratedAsCyrillic() throws {
+        func field(_ bytes: [UInt8]) -> [UInt8] { bytes + [UInt8](repeating: 0, count: 30 - bytes.count) }
+        func block(_ title: [UInt8], _ artist: [UInt8], _ album: [UInt8]) -> Data {
+            var data = Data("TAG".utf8)
+            for text in [title, artist, album] { data.append(contentsOf: field(text)) }
+            data.append(Data(repeating: 0, count: 34))
+            data.append(17)
+            return data
+        }
+        var frame = Data(repeating: 0, count: 417)
+        frame.replaceSubrange(0..<4, with: [0xFF, 0xFB, 0x90, 0x00])
+        let audio = Data((0..<50).flatMap { _ in frame })
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tagcraft-v1-\(UUID().uuidString).mp3")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // The same cases as in tag_writer.rs
+        let cases: [([UInt8], String)] = [
+            ([0xCF, 0xE5, 0xF1, 0xED, 0xFF], "Песня"),
+            ([0xCC, 0xE0, 0xEA, 0x53, 0xE8, 0xEC], "МакSим"),
+            ([0xDF], "Я"),
+            ([0x42, 0x6A, 0xF6, 0x72, 0x6B], "Björk"),
+            ([0x47, 0x72, 0xFC, 0xDF, 0x65], "Grüße"),
+        ]
+        for (raw, expected) in cases {
+            let tag = block(raw, [0xC3, 0xF0, 0xF3, 0xEF, 0xEF, 0xE0], Array("Album".utf8))
+            try (audio + tag).write(to: url)
+            var meta = try ID3Codec.read(from: url)
+            XCTAssertEqual(meta.title, expected)
+            XCTAssertEqual(meta.artist, "Группа")
+            meta.album = "New"
+            try ID3Codec.writeMP3(metadata: meta, changedFields: [.album], to: url)
+            let after = try ID3Codec.read(from: url)
+            XCTAssertEqual(after.title, expected)
+            XCTAssertEqual(after.album, "New")
+            XCTAssertEqual(try Data(contentsOf: url).suffix(audio.count + 128), audio + tag)
+        }
+        let cutOff = Array(String(repeating: "П", count: 14).utf8) + [0x20, 0xD0]
+        try (audio + block([0xDF], Array("Artist".utf8), cutOff)).write(to: url)
+        let latin = try ID3Codec.read(from: url)
+        XCTAssertEqual(latin.title, "ß")
+        XCTAssertEqual(latin.album, String(repeating: "П", count: 14))
+    }
 }

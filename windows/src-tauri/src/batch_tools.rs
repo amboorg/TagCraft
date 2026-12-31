@@ -1409,6 +1409,19 @@ pub fn escape_csv_field(field: &str) -> String {
     }
 }
 
+/// The export may only create a file of its own type, so it can never replace a track
+pub fn check_export_path(path: &Path, format: TracklistExportFormat) -> Result<(), String> {
+    let extension = match format {
+        TracklistExportFormat::Csv => "csv",
+        TracklistExportFormat::M3u8 => "m3u8",
+        TracklistExportFormat::Txt => "txt",
+    };
+    if path.is_absolute() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
+        return Ok(());
+    }
+    Err(format!("The file name must end with .{extension}"))
+}
+
 /// File content of an export. Excel needs the BOM to recognise UTF-8.
 pub fn export_file_content(tracks: &[ExportTrackInput], format: TracklistExportFormat) -> String {
     let bom = if format == TracklistExportFormat::Csv { "\u{FEFF}" } else { "" };

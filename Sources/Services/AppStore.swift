@@ -87,8 +87,18 @@ public final class AppStore {
     public var autoTagTotal: Int = 0
     public var autoTagFound: Int = 0
     private var autoTagTask: Task<Void, Never>? = nil
-    private var batchInitialDrafts: [UUID: AudioMetadata] = [:]
-    private var batchLastAppliedDrafts: [UUID: AudioMetadata] = [:]
+    private var autoTagRunID: UUID? = nil
+
+    /// Newest search or candidate choice of every track. An answer of an older one, or one that
+    /// arrives after Stop, is ignored.
+    private var lookupRuns: [UUID: UUID] = [:]
+    /// Tags before the search and the tags the search has set; everything else was typed by the user
+    private var lookupSnapshots: [UUID: (initial: AudioMetadata, lastApplied: AudioMetadata)] = [:]
+
+    /// Files read or written at the same time
+    nonisolated private static let fileJobs = 6
+    /// Tracks added to the list at once during an import
+    nonisolated private static let importPortion = 40
 
     // Shared file-operation lock (Save, Move/Organize, Rename, Import)
     public private(set) var activeFileOperation: FileOperationKind? = nil
@@ -529,6 +539,7 @@ public final class AppStore {
         let fm = FileManager.default
         var batch = urls
         var totalLoaded = 0
+        var totalUnreadable = 0
         var hadDuplicates = false
         var hadNoSupported = false
 
@@ -545,40 +556,34 @@ public final class AppStore {
                 }
             }
 
-            let existingPaths = Set(tracks.map { $0.url.standardizedFileURL.path })
+            let existingURLs = tracks.map(\.url)
             let currentBatch = batch
-            let discovered: [URL] = await Task.detached(priority: .userInitiated) {
-                Self.collectAudioFiles(from: currentBatch)
+            let (foundAny, newURLs): (Bool, [URL]) = await Task.detached(priority: .userInitiated) {
+                let discovered = Self.collectAudioFiles(from: currentBatch)
+                // The same file can come twice: as itself, inside a dropped folder or through a link
+                var seen = Set(existingURLs.map(Self.fileKey))
+                return (!discovered.isEmpty, discovered.filter { seen.insert(Self.fileKey($0)).inserted })
             }.value
 
-            let newURLs = discovered.filter { !existingPaths.contains($0.standardizedFileURL.path) }
             if newURLs.isEmpty {
-                if !discovered.isEmpty {
+                if foundAny {
                     hadDuplicates = true
                 } else {
                     hadNoSupported = true
                 }
             } else {
-                // Load tags concurrently in batches for instant 100+ track loading
-                let loaded: [AudioTrack] = await withTaskGroup(of: (Int, AudioTrack?).self) { group in
-                    for (idx, url) in newURLs.enumerated() {
-                        group.addTask {
-                            let track = try? await AudioTagEngine.loadTrack(from: url)
-                            return (idx, track)
-                        }
+                for start in stride(from: 0, to: newURLs.count, by: Self.importPortion) {
+                    let portion = Array(newURLs[start..<min(start + Self.importPortion, newURLs.count)])
+                    let loaded = await Self.runBounded(portion) { url in
+                        try? await AudioTagEngine.loadTrack(from: url)
+                    }.compactMap { $0 }
+                    totalUnreadable += portion.count - loaded.count
+                    tracks.append(contentsOf: loaded)
+                    totalLoaded += loaded.count
+                    if selectedIDs.isEmpty, let first = loaded.first {
+                        selectedIDs = [first.id]
+                        lastClickedID = first.id
                     }
-                    var indexed: [(Int, AudioTrack)] = []
-                    for await (idx, track) in group {
-                        if let track { indexed.append((idx, track)) }
-                    }
-                    return indexed.sorted { $0.0 < $1.0 }.map(\.1)
-                }
-
-                tracks.append(contentsOf: loaded)
-                totalLoaded += loaded.count
-                if selectedIDs.isEmpty, let first = loaded.first {
-                    selectedIDs = [first.id]
-                    lastClickedID = first.id
                 }
             }
 
@@ -589,7 +594,9 @@ public final class AppStore {
             pendingImportURLs.removeAll()
         }
 
-        if totalLoaded > 0 {
+        if totalUnreadable > 0 {
+            showToast(String(localized: "Added: \(totalLoaded), could not read: \(totalUnreadable)", comment: "Toast after an import in which some files could not be read"), isError: true)
+        } else if totalLoaded > 0 {
             showToast(String(localized: "Added \(totalLoaded) tracks", comment: "Toast after importing audio tracks"))
         } else if hadDuplicates {
             showToast(String(localized: "These files are already in the list", comment: "Toast when imported files are duplicates"))
@@ -598,7 +605,38 @@ public final class AppStore {
         }
     }
 
-    private nonisolated static func collectAudioFiles(from urls: [URL]) -> [URL] {
+    private nonisolated static func fileKey(_ url: URL) -> String {
+        // `canonicalPath` has the real letter case but does not follow a link at the end
+        let target = url.resolvingSymlinksInPath()
+        return (try? target.resourceValues(forKeys: [.canonicalPathKey]))?.canonicalPath ?? target.path
+    }
+
+    /// Runs `work` on all items with at most `fileJobs` at once and keeps the order of the items
+    nonisolated static func runBounded<T: Sendable, R: Sendable>(
+        _ items: [T],
+        limit: Int = fileJobs,
+        work: @escaping @Sendable (T) async -> R
+    ) async -> [R] {
+        await withTaskGroup(of: (Int, R).self) { group in
+            var results = [R?](repeating: nil, count: items.count)
+            var next = 0
+            func addNext() {
+                guard next < items.count else { return }
+                let index = next
+                let item = items[index]
+                next += 1
+                group.addTask { (index, await work(item)) }
+            }
+            for _ in 0..<limit { addNext() }
+            while let (index, result) = await group.next() {
+                results[index] = result
+                addNext()
+            }
+            return results.compactMap { $0 }
+        }
+    }
+
+    nonisolated static func collectAudioFiles(from urls: [URL]) -> [URL] {
         let fm = FileManager.default
         var result: [URL] = []
 
@@ -608,11 +646,16 @@ public final class AppStore {
             if isDir.boolValue {
                 if let enumerator = fm.enumerator(
                     at: url,
-                    includingPropertiesForKeys: [.isRegularFileKey],
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                    includingPropertiesForKeys: [.isRegularFileKey, .isHiddenKey],
+                    options: [.skipsPackageDescendants]
                 ) {
                     var folderFiles: [URL] = []
                     for case let fileURL as URL in enumerator {
+                        if (try? fileURL.resourceValues(forKeys: [.isHiddenKey]))?.isHidden == true {
+                            AtomicFileWriter.removeStaleTempFile(at: fileURL)
+                            enumerator.skipDescendants()
+                            continue
+                        }
                         if AudioFormat.supportedExtensions.contains(fileURL.pathExtension.lowercased()) {
                             folderFiles.append(fileURL)
                         }
@@ -681,6 +724,7 @@ public final class AppStore {
             player.stop()
         }
         tracks.removeAll { selectedIDs.contains($0.id) }
+        for id in selectedIDs { forgetLookup(of: id) }
         selectedIDs.removeAll()
     }
 
@@ -688,6 +732,8 @@ public final class AppStore {
         cancelAutoTagging()
         player.stop()
         tracks.removeAll()
+        lookupRuns.removeAll()
+        lookupSnapshots.removeAll()
         selectedIDs.removeAll()
         lastClickedID = nil
         openedFolders.removeAll()
@@ -712,9 +758,10 @@ public final class AppStore {
         autoTagFound = 0
 
         let options = effectiveAutoTagOptions()
-        let originalDrafts = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0.draft) })
-        batchInitialDrafts = originalDrafts
-        batchLastAppliedDrafts = originalDrafts
+        let runID = UUID()
+        autoTagRunID = runID
+        beginBatchLookupSnapshots(for: targets)
+        for track in targets { lookupRuns[track.id] = runID }
         let startTime = Date()
 
         autoTagTask = Task {
@@ -723,64 +770,97 @@ public final class AppStore {
                 options: options,
                 onTrackStart: { [weak self] id in
                     await MainActor.run {
-                        guard let self, let idx = self.tracks.firstIndex(where: { $0.id == id }) else { return }
+                        guard let self, self.isCurrentLookup(runID, for: id),
+                              let idx = self.tracks.firstIndex(where: { $0.id == id }) else { return }
                         self.tracks[idx].status = .searching
                     }
                 },
                 onTrackComplete: { [weak self] result in
                     await MainActor.run {
-                        self?.applyLookupResult(result, options: options, preserveUserEditsFromBatch: true)
+                        guard let self, self.autoTagRunID == runID else { return }
+                        guard self.isCurrentLookup(runID, for: result.trackID) else {
+                            self.autoTagCompleted += 1
+                            return
+                        }
+                        self.applyLookupResult(result, options: options, preserveUserEditsFromBatch: true)
                     }
                 },
                 onConsensusUpdate: { [weak self] result in
                     await MainActor.run {
-                        self?.applyConsensusUpdate(result, options: options)
+                        guard let self, self.isCurrentLookup(runID, for: result.trackID) else { return }
+                        self.applyConsensusUpdate(result, options: options)
                     }
                 }
             )
 
             await MainActor.run {
-                let elapsed = Date().timeIntervalSince(startTime)
-                let wasCancelled = Task.isCancelled
-                self.isAutoTagging = false
-                self.autoTagTask = nil
-                if !wasCancelled {
-                    let elapsedText = String(format: "%.1f", elapsed)
-                    self.showToast(
-                        String(localized: "Found \(self.autoTagFound) of \(self.autoTagTotal) tracks in \(elapsedText) s", comment: "Toast summary after batch auto-tagging completes")
-                    )
-                }
+                // Stopped, or replaced by a newer run that owns the progress now
+                guard self.autoTagRunID == runID else { return }
+                self.finishAutoTagRun(runID)
+                let elapsedText = String(format: "%.1f", Date().timeIntervalSince(startTime))
+                self.showToast(
+                    String(localized: "Found \(self.autoTagFound) of \(self.autoTagTotal) tracks in \(elapsedText) s", comment: "Toast summary after batch auto-tagging completes")
+                )
             }
         }
     }
 
     public func cancelAutoTagging() {
+        guard let runID = autoTagRunID else { return }
         autoTagTask?.cancel()
+        finishAutoTagRun(runID)
+        showToast(String(localized: "Search stopped", comment: "Toast when user cancels batch search"))
+    }
+
+    private func finishAutoTagRun(_ runID: UUID) {
+        autoTagRunID = nil
         autoTagTask = nil
-        if isAutoTagging {
-            isAutoTagging = false
-            for idx in tracks.indices where tracks[idx].status.isSearching {
-                tracks[idx].status = .idle
-            }
-            showToast(String(localized: "Search stopped", comment: "Toast when user cancels batch search"))
+        isAutoTagging = false
+        for (trackID, run) in lookupRuns where run == runID { endLookup(runID, for: trackID) }
+    }
+
+    internal func isCurrentLookup(_ runID: UUID, for trackID: UUID) -> Bool {
+        lookupRuns[trackID] == runID
+    }
+
+    /// Starts a search or a candidate choice for one track; answers of earlier ones are ignored from now on
+    internal func beginLookup(for trackID: UUID) -> UUID {
+        let runID = UUID()
+        lookupRuns[trackID] = runID
+        return runID
+    }
+
+    /// Nothing may stay "searching" when its search is over
+    private func endLookup(_ runID: UUID, for trackID: UUID) {
+        guard isCurrentLookup(runID, for: trackID) else { return }
+        lookupRuns[trackID] = nil
+        if let idx = tracks.firstIndex(where: { $0.id == trackID }), tracks[idx].status.isSearching {
+            tracks[idx].status = .idle
         }
+    }
+
+    private func forgetLookup(of trackID: UUID) {
+        lookupRuns[trackID] = nil
+        lookupSnapshots[trackID] = nil
     }
 
     public func lookupSingleTrack(id: UUID, customQuery: String? = nil) {
         guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
         let track = tracks[idx]
         let options = effectiveAutoTagOptions()
+        let runID = beginLookup(for: id)
+        beginBatchLookupSnapshots(for: [track])
         tracks[idx].status = .searching
 
         Task {
             let result = await BatchAutoTagger.lookupSingle(track: track, options: options, customQuery: customQuery)
-            await MainActor.run {
-                self.applyLookupResult(result, options: options, incrementCounters: false)
-                if result.bestCandidate != nil {
-                    self.showToast(String(localized: "Tags and cover art updated", comment: "Toast after single track lookup succeeds"))
-                } else {
-                    self.showToast(String(localized: "No matches found — try refining the query", comment: "Toast when single track lookup finds nothing"), isError: true)
-                }
+            guard self.isCurrentLookup(runID, for: id) else { return }
+            self.applyLookupResult(result, options: options, incrementCounters: false, preserveUserEditsFromBatch: true)
+            self.endLookup(runID, for: id)
+            if result.bestCandidate != nil {
+                self.showToast(String(localized: "Tags and cover art updated", comment: "Toast after single track lookup succeeds"))
+            } else {
+                self.showToast(String(localized: "No matches found — try refining the query", comment: "Toast when single track lookup finds nothing"), isError: true)
             }
         }
     }
@@ -789,27 +869,27 @@ public final class AppStore {
         guard let idx = tracks.firstIndex(where: { $0.id == id }) else { return }
         let track = tracks[idx]
         let options = effectiveAutoTagOptions()
+        let runID = beginLookup(for: id)
+        beginBatchLookupSnapshots(for: [track])
         tracks[idx].status = .searching
 
         Task {
             let result = await BatchAutoTagger.lookupFingerprint(track: track, options: options)
-            await MainActor.run {
-                self.applyLookupResult(result, options: options, incrementCounters: false)
-                if result.bestCandidate != nil {
-                    self.showToast(String(localized: "Fingerprint match applied", comment: "Toast after AcoustID fingerprint lookup succeeds"))
-                } else if let err = result.errorMessage {
-                    self.showToast(err, isError: true)
-                } else {
-                    self.showToast(String(localized: "No AcoustID fingerprint match found", comment: "Toast when AcoustID lookup finds no matching recording"), isError: true)
-                }
+            guard self.isCurrentLookup(runID, for: id) else { return }
+            self.applyLookupResult(result, options: options, incrementCounters: false, preserveUserEditsFromBatch: true)
+            self.endLookup(runID, for: id)
+            if result.bestCandidate != nil {
+                self.showToast(String(localized: "Fingerprint match applied", comment: "Toast after AcoustID fingerprint lookup succeeds"))
+            } else if let err = result.errorMessage {
+                self.showToast(err, isError: true)
+            } else {
+                self.showToast(String(localized: "No AcoustID fingerprint match found", comment: "Toast when AcoustID lookup finds no matching recording"), isError: true)
             }
         }
     }
 
     internal func beginBatchLookupSnapshots(for targetTracks: [AudioTrack]) {
-        let map = Dictionary(uniqueKeysWithValues: targetTracks.map { ($0.id, $0.draft) })
-        batchInitialDrafts = map
-        batchLastAppliedDrafts = map
+        for track in targetTracks { lookupSnapshots[track.id] = (track.draft, track.draft) }
     }
 
     internal func applyLookupResult(
@@ -826,8 +906,7 @@ public final class AppStore {
 
         if let best = result.bestCandidate, let enriched = result.enrichedMetadata {
             if preserveUserEditsFromBatch,
-               let initial = batchInitialDrafts[result.trackID] {
-                let lastApplied = batchLastAppliedDrafts[result.trackID] ?? initial
+               let (initial, lastApplied) = lookupSnapshots[result.trackID] {
                 let merged = AudioMetadata.mergedPreservingUserEdits(
                     initial: initial,
                     lastApplied: lastApplied,
@@ -837,7 +916,7 @@ public final class AppStore {
                     includeArtwork: options.fetchArtwork
                 )
                 tracks[idx].draft = merged.merged
-                batchLastAppliedDrafts[result.trackID] = merged.nextLastApplied
+                lookupSnapshots[result.trackID] = (initial, merged.nextLastApplied)
             } else {
                 tracks[idx].draft = tracks[idx].draft.merged(
                     with: enriched,
@@ -866,8 +945,8 @@ public final class AppStore {
         tracks[idx].candidates = result.allCandidates
 
         if let best = result.bestCandidate, let enriched = result.enrichedMetadata {
-            let initial = batchInitialDrafts[result.trackID] ?? tracks[idx].draft
-            let lastApplied = batchLastAppliedDrafts[result.trackID] ?? initial
+            let draft = tracks[idx].draft
+            let (initial, lastApplied) = lookupSnapshots[result.trackID] ?? (draft, draft)
             let merged = AudioMetadata.mergedPreservingUserEdits(
                 initial: initial,
                 lastApplied: lastApplied,
@@ -877,7 +956,7 @@ public final class AppStore {
                 includeArtwork: options.fetchArtwork
             )
             tracks[idx].draft = merged.merged
-            batchLastAppliedDrafts[result.trackID] = merged.nextLastApplied
+            lookupSnapshots[result.trackID] = (initial, merged.nextLastApplied)
             tracks[idx].selectedCandidateID = best.id
             tracks[idx].status = .matched(confidence: best.score, source: best.source)
             if !wasMatched {
@@ -890,6 +969,7 @@ public final class AppStore {
     public func selectCandidate(_ candidate: SearchCandidate, for trackID: UUID) {
         guard let idx = tracks.firstIndex(where: { $0.id == trackID }) else { return }
         let allCandidates = tracks[idx].candidates
+        let runID = beginLookup(for: trackID)
         tracks[idx].selectedCandidateID = candidate.id
         tracks[idx].status = .matched(confidence: candidate.score, source: candidate.source)
 
@@ -899,15 +979,27 @@ public final class AppStore {
                 allCandidates: allCandidates,
                 fetchArtwork: true
             )
-            await MainActor.run {
-                guard let currentIdx = self.tracks.firstIndex(where: { $0.id == trackID }) else { return }
-                self.tracks[currentIdx].draft = self.tracks[currentIdx].draft.merged(
-                    with: enriched,
-                    overwriteExisting: true,
-                    includeArtwork: true
-                )
-            }
+            self.applyCandidate(enriched, run: runID, to: trackID)
         }
+    }
+
+    /// Replaces the tags of the previous candidate; values from before the search and manual edits stay
+    internal func applyCandidate(_ enriched: AudioMetadata, run runID: UUID, to trackID: UUID) {
+        guard isCurrentLookup(runID, for: trackID),
+              let idx = tracks.firstIndex(where: { $0.id == trackID }) else { return }
+        let draft = tracks[idx].draft
+        let (initial, lastApplied) = lookupSnapshots[trackID] ?? (draft, draft)
+        let merged = AudioMetadata.mergedPreservingUserEdits(
+            initial: initial,
+            lastApplied: lastApplied,
+            current: draft,
+            incoming: enriched,
+            overwriteExisting: true,
+            includeArtwork: true
+        )
+        tracks[idx].draft = merged.merged
+        lookupSnapshots[trackID] = (initial, merged.nextLastApplied)
+        lookupRuns[trackID] = nil
     }
 
     // MARK: - Manual & Batch Editing
@@ -956,11 +1048,28 @@ public final class AppStore {
                 tracks[idx].draft = tracks[idx].original
                 tracks[idx].status = .idle
                 tracks[idx].selectedCandidateID = nil
+                // Otherwise a late answer would bring the reverted values back
+                forgetLookup(of: tracks[idx].id)
                 count += 1
             }
         }
         if count > 0 {
             showToast(String(localized: "Reverted changes for \(count) tracks", comment: "Toast after reverting unsaved tag changes"))
+        }
+    }
+
+    public func requestRevertAllTracks() {
+        let count = modifiedCount
+        guard count > 0 else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Revert all unsaved changes?", comment: "Alert title before discarding all unsaved tag edits")
+        alert.informativeText = String(localized: "All unsaved tag changes will be lost. Tracks: \(count)", comment: "Alert body before discarding all unsaved tag edits; the number is the count of affected tracks")
+        let revertButton = alert.addButton(withTitle: String(localized: "Revert All Changes", comment: "Tools menu item to revert all unsaved edits"))
+        revertButton.hasDestructiveAction = true
+        alert.addButton(withTitle: String(localized: "Cancel", comment: "Button to dismiss sheet without applying"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            revertTracks()
         }
     }
 
@@ -1288,32 +1397,19 @@ public final class AppStore {
             player.stop()
         }
 
-        let results: [(UUID, String?)] = await withTaskGroup(of: (UUID, String?).self) { group in
-            for track in dirtyTracks {
-                let snapshot = savedSnapshots[track.id] ?? track.draft
-                let changedFields = snapshot.modifiedFields(comparedTo: track.original)
-                let format = track.format
-                let url = track.url
-                let trackID = track.id
-                group.addTask {
-                    do {
-                        try AudioTagEngine.saveTrack(
-                            metadata: snapshot,
-                            changedFields: changedFields,
-                            format: format,
-                            to: url
-                        )
-                        return (trackID, nil)
-                    } catch {
-                        return (trackID, error.localizedDescription)
-                    }
-                }
+        let results: [(UUID, String?)] = await Self.runBounded(dirtyTracks) { track in
+            let snapshot = savedSnapshots[track.id] ?? track.draft
+            do {
+                try AudioTagEngine.saveTrack(
+                    metadata: snapshot,
+                    changedFields: snapshot.modifiedFields(comparedTo: track.original),
+                    format: track.format,
+                    to: track.url
+                )
+                return (track.id, nil)
+            } catch {
+                return (track.id, error.localizedDescription)
             }
-            var collected: [(UUID, String?)] = []
-            for await item in group {
-                collected.append(item)
-            }
-            return collected
         }
 
         let (savedCount, errorCount) = Self.applySaveOutcomes(

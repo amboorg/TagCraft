@@ -17,13 +17,57 @@ use crate::models::{
 static HTTP_CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
         .timeout(Duration::from_secs(15))
-        .user_agent("TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)")
+        .user_agent(crate::providers::USER_AGENT)
         .build()
         .expect("Failed to create HTTP client")
 });
 
-static ARTWORK_CACHE: Lazy<Mutex<HashMap<String, ArtworkPayload>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+static ARTWORK_CACHE: Lazy<Mutex<ArtworkCache>> =
+    Lazy::new(|| Mutex::new(ArtworkCache::new(200 * 1024 * 1024)));
+
+/// Downloaded covers; the ones that were not used for the longest time go first
+struct ArtworkCache {
+    entries: HashMap<String, (ArtworkPayload, u64)>,
+    bytes: usize,
+    max_bytes: usize,
+    clock: u64,
+}
+
+impl ArtworkCache {
+    fn new(max_bytes: usize) -> Self {
+        Self { entries: HashMap::new(), bytes: 0, max_bytes, clock: 0 }
+    }
+
+    fn get(&mut self, url: &str) -> Option<ArtworkPayload> {
+        self.clock += 1;
+        let (art, used) = self.entries.get_mut(url)?;
+        *used = self.clock;
+        Some(art.clone())
+    }
+
+    fn insert(&mut self, url: &str, art: ArtworkPayload) {
+        self.clock += 1;
+        self.bytes += art.data_url.len();
+        if let Some((old, _)) = self.entries.insert(url.to_string(), (art, self.clock)) {
+            self.bytes -= old.data_url.len();
+        }
+        while self.bytes > self.max_bytes {
+            let Some(oldest) =
+                self.entries.iter().min_by_key(|(_, (_, used))| *used).map(|(url, _)| url.clone())
+            else {
+                break;
+            };
+            if let Some((old, _)) = self.entries.remove(&oldest) {
+                self.bytes -= old.data_url.len();
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+}
 
 static MB_RATE_LIMIT: Lazy<Mutex<Instant>> =
     Lazy::new(|| Mutex::new(Instant::now() - Duration::from_secs(5)));
@@ -995,11 +1039,8 @@ pub fn score_candidate(
 }
 
 pub async fn fetch_artwork(url: &str) -> Option<ArtworkPayload> {
-    {
-        let cache = ARTWORK_CACHE.lock().await;
-        if let Some(hit) = cache.get(url) {
-            return Some(hit.clone());
-        }
+    if let Some(hit) = ARTWORK_CACHE.lock().await.get(url) {
+        return Some(hit);
     }
 
     let resp = HTTP_CLIENT.get(url).send().await.ok()?;
@@ -1014,8 +1055,7 @@ pub async fn fetch_artwork(url: &str) -> Option<ArtworkPayload> {
         normalize_image_for_embedding(&bytes, 1200).unwrap_or_else(|_| (bytes.to_vec(), String::new()));
     let payload = build_artwork_payload(&norm, if mime.is_empty() { None } else { Some(&mime) })?;
 
-    let mut cache = ARTWORK_CACHE.lock().await;
-    cache.insert(url.to_string(), payload.clone());
+    ARTWORK_CACHE.lock().await.insert(url, payload.clone());
     Some(payload)
 }
 
@@ -1350,12 +1390,17 @@ async fn fetch_deezer_tracks(
         .collect()
 }
 
-async fn enrich_deezer(meta: &mut AudioMetadata, track_id: &str, album_id: Option<&str>) {
+async fn enrich_deezer(
+    meta: &mut AudioMetadata,
+    track_id: &str,
+    album_id: Option<&str>,
+    bypass_cache: bool,
+) {
     let num_id = track_id.trim_start_matches("deezer-");
     let track_url = format!("https://api.deezer.com/track/{}", num_id);
     let track_key = crate::cache::make_key("deezer", "track-detail", &[num_id]);
     if let Some(detail) =
-        fetch_cached_json::<DeezerTrackDetail>(&HTTP_CLIENT, &track_url, &track_key, false).await
+        fetch_cached_json::<DeezerTrackDetail>(&HTTP_CLIENT, &track_url, &track_key, bypass_cache).await
     {
         if meta.year.is_empty() {
             if let Some(r) = detail.release_date {
@@ -1381,7 +1426,7 @@ async fn enrich_deezer(meta: &mut AudioMetadata, track_id: &str, album_id: Optio
         let alb_url = format!("https://api.deezer.com/album/{}", alb_id);
         let alb_key = crate::cache::make_key("deezer", "album-detail", &[alb_id]);
         if let Some(alb) =
-            fetch_cached_json::<DeezerAlbumDetail>(&HTTP_CLIENT, &alb_url, &alb_key, false).await
+            fetch_cached_json::<DeezerAlbumDetail>(&HTTP_CLIENT, &alb_url, &alb_key, bypass_cache).await
         {
             if meta.year.is_empty() {
                 if let Some(r) = alb.release_date {
@@ -1538,6 +1583,7 @@ pub async fn build_enriched_metadata(
     best: &SearchCandidate,
     all_candidates: &[SearchCandidate],
     fetch_art: bool,
+    bypass_cache: bool,
 ) -> AudioMetadata {
     let mut meta = best.metadata.clone();
 
@@ -1577,7 +1623,7 @@ pub async fn build_enriched_metadata(
     if best.source == "Deezer"
         && (meta.year.is_empty() || meta.genre.is_empty() || meta.bpm.is_empty())
     {
-        enrich_deezer(&mut meta, &best.id, best.release_id.as_deref()).await;
+        enrich_deezer(&mut meta, &best.id, best.release_id.as_deref(), bypass_cache).await;
     }
 
     if fetch_art {
@@ -1742,7 +1788,7 @@ pub async fn lookup_single(
         };
     }
 
-    let enriched = build_enriched_metadata(&best, &deduped, options.fetch_artwork).await;
+    let enriched = build_enriched_metadata(&best, &deduped, options.fetch_artwork, options.bypass_cache).await;
     TrackLookupResult {
         track_id: input.id,
         best_candidate: Some(best),
@@ -1827,7 +1873,7 @@ pub async fn lookup_fingerprint(
                     error_message: None,
                 };
             }
-            let enriched = build_enriched_metadata(&best, &deduped, options.fetch_artwork).await;
+            let enriched = build_enriched_metadata(&best, &deduped, options.fetch_artwork, options.bypass_cache).await;
             TrackLookupResult {
                 track_id: input.id,
                 best_candidate: Some(best),
@@ -2257,7 +2303,7 @@ pub async fn apply_album_consensus(
                 && promoted.source == "Deezer"
                 && (meta.year.is_empty() || meta.genre.is_empty() || meta.bpm.is_empty())
             {
-                enrich_deezer(&mut meta, &promoted.id, promoted.release_id.as_deref()).await;
+                enrich_deezer(&mut meta, &promoted.id, promoted.release_id.as_deref(), options.bypass_cache).await;
             }
 
             if !consensus_display_album.is_empty()
@@ -3250,5 +3296,28 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn artwork_cache_drops_least_recently_used_covers_over_the_limit() {
+        let art = |size: usize| ArtworkPayload {
+            data_url: "x".repeat(size),
+            mime_type: "image/jpeg".into(),
+            width: 1,
+            height: 1,
+            byte_size: size,
+            content_hash: String::new(),
+        };
+        let mut cache = ArtworkCache::new(100);
+        cache.insert("a", art(40));
+        cache.insert("b", art(40));
+        assert!(cache.get("a").is_some());
+        cache.insert("c", art(40));
+        assert!(cache.get("b").is_none(), "b was used least recently");
+        assert!(cache.get("a").is_some() && cache.get("c").is_some());
+        cache.insert("a", art(50));
+        assert_eq!(cache.bytes, 90, "replacing a cover must not count it twice");
+        cache.insert("huge", art(500));
+        assert!(cache.bytes <= 100);
     }
 }

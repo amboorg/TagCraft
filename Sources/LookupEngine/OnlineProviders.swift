@@ -1,5 +1,13 @@
 import Foundation
 
+/// MusicBrainz and Discogs ask for a real name, version and address
+public enum AppUserAgent {
+    public static let value: String = {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        return "TagCraft/\(version) (+https://github.com/amboorg/TagCraft)"
+    }()
+}
+
 public actor ArtworkImageCache {
     public static let shared = ArtworkImageCache()
 
@@ -35,7 +43,7 @@ public actor ArtworkImageCache {
 
         let task = Task<ArtworkData?, Never> {
             var req = URLRequest(url: url)
-            req.setValue("TagCraft/1.0", forHTTPHeaderField: "User-Agent")
+            req.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
             guard let (data, resp) = try? await session.data(for: req),
                   let http = resp as? HTTPURLResponse,
                   (200...299).contains(http.statusCode),
@@ -434,7 +442,7 @@ public enum OnlineProviders {
                 guard let url = comps?.url else { return nil }
 
                 var req = URLRequest(url: url)
-                req.setValue("TagCraft/1.4.1 (+https://github.com/amboorg/TagCraft)", forHTTPHeaderField: "User-Agent")
+                req.setValue(AppUserAgent.value, forHTTPHeaderField: "User-Agent")
 
                 guard let (fetched, http) = try await fetchDataWithRetry(for: req) else { return nil }
                 return (fetched, http.statusCode)

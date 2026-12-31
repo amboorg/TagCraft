@@ -22,7 +22,7 @@ interface WaveformPlayerBarProps {
   track: PlayerBarTrack | null;
   isCurrentLoaded: boolean;
   isPlaying: boolean;
-  currentTime: number;
+  audioRef: React.RefObject<HTMLAudioElement | null>;
   duration: number;
   volume: number;
   isMuted: boolean;
@@ -45,7 +45,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
   track,
   isCurrentLoaded,
   isPlaying,
-  currentTime,
+  audioRef,
   duration,
   volume,
   isMuted,
@@ -77,6 +77,27 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
   const totalDuration = track
     ? Math.max(0, isCurrentLoaded && duration > 0 ? duration : track.duration)
     : 0;
+  // The position changes 60 times a second, so it lives here and not in the root component
+  const [currentTime, setCurrentTime] = useState(0);
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    const update = () => setCurrentTime(el.currentTime);
+    const events = ["timeupdate", "seeked", "loadedmetadata", "emptied", "ended"];
+    events.forEach((name) => el.addEventListener(name, update));
+    return () => events.forEach((name) => el.removeEventListener(name, update));
+  }, [audioRef]);
+  useEffect(() => {
+    if (!isPlaying) return;
+    let frame = 0;
+    const tick = () => {
+      if (audioRef.current) setCurrentTime(audioRef.current.currentTime);
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [isPlaying, audioRef]);
+
   const playbackTime = isCurrentLoaded ? currentTime : 0;
   const displayedTime = dragRatio !== null ? dragRatio * totalDuration : playbackTime;
   const progress = totalDuration > 0 ? Math.min(1, Math.max(0, displayedTime / totalDuration)) : 0;
@@ -295,7 +316,7 @@ export const WaveformPlayerBar: React.FC<WaveformPlayerBarProps> = ({
               type="button"
               className="transport-btn"
               onClick={onPrevious}
-              disabled={!canPrevious}
+              disabled={!canPrevious && playbackTime <= 1.5}
               title="Previous Track"
             >
               <SkipBack size={14} fill="currentColor" />

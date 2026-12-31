@@ -71,10 +71,64 @@ pub struct Id3v1Data {
     pub genre: String,
 }
 
-fn decode_v1_field(bytes: &[u8]) -> String {
-    let text = match std::str::from_utf8(bytes) {
+/// Windows-1251 characters 0x80..0xC0; the Cyrillic alphabet follows from 0xC0 on
+const WINDOWS_1251: [char; 64] = [
+    '\u{0402}', '\u{0403}', '\u{201A}', '\u{0453}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{20AC}', '\u{2030}', '\u{0409}', '\u{2039}', '\u{040A}', '\u{040C}', '\u{040B}', '\u{040F}',
+    '\u{0452}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{FFFD}', '\u{2122}', '\u{0459}', '\u{203A}', '\u{045A}', '\u{045C}', '\u{045B}', '\u{045F}',
+    '\u{00A0}', '\u{040E}', '\u{045E}', '\u{0408}', '\u{00A4}', '\u{0490}', '\u{00A6}', '\u{00A7}',
+    '\u{0401}', '\u{00A9}', '\u{0404}', '\u{00AB}', '\u{00AC}', '\u{00AD}', '\u{00AE}', '\u{0407}',
+    '\u{00B0}', '\u{00B1}', '\u{0406}', '\u{0456}', '\u{0491}', '\u{00B5}', '\u{00B6}', '\u{00B7}',
+    '\u{0451}', '\u{2116}', '\u{0454}', '\u{00BB}', '\u{0458}', '\u{0405}', '\u{0455}', '\u{0457}',
+];
+
+/// ID3v1 does not say how its text is encoded. Old Russian programs wrote Windows-1251.
+#[derive(Clone, Copy, PartialEq)]
+enum V1Encoding {
+    /// Whole words of letters above ASCII, which no Latin-1 language has
+    Cyrillic,
+    /// Such letters only between ASCII ones, e.g. "Bj\u{f6}rk"
+    Latin,
+    Unknown,
+}
+
+fn detect_v1_encoding(bytes: &[u8]) -> V1Encoding {
+    let is_high = |b: u8| b >= 0xC0 || matches!(b, 0xA8 | 0xAA | 0xAF | 0xB2 | 0xB3 | 0xB8 | 0xBA | 0xBF);
+    let mut result = V1Encoding::Unknown;
+    for word in bytes.split(|&b| !is_high(b) && !b.is_ascii_alphabetic()) {
+        let high = word.iter().filter(|&&b| is_high(b)).count();
+        let longest = word.split(|&b| !is_high(b)).map(<[u8]>::len).max().unwrap_or(0);
+        if longest >= 3 || (high >= 2 && high == word.len()) {
+            return V1Encoding::Cyrillic;
+        }
+        if high > 0 && high < word.len() {
+            result = V1Encoding::Latin;
+        }
+    }
+    result
+}
+
+/// `others` is the rest of the block and decides about text that is too short to tell
+fn decode_v1_field(bytes: &[u8], others: V1Encoding) -> String {
+    let text: String = match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
-        Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
+        // Only the last character is incomplete: UTF-8 cut off at the end of the field
+        Err(e) if e.error_len().is_none() && e.valid_up_to() > 0 && !bytes[..e.valid_up_to()].is_ascii() => {
+            String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()
+        }
+        Err(_) => {
+            let own = detect_v1_encoding(bytes);
+            let encoding = if own == V1Encoding::Unknown { others } else { own };
+            let decode = |b: u8| match b {
+                0x80..=0xBF if encoding == V1Encoding::Cyrillic => WINDOWS_1251[usize::from(b - 0x80)],
+                0xC0.. if encoding == V1Encoding::Cyrillic => {
+                    char::from_u32(0x0410 + u32::from(b - 0xC0)).unwrap_or('\u{FFFD}')
+                }
+                _ => char::from(b),
+            };
+            bytes.iter().map(|&b| decode(b)).collect()
+        }
     };
     text.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string()
 }
@@ -90,6 +144,8 @@ pub fn read_id3v1(file: &mut File) -> Option<Id3v1Data> {
     if tail.len() < 128 || &tail[..3] != b"TAG" {
         return None;
     }
+    let block = detect_v1_encoding(&tail[3..125]);
+    let decode_v1_field = |bytes: &[u8]| decode_v1_field(bytes, block);
     let raw_year = decode_v1_field(&tail[93..97]);
     let year = crate::audio::extract_year(&raw_year);
     let (comment, track_number) = if tail[125] == 0 && tail[126] > 0 {

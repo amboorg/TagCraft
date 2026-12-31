@@ -19045,6 +19045,362 @@
           }
         }
       }
+    },
+    "Added: %lld, could not read: %lld": {
+      "comment": "Toast after an import in which some files could not be read",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added: %1$lld, could not read: %2$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавлено: %1$lld, не удалось прочитать: %2$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Додано: %1$lld, не вдалося прочитати: %2$lld"
+          }
+        },
+        "be": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Дададзена: %1$lld, не ўдалося прачытаць: %2$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hinzugefügt: %1$lld, nicht lesbar: %2$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajoutés : %1$lld, illisibles : %2$lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Añadidas: %1$lld, no se pudieron leer: %2$lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加: %1$lld、読み込み失敗: %2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已添加：%1$lld，无法读取：%2$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เพิ่มแล้ว: %1$lld อ่านไม่ได้: %2$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adicionadas: %1$lld, não foi possível ler: %2$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "추가됨: %1$lld, 읽을 수 없음: %2$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiunti: %1$lld, impossibile leggere: %2$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dodano: %1$lld, nie udało się odczytać: %2$lld"
+          }
+        }
+      }
+    },
+    "Revert all unsaved changes?": {
+      "comment": "Alert title before discarding all unsaved tag edits",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revert all unsaved changes?"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Отменить все несохранённые изменения?"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скасувати всі незбережені зміни?"
+          }
+        },
+        "be": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скасаваць усе незахаваныя змены?"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle ungesicherten Änderungen verwerfen?"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rétablir toutes les modifications non enregistrées ?"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿Revertir todos los cambios sin guardar?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存されていない変更をすべて元に戻しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原所有未保存的更改？"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ย้อนกลับการเปลี่ยนแปลงที่ยังไม่บันทึกทั้งหมดหรือไม่"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reverter todas as alterações não salvas?"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장하지 않은 모든 변경 사항을 되돌리시겠습니까?"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ripristinare tutte le modifiche non salvate?"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cofnąć wszystkie niezapisane zmiany?"
+          }
+        }
+      }
+    },
+    "All unsaved tag changes will be lost. Tracks: %lld": {
+      "comment": "Alert body before discarding all unsaved tag edits; the number is the count of affected tracks",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All unsaved tag changes will be lost. Tracks: %lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Все несохранённые изменения тегов будут потеряны. Треков: %lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Усі незбережені зміни тегів буде втрачено. Треків: %lld"
+          }
+        },
+        "be": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Усе незахаваныя змены тэгаў будуць страчаны. Трэкаў: %lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle ungesicherten Tag-Änderungen gehen verloren. Titel: %lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toutes les modifications de tags non enregistrées seront perdues. Pistes : %lld"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se perderán todos los cambios de etiquetas sin guardar. Pistas: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存されていないタグの変更はすべて失われます。トラック数: %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有未保存的标签更改都将丢失。曲目数：%lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "การเปลี่ยนแปลงแท็กที่ยังไม่บันทึกทั้งหมดจะหายไป จำนวนแทร็ก: %lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Todas as alterações de tags não salvas serão perdidas. Faixas: %lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "저장하지 않은 모든 태그 변경 사항이 사라집니다. 트랙: %lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tutte le modifiche ai tag non salvate andranno perse. Tracce: %lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wszystkie niezapisane zmiany tagów zostaną utracone. Utwory: %lld"
+          }
+        }
+      }
+    },
+    "Updated %lld tracks. %lld changed after the preview, so some fields were left as they are": {
+      "comment": "Toast after staging find and replace when some tracks changed after the preview",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Updated %1$lld tracks. %2$lld changed after the preview, so some fields were left as they are"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновлено треков: %1$lld. Изменились после предпросмотра: %2$lld, часть их полей оставлена без изменений"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновлено треків: %1$lld. Змінилися після перегляду: %2$lld, частину їхніх полів залишено без змін"
+          }
+        },
+        "be": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Абноўлена трэкаў: %1$lld. Змяніліся пасля перадпрагляду: %2$lld, частка іх палёў пакінута без змен"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisierte Titel: %1$lld. Nach der Vorschau geändert: %2$lld, einige ihrer Felder blieben unverändert"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pistes mises à jour : %1$lld. Modifiées après l’aperçu : %2$lld, certains de leurs champs sont restés inchangés"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pistas actualizadas: %1$lld. Cambiaron después de la vista previa: %2$lld; algunos de sus campos se dejaron como estaban"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新したトラック: %1$lld。プレビュー後に変更されたトラック: %2$lld（一部のフィールドはそのままです）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已更新曲目：%1$lld。预览后有变动的曲目：%2$lld，其部分字段保持不变"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเดตแล้ว %1$lld แทร็ก มี %2$lld แทร็กที่เปลี่ยนไปหลังแสดงตัวอย่าง จึงคงบางฟิลด์ไว้ตามเดิม"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faixas atualizadas: %1$lld. Alteradas após a prévia: %2$lld; alguns campos delas foram mantidos como estavam"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "업데이트된 트랙: %1$lld. 미리보기 후 변경된 트랙: %2$lld, 일부 필드는 그대로 두었습니다"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tracce aggiornate: %1$lld. Modificate dopo l’anteprima: %2$lld, alcuni loro campi sono rimasti invariati"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaktualizowane utwory: %1$lld. Zmienione po podglądzie: %2$lld, część ich pól pozostawiono bez zmian"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

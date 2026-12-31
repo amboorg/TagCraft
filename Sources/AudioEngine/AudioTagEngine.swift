@@ -23,16 +23,43 @@ public enum AtomicFileWriter {
     public static func write(_ data: Data, to destinationURL: URL) throws {
         let fm = FileManager.default
         let dir = destinationURL.deletingLastPathComponent()
-        let tempName = ".\(destinationURL.lastPathComponent).tagcraft-\(UUID().uuidString.prefix(8)).tmp"
-        let tempURL = dir.appendingPathComponent(tempName)
+        let tempURL = dir.appendingPathComponent(".tagcraft-\(UUID().uuidString).tmp")
 
         do {
             try data.write(to: tempURL, options: .withoutOverwriting)
+            // Otherwise a power loss right after the replacement could leave an empty file
+            try syncToDisk(tempURL)
             _ = try fm.replaceItemAt(destinationURL, withItemAt: tempURL)
         } catch {
             try? fm.removeItem(at: tempURL)
             throw AudioTagError.writeFailed(error.localizedDescription)
         }
+    }
+
+    public static func syncToDisk(_ url: URL) throws {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        // Network and FAT volumes may not support F_FULLFSYNC
+        if fcntl(fd, F_FULLFSYNC) != 0 && fsync(fd) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    /// Removes a temporary file left behind by a crash or power loss. Fresh ones may belong to a running save.
+    public static func removeStaleTempFile(at url: URL, now: Date = Date()) {
+        // ".tagcraft-<uuid>.tmp"; versions up to 1.4.1 used ".<file>.tagcraft-<8 digits>.tmp"
+        let name = url.lastPathComponent
+        guard name.hasPrefix("."), name.hasSuffix(".tmp"),
+              let marker = name.range(of: ".tagcraft-", options: .backwards)
+        else { return }
+        let id = name[marker.upperBound...].dropLast(".tmp".count)
+        guard id.count == 8 || id.count == 36, id.allSatisfy({ $0.isHexDigit || $0 == "-" }),
+              let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+              values.isRegularFile == true, let modified = values.contentModificationDate,
+              now.timeIntervalSince(modified) > 24 * 3600
+        else { return }
+        try? FileManager.default.removeItem(at: url)
     }
 }
 

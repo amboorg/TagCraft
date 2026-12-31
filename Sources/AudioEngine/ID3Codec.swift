@@ -717,14 +717,65 @@ public enum ID3Codec {
         return data.subdata(in: 0..<end)
     }
 
+    /// ID3v1 does not say how its text is encoded. Old Russian programs wrote Windows-1251.
+    private enum V1Encoding {
+        /// Whole words of letters above ASCII, which no Latin-1 language has
+        case cyrillic
+        /// Such letters only between ASCII ones, e.g. "Björk"
+        case latin
+        case unknown
+    }
+
+    private static func detectV1Encoding(_ data: Data) -> V1Encoding {
+        func isHigh(_ b: UInt8) -> Bool {
+            b >= 0xC0 || [0xA8, 0xAA, 0xAF, 0xB2, 0xB3, 0xB8, 0xBA, 0xBF].contains(b)
+        }
+        func isASCIILetter(_ b: UInt8) -> Bool {
+            (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b)
+        }
+        var result = V1Encoding.unknown
+        for word in data.split(whereSeparator: { !isHigh($0) && !isASCIILetter($0) }) {
+            let high = word.filter(isHigh).count
+            let longest = word.split(whereSeparator: { !isHigh($0) }).map(\.count).max() ?? 0
+            if longest >= 3 || (high >= 2 && high == word.count) { return .cyrillic }
+            if high > 0 && high < word.count { result = .latin }
+        }
+        return result
+    }
+
+    /// `others` is the rest of the block and decides about text that is too short to tell
+    private static func decodeV1Text(_ data: Data, others: V1Encoding) -> String {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        // Only the last character is incomplete: UTF-8 cut off at the end of the field
+        for cut in 1...3 where data.count > cut {
+            let lead = data[data.index(data.endIndex, offsetBy: -cut)]
+            guard lead >= 0xC2 else {
+                if lead >= 0x80 && lead < 0xC0 { continue }
+                break
+            }
+            let length = lead >= 0xF0 ? 4 : (lead >= 0xE0 ? 3 : 2)
+            if cut < length, let text = String(data: data.dropLast(cut), encoding: .utf8),
+               text.contains(where: { !$0.isASCII }) {
+                return text
+            }
+            break
+        }
+        let own = detectV1Encoding(data)
+        if (own == .unknown ? others : own) == .cyrillic,
+           let text = String(data: data, encoding: .windowsCP1251) {
+            return text
+        }
+        return String(data: data, encoding: .isoLatin1) ?? ""
+    }
+
     private static func parseID3v1(from data: Data) -> AudioMetadata? {
         guard data.count >= 128 else { return nil }
         let tail = data.subdata(in: (data.count - 128)..<data.count)
         guard tail[0] == 0x54, tail[1] == 0x41, tail[2] == 0x47 else { return nil } // "TAG"
 
+        let block = detectV1Encoding(tail.subdata(in: 3..<125))
         func field(_ range: Range<Int>) -> String {
-            let sub = tail.subdata(in: range)
-            let s = String(data: sub, encoding: .utf8) ?? String(data: sub, encoding: .isoLatin1) ?? ""
+            let s = decodeV1Text(tail.subdata(in: range), others: block)
             return s.trimmingCharacters(in: CharacterSet(charactersIn: "\0").union(.whitespacesAndNewlines))
         }
 

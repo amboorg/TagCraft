@@ -3,6 +3,14 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 const CANONICAL_BUCKETS = 320;
 const MAX_CACHE_ENTRIES = 160;
 
+/** The browser decodes a file only as a whole: 20 minutes of stereo already take about 450 MB */
+export const MAX_WAVEFORM_SECONDS = 20 * 60;
+export const MAX_WAVEFORM_BYTES = 300 * 1024 * 1024;
+
+export function canDecodeWaveform(fileSizeBytes: number, duration: number): boolean {
+  return duration > 0 && duration <= MAX_WAVEFORM_SECONDS && fileSizeBytes <= MAX_WAVEFORM_BYTES;
+}
+
 const peakCache = new Map<string, Float32Array>();
 const inFlight = new Map<string, Promise<Float32Array | null>>();
 
@@ -50,6 +58,9 @@ export function loadWaveformPeaks(
   fileSizeBytes: number,
   duration: number
 ): Promise<Float32Array | null> {
+  // Without peaks the bar shows a plain placeholder that can still be used for seeking
+  if (!canDecodeWaveform(fileSizeBytes, duration)) return Promise.resolve(null);
+
   const key = waveformCacheKey(path, fileSizeBytes, duration);
   const cached = getCachedWaveform(key);
   if (cached) return Promise.resolve(cached);

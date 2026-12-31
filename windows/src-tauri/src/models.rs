@@ -59,6 +59,21 @@ pub struct LoadedTrack {
     pub metadata: AudioMetadata,
 }
 
+/// One portion of an import: every requested path is in one of the two lists
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedTracks {
+    pub tracks: Vec<LoadedTrack>,
+    pub failed: Vec<LoadFailure>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadFailure {
+    pub path: String,
+    pub error: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchCandidate {

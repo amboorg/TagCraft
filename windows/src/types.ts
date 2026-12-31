@@ -260,6 +260,12 @@ export type TrackStatus =
   | { kind: "notFound" }
   | { kind: "error"; message: string };
 
+/** One portion of an import: every requested path is in one of the two lists */
+export interface LoadedTracks {
+  tracks: LoadedTrack[];
+  failed: { path: string; error: string }[];
+}
+
 export interface TrackState {
   id: string;
   path: string;
@@ -275,6 +281,8 @@ export interface TrackState {
   selectedCandidateId: string | null;
   lastSavedAt: number | null;
   saveError: string | null;
+  /** Newest search or candidate choice for this track; answers of older ones are ignored */
+  lookupRun?: string | null;
   lookupSnapshot?: {
     initial: AudioMetadata;
     lastApplied: AudioMetadata;

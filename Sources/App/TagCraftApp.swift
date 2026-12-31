@@ -5,6 +5,16 @@ import SwiftUI
 final class TagCraftAppDelegate: NSObject, NSApplicationDelegate {
     weak var store: AppStore?
 
+    func applicationWillTerminate(_ notification: Notification) {
+        // The index is written only every few changes, so the last ones would be lost
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await LookupCache.shared.flushIndex()
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 2)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store else { return .terminateNow }
         switch store.evaluateCloseGuard() {
@@ -155,7 +165,6 @@ struct TagCraftApp: App {
                 Button(String(localized: "Remove Selected from List", comment: "Menu item to remove selected tracks from the working list")) {
                     store.removeSelectedFromList()
                 }
-                .keyboardShortcut(.delete, modifiers: [.command])
                 .disabled(store.selectedIDs.isEmpty)
             }
 
@@ -211,9 +220,8 @@ struct TagCraftApp: App {
                 Divider()
 
                 Button(String(localized: "Revert Unsaved Changes", comment: "Menu item to discard unsaved tag edits")) {
-                    store.revertTracks()
+                    store.requestRevertAllTracks()
                 }
-                .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(store.modifiedCount == 0)
             }
         }

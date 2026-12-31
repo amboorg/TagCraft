@@ -23,6 +23,7 @@ use lofty::tag::{Accessor, TagExt};
 use uuid::Uuid;
 
 use crate::audio::{decode_data_url, extract_year, normalize_image_for_embedding};
+use crate::file_ops;
 use crate::id3_raw::{self, Container, RawPicture, RawTag};
 use crate::models::{AudioMetadata, TagField};
 
@@ -47,6 +48,9 @@ const ALL_FIELDS: &[TagField] = &[
     TagField::CatalogNumber,
     TagField::Artwork,
 ];
+
+/// `ALL_FIELDS` without the cover, which is the last one
+const TEXT_FIELDS: &[TagField] = ALL_FIELDS.split_at(ALL_FIELDS.len() - 1).0;
 
 /// Deletes the temporary copy unless it has been renamed over the original
 struct TempCopy(PathBuf);
@@ -112,7 +116,7 @@ pub fn save(path: &Path, meta: &AudioMetadata, modified: &[TagField]) -> Result<
         return Err("Audio changed while writing tags, file left unchanged".into());
     }
 
-    fs::rename(&temp.0, &path).map_err(|e| format!("Failed to replace the original file: {e}"))
+    file_ops::rename(&temp.0, &path).map_err(|e| format!("Failed to replace the original file: {e}"))
 }
 
 fn read_properties(path: &Path, file_type: FileType) -> Result<FileProperties, String> {
@@ -570,7 +574,8 @@ impl<'a> Edits<'a> {
             _ if !fields.contains(&TagField::Year) => None,
             _ => return Err(format!("\"{year_text}\" is not a valid year")),
         };
-        let picture = match &meta.artwork {
+        // The UI sends the cover only when it was changed
+        let picture = match meta.artwork.as_ref().filter(|_| fields.contains(&TagField::Artwork)) {
             None => None,
             Some(art) => {
                 let bytes = decode_data_url(&art.data_url).ok_or("Cover art is damaged")?;
@@ -583,10 +588,12 @@ impl<'a> Edits<'a> {
         Ok(Self { meta, fields, year, picture })
     }
 
+    /// All fields for a new tag. The cover is written only if it was changed: a request without
+    /// a cover does not mean that the cover was removed.
     fn or_all_if(&self, all: bool) -> Self {
         let mut edits = self.clone();
         if all {
-            edits.fields = ALL_FIELDS;
+            edits.fields = if self.changed(TagField::Artwork) { ALL_FIELDS } else { TEXT_FIELDS };
         }
         edits
     }
@@ -1740,5 +1747,101 @@ mod tests {
         assert_eq!(reloaded.comment, "V1 Comment");
         assert_eq!(reloaded.track_number, "5");
         assert_eq!(reloaded.genre, "Rock");
+    }
+
+    fn v1_block(title: &[u8], artist: &[u8], album: &[u8]) -> Vec<u8> {
+        let mut block = b"TAG".to_vec();
+        for text in [title, artist, album] {
+            let mut field = text.to_vec();
+            field.resize(30, 0);
+            block.extend(field);
+        }
+        block.resize(127, 0);
+        block.push(17);
+        block
+    }
+
+    #[test]
+    fn id3v1_in_windows_1251_is_shown_and_migrated_as_cyrillic() {
+        let audio = mpeg_audio();
+        let cases: [(&[u8], &str); 5] = [
+            (b"\xCF\xE5\xF1\xED\xFF", "\u{41f}\u{435}\u{441}\u{43d}\u{44f}"), // a whole Russian word
+            (b"\xCC\xE0\xEAS\xE8\xEC", "\u{41c}\u{430}\u{43a}S\u{438}\u{43c}"), // Latin S inside
+            (b"\xDF", "\u{42f}"),              // too short, the other fields decide
+            (b"Bj\xF6rk", "Bj\u{f6}rk"),       // Latin-1 stays Latin-1 next to Russian text
+            (b"Gr\xFC\xDFe", "Gr\u{fc}\u{df}e"),
+        ];
+        for (raw, expected) in cases {
+            let block = v1_block(raw, b"\xC3\xF0\xF3\xEF\xEF\xE0", b"Album");
+            let file = TestFile::new("mp3", &[audio.as_slice(), &block].concat());
+            let shown = crate::audio::load_track(&file.0).unwrap().metadata;
+            assert_eq!(shown.title, expected);
+            assert_eq!(shown.artist, "\u{413}\u{440}\u{443}\u{43f}\u{43f}\u{430}");
+
+            let edited = AudioMetadata { album: "New".into(), ..shown };
+            save(&file.0, &edited, &[TagField::Album]).unwrap();
+            let after = crate::audio::load_track(&file.0).unwrap().metadata;
+            assert_eq!((after.title.as_str(), after.album.as_str()), (expected, "New"));
+            assert!(fs::read(&file.0).unwrap().ends_with(&[audio.as_slice(), &block].concat()));
+        }
+        // Without any Russian word a lone letter stays Latin-1, and cut-off UTF-8 loses only its end
+        let cut_off = ["\u{41f}".repeat(14).as_bytes(), b" \xD0"].concat();
+        let block = v1_block(b"\xDF", b"Artist", &cut_off);
+        let file = TestFile::new("mp3", &[audio.as_slice(), &block].concat());
+        let shown = crate::audio::load_track(&file.0).unwrap().metadata;
+        assert_eq!((shown.title.as_str(), shown.album.as_str()), ("\u{df}", "\u{41f}".repeat(14).as_str()));
+    }
+
+    #[test]
+    fn genre_with_number_and_text_shows_the_text() {
+        let file = TestFile::new(
+            "mp3",
+            &[tag_v23(&frame(b"TCON", 0, b"\0(4)Eurodisco")), mpeg_audio()].concat(),
+        );
+        assert_eq!(crate::audio::load_track(&file.0).unwrap().metadata.genre, "Eurodisco");
+    }
+
+    fn png(width: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(width, 1).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    /// STREAMINFO and a cover, but no comment block
+    fn flac_without_comments(picture: &[u8]) -> Vec<u8> {
+        let (file, _, _) = flac_file(&[], &[]);
+        let audio = file.windows(2).position(|w| w[0] == 0xFF && w[1] & 0xFC == 0xF8).unwrap();
+        // "fLaC", then the header (4) and the body (34) of STREAMINFO
+        [&file[..42], &flac_block(6, picture, true), &file[audio..]].concat()
+    }
+
+    #[test]
+    fn save_without_a_sent_cover_keeps_the_cover_in_the_file() {
+        // The UI leaves the cover out unless it was changed, also when the file has no tag yet
+        let apic = [&b"\0image/png\0\x03\0"[..], &png(3)].concat();
+        let mp3 = [tag_v23(&frame(b"APIC", 0, &apic)), mpeg_audio()].concat();
+
+        let mut picture = 3u32.to_be_bytes().to_vec();
+        picture.extend(9u32.to_be_bytes());
+        picture.extend(b"image/png");
+        picture.extend([0u8; 20]);
+        picture.extend((png(3).len() as u32).to_be_bytes());
+        picture.extend(png(3));
+
+        for (extension, bytes) in [("mp3", mp3), ("flac", flac_without_comments(&picture))] {
+            let file = TestFile::new(extension, &bytes);
+            let mut meta = crate::audio::load_track(&file.0).unwrap().metadata;
+            let cover = meta.artwork.take().expect("cover is shown before saving");
+            assert_eq!((cover.width, cover.height), (3, 1));
+            meta.album = "New".into();
+            save(&file.0, &meta, &[TagField::Album]).unwrap();
+            let after = crate::audio::load_track(&file.0).unwrap().metadata;
+            assert_eq!(after.album, "New");
+            assert_eq!(after.title, meta.title);
+            assert_eq!(after.artwork.as_ref().unwrap().content_hash, cover.content_hash);
+
+            save(&file.0, &AudioMetadata { artwork: None, ..after.clone() }, &[TagField::Artwork]).unwrap();
+            assert!(crate::audio::load_track(&file.0).unwrap().metadata.artwork.is_none());
+        }
     }
 }

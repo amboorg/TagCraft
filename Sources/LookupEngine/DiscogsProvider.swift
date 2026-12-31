@@ -91,7 +91,7 @@ public actor DiscogsRateLimiter {
 }
 
 public enum DiscogsProvider {
-    public static let userAgent = "TagCraft/1.1.0 (+https://github.com/amboorg/TagCraft)"
+    public static let userAgent = AppUserAgent.value
 
     private static let session: URLSession = {
         let config = URLSessionConfiguration.default

@@ -21,14 +21,14 @@ xattr -dr com.apple.quarantine /Applications/TagCraft.app
 ```
 
 #### Manual Download
-1. Download `TagCraft-1.4.3-macOS.zip` (Universal `x86_64 arm64`) and extract it.
+1. Download `TagCraft-1.5.0-macOS.zip` (Universal `x86_64 arm64`) and extract it.
 2. Drag `TagCraft.app` into **Applications**.
 3. On first launch (since the build is locally signed without a paid Apple Developer ID): right-click `TagCraft.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagCraft.app` in Terminal).
 
 ### Windows 10 / 11 (x64)
 
 #### Installer
-1. Download the `TagCraft_1.4.3_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
+1. Download the `TagCraft_1.5.0_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
 2. Run the installer — no administrator privileges required.
 3. On first launch, Windows SmartScreen may show a warning (build without a paid EV certificate) — click **More info → Run anyway**.
 
@@ -70,6 +70,10 @@ The portable version needs the Microsoft Edge WebView2 Runtime. Windows 11 alrea
   - **Export Tracklist (`⌘⇧E` / `Ctrl+Shift+E`):** export selected or all tracks to `CSV` (RFC 4180), `M3U8` (`#EXTINF`), or `TXT` with live preview and clipboard copy.
   - **Clean junk & auto-number (`1…N`)**, plus **Rename files from tags** with preview.
   - **Waveform Audition Bar** (`Space` to play/pause) with cached interactive scrubbing, hover time indicator, `total`/`-remaining` toggle, and volume/mute persistence.
+- **Lyrics & import (`v1.5.0`)**:
+  - **Lyrics (`⌘⇧L` / `Ctrl+Shift+L`):** synced (LRC) and plain lyrics, saved into tags (`USLT`, `LYRICS`, `©lyr`) or as `.lrc` files next to the tracks.
+  - **Sources:** your own LRCLIB-compatible server, [LRCLIB](https://lrclib.net), [Karalyr](https://www.karalyr.com) (off by default) and Lyrics.ovh (plain text only). A search sends the artist, title, album and duration of a track to the selected services.
+  - **Import from URL (`⌘⇧U` / `Ctrl+Shift+U`):** tags, track list and cover art of a Bandcamp album or track, applied to the unsaved changes.
 - **Personalization & Localization**:
   - **Light & Dark Mode** plus a **custom accent color picker** (`v1.1.1`) with 7 presets (`Blue`, `Indigo`, `Purple`, `Pink`, `Orange`, `Green`, `Teal`).
   - **14 interface languages:** English, Русский, Українська, Беларуская, Deutsch, Français, Español, Italiano, Português (BR), Polski, 日本語, 한국어, 简体中文, ไทย.

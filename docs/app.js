@@ -46,7 +46,7 @@
       'features.nativeTitle': 'macOS & Windows — 14 languages, custom accents, zero telemetry',
       'features.nativeDesc': 'SwiftUI (macOS 14+, Keychain token storage) and Tauri + Rust (Windows 10/11 installer & portable .zip). Light/Dark Mode, 7 accent presets + custom color picker, 14 UI languages, built-in Update Checker, and no accounts or analytics.',
       'changelog.title': "What's new in recent releases",
-      'changelog.subtitle': 'Highlights from v1.2.0 through v1.4.3 across macOS and Windows.',
+      'changelog.subtitle': 'Highlights from v1.2.0 through v1.5.0 across macOS and Windows.',
       'changelog.v141Title': 'Scalable 20k release cache',
       'changelog.v141Desc': 'Limits raised to 20,000 entries / 500 MB (14-day TTL), 256-way sharded directory layout, compact _index.v1, and O(log N) LRU pruning (~8–10 ms on 20k entries).',
       'changelog.v140Title': 'Batch power-user tools',
@@ -81,7 +81,9 @@
       'footer.issues': 'Issues',
       'footer.repo': 'Repository',
       'changelog.v143Title': 'Translated batch tools on macOS',
-      'changelog.v143Desc': 'The batch tool windows on macOS are now translated into all app languages, and every file is imported when several are opened at once.'
+      'changelog.v143Desc': 'The batch tool windows on macOS are now translated into all app languages, and every file is imported when several are opened at once.',
+      'changelog.v150Title': 'Lyrics and Bandcamp import',
+      'changelog.v150Desc': 'Find synced and plain lyrics from several sources, save them into tags or .lrc files, and import tags and cover art from a Bandcamp link.'
     },
     ru: {
       'nav.features': 'Возможности',
@@ -125,7 +127,7 @@
       'features.nativeTitle': 'macOS и Windows — 14 языков, свои акценты, без телеметрии',
       'features.nativeDesc': 'SwiftUI (macOS 14+, хранение токенов в Keychain) и Tauri + Rust (Windows 10/11 инсталлятор и portable .zip). Light/Dark Mode, 7 пресетов + свой цвет акцента, 14 языков, Update Checker, без аккаунтов и аналитики.',
       'changelog.title': 'Что нового в последних релизах',
-      'changelog.subtitle': 'Главные изменения с v1.2.0 по v1.4.3 для macOS и Windows.',
+      'changelog.subtitle': 'Главные изменения с v1.2.0 по v1.5.0 для macOS и Windows.',
       'changelog.v141Title': 'Масштабируемый кэш на 20k релизов',
       'changelog.v141Desc': 'Лимиты подняты до 20 000 записей / 500 МБ (TTL 14 дней), 256-шардовая структура, компактный индекс _index.v1 и очистка LRU за ~8–10 мс.',
       'changelog.v140Title': 'Пакетные инструменты для медиатеки',
@@ -160,7 +162,9 @@
       'footer.issues': 'Сообщить о проблеме',
       'footer.repo': 'Репозиторий',
       'changelog.v143Title': 'Переведённые пакетные инструменты на macOS',
-      'changelog.v143Desc': 'Окна пакетных инструментов на macOS переведены на все языки приложения, а при открытии нескольких файлов разом добавляются все.'
+      'changelog.v143Desc': 'Окна пакетных инструментов на macOS переведены на все языки приложения, а при открытии нескольких файлов разом добавляются все.',
+      'changelog.v150Title': 'Тексты песен и импорт из Bandcamp',
+      'changelog.v150Desc': 'Синхронизированные и обычные тексты из нескольких источников с записью в теги или файлы .lrc, а также импорт тегов и обложки по ссылке Bandcamp.'
     },
     uk: {
       'nav.features': 'Можливості',
@@ -221,7 +225,7 @@
       'showcase.capOrganize': 'Переміщення або копіювання треків у теки за шаблоном: перегляд конфліктів, очищення шляхів і видалення порожніх тек.',
       'showcase.capExport': 'Експорт вибраних або всіх треків у CSV (RFC 4180), M3U8 (#EXTINF) чи TXT з переглядом і копіюванням у буфер.',
       'changelog.title': 'Що нового в останніх версіях',
-      'changelog.subtitle': 'Головне з v1.2.0 до v1.4.3 для macOS і Windows.',
+      'changelog.subtitle': 'Головне з v1.2.0 до v1.5.0 для macOS і Windows.',
       'changelog.v141Title': 'Масштабований кеш на 20 тисяч релізів',
       'changelog.v141Desc': 'Ліміти підняті до 20 000 записів / 500 МБ (TTL 14 днів), 256 шардів, компактний _index.v1 та O(log N) LRU-очищення (~8–10 мс на 20 тис. записів).',
       'changelog.v140Title': 'Пакетні інструменти',
@@ -239,7 +243,9 @@
       'footer.issues': 'Повідомити про проблему',
       'footer.repo': 'Репозиторій',
       'changelog.v143Title': 'Перекладені пакетні інструменти на macOS',
-      'changelog.v143Desc': 'Вікна пакетних інструментів на macOS перекладені всіма мовами застосунку, а під час відкриття кількох файлів додаються всі.'
+      'changelog.v143Desc': 'Вікна пакетних інструментів на macOS перекладені всіма мовами застосунку, а під час відкриття кількох файлів додаються всі.',
+      'changelog.v150Title': 'Тексти пісень та імпорт із Bandcamp',
+      'changelog.v150Desc': 'Синхронізовані й звичайні тексти з кількох джерел із записом у теги або файли .lrc, а також імпорт тегів і обкладинки за посиланням Bandcamp.'
     },
     be: {
       'nav.features': 'Магчымасці',
@@ -300,7 +306,7 @@
       'showcase.capOrganize': 'Перамяшчэнне або капіраванне трэкаў у папкі па шаблоне: прагляд канфліктаў, ачыстка шляхоў і выдаленне пустых папак.',
       'showcase.capExport': 'Экспарт выбраных або ўсіх трэкаў у CSV (RFC 4180), M3U8 (#EXTINF) ці TXT з праглядам і капіраваннем у буфер.',
       'changelog.title': 'Што новага ў апошніх версіях',
-      'changelog.subtitle': 'Галоўнае з v1.2.0 да v1.4.3 для macOS і Windows.',
+      'changelog.subtitle': 'Галоўнае з v1.2.0 да v1.5.0 для macOS і Windows.',
       'changelog.v141Title': 'Маштабаваны кэш на 20 тысяч рэлізаў',
       'changelog.v141Desc': 'Ліміты павышаны да 20 000 запісаў / 500 МБ (TTL 14 дзён), 256 шардаў, кампактны _index.v1 і O(log N) LRU-ачыстка (~8–10 мс на 20 тыс. запісаў).',
       'changelog.v140Title': 'Пакетныя інструменты',
@@ -318,7 +324,9 @@
       'footer.issues': 'Паведаміць пра праблему',
       'footer.repo': 'Рэпазіторый',
       'changelog.v143Title': 'Перакладзеныя пакетныя інструменты на macOS',
-      'changelog.v143Desc': 'Вокны пакетных інструментаў на macOS перакладзены на ўсе мовы праграмы, а пры адкрыцці некалькіх файлаў дадаюцца ўсе.'
+      'changelog.v143Desc': 'Вокны пакетных інструментаў на macOS перакладзены на ўсе мовы праграмы, а пры адкрыцці некалькіх файлаў дадаюцца ўсе.',
+      'changelog.v150Title': 'Тэксты песень і імпарт з Bandcamp',
+      'changelog.v150Desc': 'Сінхранізаваныя і звычайныя тэксты з некалькіх крыніц з запісам у тэгі або файлы .lrc, а таксама імпарт тэгаў і вокладкі па спасылцы Bandcamp.'
     },
     de: {
       'nav.features': 'Funktionen',
@@ -379,7 +387,7 @@
       'showcase.capOrganize': 'Titel in Vorlagenordner bewegen oder kopieren, mit Konfliktvorschau, Pfadbereinigung und Entfernen leerer Ordner.',
       'showcase.capExport': 'Ausgewählte oder alle Titel als CSV (RFC 4180), M3U8 (#EXTINF) oder TXT exportieren, mit Vorschau und Zwischenablage.',
       'changelog.title': 'Neu in den letzten Versionen',
-      'changelog.subtitle': 'Höhepunkte von v1.2.0 bis v1.4.3 für macOS und Windows.',
+      'changelog.subtitle': 'Höhepunkte von v1.2.0 bis v1.5.0 für macOS und Windows.',
       'changelog.v141Title': 'Skalierbarer Cache für 20.000 Veröffentlichungen',
       'changelog.v141Desc': 'Grenzen auf 20.000 Einträge / 500 MB (14 Tage) erhöht, 256 Unterordner, kompakter _index.v1 und O(log N)-LRU-Bereinigung (~8–10 ms bei 20.000 Einträgen).',
       'changelog.v140Title': 'Werkzeuge für Stapelbearbeitung',
@@ -397,7 +405,9 @@
       'footer.issues': 'Probleme melden',
       'footer.repo': 'Quellcode',
       'changelog.v143Title': 'Übersetzte Stapelwerkzeuge auf macOS',
-      'changelog.v143Desc': 'Die Fenster der Stapelwerkzeuge auf macOS sind jetzt in alle App-Sprachen übersetzt, und beim Öffnen mehrerer Dateien werden alle importiert.'
+      'changelog.v143Desc': 'Die Fenster der Stapelwerkzeuge auf macOS sind jetzt in alle App-Sprachen übersetzt, und beim Öffnen mehrerer Dateien werden alle importiert.',
+      'changelog.v150Title': 'Songtexte und Bandcamp-Import',
+      'changelog.v150Desc': 'Synchronisierte und einfache Songtexte aus mehreren Quellen suchen, in Tags oder .lrc-Dateien sichern und Tags samt Cover von einem Bandcamp-Link importieren.'
     },
     fr: {
       'nav.features': 'Fonctionnalités',
@@ -458,7 +468,7 @@
       'showcase.capOrganize': 'Déplacez ou copiez les pistes dans des dossiers selon un modèle, avec aperçu des conflits, nettoyage des chemins et suppression des dossiers vides.',
       'showcase.capExport': 'Exportez la sélection ou toutes les pistes en CSV (RFC 4180), M3U8 (#EXTINF) ou TXT, avec aperçu et copie.',
       'changelog.title': 'Nouveautés des dernières versions',
-      'changelog.subtitle': 'L’essentiel de la v1.2.0 à la v1.4.3 sur macOS et Windows.',
+      'changelog.subtitle': 'L’essentiel de la v1.2.0 à la v1.5.0 sur macOS et Windows.',
       'changelog.v141Title': 'Cache de 20 000 sorties',
       'changelog.v141Desc': 'Limites portées à 20 000 entrées / 500 Mo (14 jours), 256 sous-dossiers, index compact _index.v1 et purge LRU en O(log N) (~8–10 ms pour 20 000 entrées).',
       'changelog.v140Title': 'Outils de traitement par lot',
@@ -476,7 +486,9 @@
       'footer.issues': 'Signaler un problème',
       'footer.repo': 'Dépôt',
       'changelog.v143Title': 'Outils par lot traduits sur macOS',
-      'changelog.v143Desc': 'Les fenêtres des outils par lot sur macOS sont traduites dans toutes les langues de l’app, et tous les fichiers ouverts ensemble sont importés.'
+      'changelog.v143Desc': 'Les fenêtres des outils par lot sur macOS sont traduites dans toutes les langues de l’app, et tous les fichiers ouverts ensemble sont importés.',
+      'changelog.v150Title': 'Paroles et import depuis Bandcamp',
+      'changelog.v150Desc': 'Trouvez des paroles synchronisées ou simples auprès de plusieurs sources, enregistrez-les dans les tags ou des fichiers .lrc, et importez tags et pochette depuis un lien Bandcamp.'
     },
     es: {
       'nav.features': 'Funciones',
@@ -537,7 +549,7 @@
       'showcase.capOrganize': 'Mueve o copia pistas a carpetas según una plantilla, con vista de conflictos, limpieza de rutas y borrado de carpetas vacías.',
       'showcase.capExport': 'Exporta las pistas seleccionadas o todas a CSV (RFC 4180), M3U8 (#EXTINF) o TXT, con vista previa y copia al portapapeles.',
       'changelog.title': 'Novedades de las últimas versiones',
-      'changelog.subtitle': 'Lo más destacado de la v1.2.0 a la v1.4.3 en macOS y Windows.',
+      'changelog.subtitle': 'Lo más destacado de la v1.2.0 a la v1.5.0 en macOS y Windows.',
       'changelog.v141Title': 'Caché para 20 000 lanzamientos',
       'changelog.v141Desc': 'Límites ampliados a 20 000 entradas / 500 MB (14 días), 256 subcarpetas, índice compacto _index.v1 y limpieza LRU O(log N) (~8–10 ms con 20 000 entradas).',
       'changelog.v140Title': 'Herramientas por lotes',
@@ -555,7 +567,9 @@
       'footer.issues': 'Informar de un problema',
       'footer.repo': 'Repositorio',
       'changelog.v143Title': 'Herramientas por lotes traducidas en macOS',
-      'changelog.v143Desc': 'Las ventanas de herramientas por lotes en macOS están traducidas a todos los idiomas de la app, y al abrir varios archivos se importan todos.'
+      'changelog.v143Desc': 'Las ventanas de herramientas por lotes en macOS están traducidas a todos los idiomas de la app, y al abrir varios archivos se importan todos.',
+      'changelog.v150Title': 'Letras e importación desde Bandcamp',
+      'changelog.v150Desc': 'Busca letras sincronizadas y sin sincronizar en varias fuentes, guárdalas en las etiquetas o en archivos .lrc, e importa etiquetas y carátula desde un enlace de Bandcamp.'
     },
     ja: {
       'nav.features': '機能',
@@ -616,7 +630,7 @@
       'showcase.capOrganize': 'テンプレートに沿ってフォルダへ移動／コピー。重複の確認、パスの整形、空フォルダの削除。',
       'showcase.capExport': '選択中または全トラックをCSV（RFC 4180）、M3U8（#EXTINF）、TXTに書き出し。プレビューとコピーに対応。',
       'changelog.title': '最近のバージョンの新機能',
-      'changelog.subtitle': 'macOSとWindowsの v1.2.0 から v1.4.3 までの主な変更。',
+      'changelog.subtitle': 'macOSとWindowsの v1.2.0 から v1.5.0 までの主な変更。',
       'changelog.v141Title': '2万件のリリースキャッシュ',
       'changelog.v141Desc': '上限を20,000件／500 MB（14日間）に拡大。256分割のフォルダ、軽量な _index.v1、O(log N) のLRU整理（2万件で約8〜10ミリ秒）。',
       'changelog.v140Title': '一括編集ツール',
@@ -634,7 +648,9 @@
       'footer.issues': '不具合を報告',
       'footer.repo': 'リポジトリ',
       'changelog.v143Title': 'macOSの一括編集ツールを翻訳',
-      'changelog.v143Desc': 'macOSの一括編集ツールの画面がアプリの全言語に対応し、複数ファイルを同時に開くとすべて読み込まれます。'
+      'changelog.v143Desc': 'macOSの一括編集ツールの画面がアプリの全言語に対応し、複数ファイルを同時に開くとすべて読み込まれます。',
+      'changelog.v150Title': '歌詞と Bandcamp からの読み込み',
+      'changelog.v150Desc': '複数のソースから同期歌詞と通常の歌詞を検索してタグや .lrc ファイルに保存でき、Bandcamp のリンクからタグとアートワークを読み込めます。'
     },
     'zh-Hans': {
       'nav.features': '功能',
@@ -695,7 +711,7 @@
       'showcase.capOrganize': '按模板将曲目移动或拷贝到文件夹，可预览冲突、清理路径并删除空文件夹。',
       'showcase.capExport': '将所选或全部曲目导出为 CSV（RFC 4180）、M3U8（#EXTINF）或 TXT，支持预览和拷贝。',
       'changelog.title': '近期版本更新',
-      'changelog.subtitle': 'macOS 与 Windows 上 v1.2.0 至 v1.4.3 的主要变化。',
+      'changelog.subtitle': 'macOS 与 Windows 上 v1.2.0 至 v1.5.0 的主要变化。',
       'changelog.v141Title': '可容纳 2 万条发行的缓存',
       'changelog.v141Desc': '上限提升至 20,000 条／500 MB（保留 14 天），256 个分片目录，精简的 _index.v1，O(log N) LRU 清理（2 万条约 8–10 毫秒）。',
       'changelog.v140Title': '批量处理工具',
@@ -713,7 +729,9 @@
       'footer.issues': '反馈问题',
       'footer.repo': '代码仓库',
       'changelog.v143Title': 'macOS 批量工具已翻译',
-      'changelog.v143Desc': 'macOS 版批量工具窗口现已支持应用的全部语言；同时打开多个文件时会全部导入。'
+      'changelog.v143Desc': 'macOS 版批量工具窗口现已支持应用的全部语言；同时打开多个文件时会全部导入。',
+      'changelog.v150Title': '歌词与 Bandcamp 导入',
+      'changelog.v150Desc': '从多个来源查找同步歌词和纯文本歌词，保存到标签或 .lrc 文件，并可通过 Bandcamp 链接导入标签和封面。'
     },
     th: {
       'nav.features': 'ฟีเจอร์',
@@ -774,7 +792,7 @@
       'showcase.capOrganize': 'ย้ายหรือคัดลอกเพลงลงโฟลเดอร์ตามแม่แบบ พร้อมตรวจชื่อซ้ำ ปรับพาธ และลบโฟลเดอร์ว่าง',
       'showcase.capExport': 'ส่งออกเพลงที่เลือกหรือทั้งหมดเป็น CSV (RFC 4180), M3U8 (#EXTINF) หรือ TXT พร้อมตัวอย่างและคัดลอก',
       'changelog.title': 'มีอะไรใหม่ในเวอร์ชันล่าสุด',
-      'changelog.subtitle': 'ไฮไลต์จาก v1.2.0 ถึง v1.4.3 บน macOS และ Windows',
+      'changelog.subtitle': 'ไฮไลต์จาก v1.2.0 ถึง v1.5.0 บน macOS และ Windows',
       'changelog.v141Title': 'แคชรองรับ 20,000 อัลบั้ม',
       'changelog.v141Desc': 'เพิ่มขีดจำกัดเป็น 20,000 รายการ / 500 MB (14 วัน) แบ่ง 256 โฟลเดอร์ ดัชนีกะทัดรัด _index.v1 และล้างแบบ LRU O(log N) (~8–10 มิลลิวินาทีที่ 20,000 รายการ)',
       'changelog.v140Title': 'เครื่องมือจัดการหลายเพลง',
@@ -792,7 +810,9 @@
       'footer.issues': 'แจ้งปัญหา',
       'footer.repo': 'คลังโค้ด',
       'changelog.v143Title': 'แปลเครื่องมือหลายเพลงบน macOS แล้ว',
-      'changelog.v143Desc': 'หน้าต่างเครื่องมือจัดการหลายเพลงบน macOS แปลครบทุกภาษาของแอปแล้ว และเมื่อเปิดหลายไฟล์พร้อมกันจะนำเข้าครบทุกไฟล์'
+      'changelog.v143Desc': 'หน้าต่างเครื่องมือจัดการหลายเพลงบน macOS แปลครบทุกภาษาของแอปแล้ว และเมื่อเปิดหลายไฟล์พร้อมกันจะนำเข้าครบทุกไฟล์',
+      'changelog.v150Title': 'เนื้อเพลงและการนำเข้าจาก Bandcamp',
+      'changelog.v150Desc': 'ค้นหาเนื้อเพลงแบบซิงค์และแบบธรรมดาจากหลายแหล่ง บันทึกลงในแท็กหรือไฟล์ .lrc และนำเข้าแท็กพร้อมภาพปกจากลิงก์ Bandcamp'
     },
     'pt-BR': {
       'nav.features': 'Recursos',
@@ -853,7 +873,7 @@
       'showcase.capOrganize': 'Mova ou copie faixas para pastas por modelo, com prévia de conflitos, limpeza de caminhos e remoção de pastas vazias.',
       'showcase.capExport': 'Exporte as faixas selecionadas ou todas em CSV (RFC 4180), M3U8 (#EXTINF) ou TXT, com prévia e cópia.',
       'changelog.title': 'Novidades das versões recentes',
-      'changelog.subtitle': 'Destaques da v1.2.0 à v1.4.3 no macOS e no Windows.',
+      'changelog.subtitle': 'Destaques da v1.2.0 à v1.5.0 no macOS e no Windows.',
       'changelog.v141Title': 'Cache para 20 mil lançamentos',
       'changelog.v141Desc': 'Limites ampliados para 20.000 entradas / 500 MB (14 dias), 256 subpastas, índice compacto _index.v1 e limpeza LRU O(log N) (~8–10 ms com 20 mil entradas).',
       'changelog.v140Title': 'Ferramentas em lote',
@@ -871,7 +891,9 @@
       'footer.issues': 'Relatar um problema',
       'footer.repo': 'Repositório',
       'changelog.v143Title': 'Ferramentas em lote traduzidas no macOS',
-      'changelog.v143Desc': 'As janelas das ferramentas em lote no macOS agora estão em todos os idiomas do app, e todos os arquivos abertos juntos são importados.'
+      'changelog.v143Desc': 'As janelas das ferramentas em lote no macOS agora estão em todos os idiomas do app, e todos os arquivos abertos juntos são importados.',
+      'changelog.v150Title': 'Letras e importação do Bandcamp',
+      'changelog.v150Desc': 'Encontre letras sincronizadas e simples em várias fontes, salve-as nas tags ou em arquivos .lrc e importe tags e capa a partir de um link do Bandcamp.'
     },
     ko: {
       'nav.features': '기능',
@@ -932,7 +954,7 @@
       'showcase.capOrganize': '템플릿에 따라 트랙을 폴더로 이동하거나 복사합니다. 충돌 미리 보기, 경로 정리, 빈 폴더 삭제.',
       'showcase.capExport': '선택한 트랙 또는 전체를 CSV(RFC 4180), M3U8(#EXTINF), TXT로 내보내며 미리 보기와 복사를 지원합니다.',
       'changelog.title': '최근 버전의 새로운 기능',
-      'changelog.subtitle': 'macOS와 Windows의 v1.2.0부터 v1.4.3까지 주요 변경 사항.',
+      'changelog.subtitle': 'macOS와 Windows의 v1.2.0부터 v1.5.0까지 주요 변경 사항.',
       'changelog.v141Title': '릴리스 2만 개 캐시',
       'changelog.v141Desc': '한도를 20,000개 / 500MB(14일)로 확대. 256개 분할 폴더, 가벼운 _index.v1, O(log N) LRU 정리(2만 개에서 약 8~10ms).',
       'changelog.v140Title': '일괄 작업 도구',
@@ -950,7 +972,9 @@
       'footer.issues': '문제 신고',
       'footer.repo': '저장소',
       'changelog.v143Title': 'macOS 일괄 작업 도구 번역',
-      'changelog.v143Desc': 'macOS의 일괄 작업 도구 창이 앱의 모든 언어로 번역되었고, 여러 파일을 한꺼번에 열면 모두 가져옵니다.'
+      'changelog.v143Desc': 'macOS의 일괄 작업 도구 창이 앱의 모든 언어로 번역되었고, 여러 파일을 한꺼번에 열면 모두 가져옵니다.',
+      'changelog.v150Title': '가사와 Bandcamp 가져오기',
+      'changelog.v150Desc': '여러 소스에서 싱크 가사와 일반 가사를 찾아 태그나 .lrc 파일에 저장하고, Bandcamp 링크에서 태그와 커버 아트를 가져올 수 있습니다.'
     },
     it: {
       'nav.features': 'Funzionalità',
@@ -1011,7 +1035,7 @@
       'showcase.capOrganize': 'Sposta o copia le tracce in cartelle secondo un modello, con anteprima dei conflitti, pulizia dei percorsi e rimozione delle cartelle vuote.',
       'showcase.capExport': 'Esporta le tracce selezionate o tutte in CSV (RFC 4180), M3U8 (#EXTINF) o TXT, con anteprima e copia.',
       'changelog.title': 'Novità delle ultime versioni',
-      'changelog.subtitle': 'Il meglio dalla v1.2.0 alla v1.4.3 su macOS e Windows.',
+      'changelog.subtitle': 'Il meglio dalla v1.2.0 alla v1.5.0 su macOS e Windows.',
       'changelog.v141Title': 'Cache per 20.000 uscite',
       'changelog.v141Desc': 'Limiti portati a 20.000 voci / 500 MB (14 giorni), 256 sottocartelle, indice compatto _index.v1 e pulizia LRU O(log N) (~8–10 ms con 20.000 voci).',
       'changelog.v140Title': 'Strumenti in blocco',
@@ -1029,7 +1053,9 @@
       'footer.issues': 'Segnala un problema',
       'footer.repo': 'Repository',
       'changelog.v143Title': 'Strumenti in blocco tradotti su macOS',
-      'changelog.v143Desc': 'Le finestre degli strumenti in blocco su macOS sono tradotte in tutte le lingue dell’app e, aprendo più file insieme, vengono importati tutti.'
+      'changelog.v143Desc': 'Le finestre degli strumenti in blocco su macOS sono tradotte in tutte le lingue dell’app e, aprendo più file insieme, vengono importati tutti.',
+      'changelog.v150Title': 'Testi e importazione da Bandcamp',
+      'changelog.v150Desc': 'Cerca testi sincronizzati e semplici in più fonti, salvali nei tag o in file .lrc e importa tag e copertina da un link Bandcamp.'
     },
     pl: {
       'nav.features': 'Funkcje',
@@ -1090,7 +1116,7 @@
       'showcase.capOrganize': 'Przenoszenie lub kopiowanie utworów do folderów według szablonu, z podglądem konfliktów, porządkowaniem ścieżek i usuwaniem pustych folderów.',
       'showcase.capExport': 'Eksport zaznaczonych lub wszystkich utworów do CSV (RFC 4180), M3U8 (#EXTINF) lub TXT z podglądem i kopiowaniem.',
       'changelog.title': 'Nowości w ostatnich wersjach',
-      'changelog.subtitle': 'Najważniejsze zmiany od v1.2.0 do v1.4.3 na macOS i Windows.',
+      'changelog.subtitle': 'Najważniejsze zmiany od v1.2.0 do v1.5.0 na macOS i Windows.',
       'changelog.v141Title': 'Pamięć na 20 000 wydań',
       'changelog.v141Desc': 'Limity zwiększone do 20 000 wpisów / 500 MB (14 dni), 256 podfolderów, zwarty _index.v1 i czyszczenie LRU O(log N) (~8–10 ms przy 20 000 wpisów).',
       'changelog.v140Title': 'Narzędzia zbiorcze',
@@ -1108,7 +1134,9 @@
       'footer.issues': 'Zgłoś problem',
       'footer.repo': 'Repozytorium',
       'changelog.v143Title': 'Przetłumaczone narzędzia zbiorcze na macOS',
-      'changelog.v143Desc': 'Okna narzędzi zbiorczych na macOS są przetłumaczone na wszystkie języki aplikacji, a przy otwieraniu wielu plików importowane są wszystkie.'
+      'changelog.v143Desc': 'Okna narzędzi zbiorczych na macOS są przetłumaczone na wszystkie języki aplikacji, a przy otwieraniu wielu plików importowane są wszystkie.',
+      'changelog.v150Title': 'Teksty utworów i import z Bandcamp',
+      'changelog.v150Desc': 'Wyszukuj zsynchronizowane i zwykłe teksty w kilku źródłach, zapisuj je w tagach lub plikach .lrc i importuj tagi oraz okładkę z linku Bandcamp.'
     }
   };
 

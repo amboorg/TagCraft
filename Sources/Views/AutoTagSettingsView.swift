@@ -226,6 +226,22 @@ public struct AutoTagSettingsView: View {
                             .foregroundStyle(.tertiary)
                     }
                 }
+
+                Divider()
+
+                // About
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: "amboorg Audio Toolkit")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Link(destination: URL(string: "https://github.com/amboorg/seek-macos")!) {
+                        Text(verbatim: "Seek (P2P Music Client)")
+                    }
+                    Link(destination: URL(string: "https://ko-fi.com/amboorg")!) {
+                        Text(verbatim: "Support on Ko-fi")
+                    }
+                }
+                .font(.system(size: 11.5))
             }
             .toggleStyle(.switch)
             .controlSize(.small)

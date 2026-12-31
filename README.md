@@ -1,5 +1,7 @@
 # TagCraft
 
+[![Support on Ko-fi](https://img.shields.io/badge/Support%20on-Ko--fi-FF5E5B?style=flat-square&logo=ko-fi&logoColor=white)](https://ko-fi.com/amboorg)
+
 Modern, ultra-fast native macOS & Windows batch audio tag & HD cover art editor — built in pure Swift & SwiftUI on macOS (with **zero third-party dependencies**) and Tauri + Rust on Windows.
 
 Drop 100+ tracks or entire folders, automatically find accurate tags & 1000×1000 cover art in seconds, inspect every change before saving, and write lossless, spec-compliant tags directly to your files.
@@ -91,6 +93,10 @@ xcodebuild -project TagCraft.xcodeproj -scheme TagCraft -configuration Release b
 Or simply open `TagCraft.xcodeproj` in Xcode and press `⌘R`.
 
 ---
+
+## amboorg Audio Toolkit
+
+- [**Seek**](https://github.com/amboorg/seek-macos): *Native Soulseek P2P client for macOS (Windows coming soon)*
 
 ## License
 

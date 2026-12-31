@@ -818,6 +818,32 @@ final class BatchToolsTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testAllFilesOpenedAtOnceAreImported() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tagcraft-open-\(UUID().uuidString)")
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { cleanupTempTree(base, fileManager: fm) }
+
+        let urls = (1...5).map { base.appendingPathComponent("0\($0).wav") }
+        for url in urls {
+            try makeMinimalWAVData().write(to: url)
+        }
+
+        let delegate = TagCraftAppDelegate()
+        let store = AppStore()
+
+        // At launch the files can come before the store, later ones come after it
+        delegate.application(NSApplication.shared, open: Array(urls[0..<3]))
+        delegate.store = store
+        delegate.application(NSApplication.shared, open: Array(urls[3...]))
+
+        for _ in 0..<200 where store.tracks.count < urls.count {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertEqual(Set(store.tracks.map { $0.url.lastPathComponent }), Set(urls.map(\.lastPathComponent)))
+    }
+
     // MARK: - Stage 2a Audit Fixes (v1.4.2)
 
     @MainActor

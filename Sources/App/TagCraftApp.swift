@@ -3,7 +3,24 @@ import SwiftUI
 
 @MainActor
 final class TagCraftAppDelegate: NSObject, NSApplicationDelegate {
-    weak var store: AppStore?
+    weak var store: AppStore? {
+        didSet { deliverOpenedFiles() }
+    }
+    private var openedFiles: [URL] = []
+
+    // SwiftUI's onOpenURL gets only the first of several files opened at once
+    func application(_ application: NSApplication, open urls: [URL]) {
+        openedFiles.append(contentsOf: urls)
+        deliverOpenedFiles()
+    }
+
+    /// Files can arrive before the window has handed over the store
+    private func deliverOpenedFiles() {
+        guard let store, !openedFiles.isEmpty else { return }
+        let urls = openedFiles
+        openedFiles = []
+        Task { await store.importURLs(urls) }
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         // The index is written only every few changes, so the last ones would be lost
@@ -74,11 +91,6 @@ struct TagCraftApp: App {
             MainWindowView(store: store)
                 .onAppear {
                     appDelegate.store = store
-                }
-                .onOpenURL { url in
-                    Task {
-                        await store.importURLs([url])
-                    }
                 }
                 .task {
                     await store.updater.checkForUpdates(userInitiated: false)

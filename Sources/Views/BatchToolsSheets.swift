@@ -632,7 +632,9 @@ public struct OrganizeFilesSheet: View {
                     ProgressView().controlSize(.small)
                 }
                 if destinationRoot != nil {
-                    Text(String(localized: "\(actionableCount) to \(mode.rawValue) · \(collisionCount) collisions", comment: "Summary counter in Organize Files sheet"))
+                    Text(mode == .move
+                        ? String(localized: "\(actionableCount) to move · \(collisionCount) collisions", comment: "Summary counter in Organize Files sheet")
+                        : String(localized: "\(actionableCount) to copy · \(collisionCount) collisions", comment: "Summary counter in Organize Files sheet"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(collisionCount > 0 ? TC.warning : TC.accent)
                         .monospacedDigit()

@@ -24,23 +24,23 @@ public enum TagField: String, CaseIterable, Hashable, Sendable {
 
     public var label: String {
         switch self {
-        case .title: return "Title"
-        case .artist: return "Artist"
-        case .album: return "Album"
-        case .albumArtist: return "Album Artist"
-        case .year: return "Year"
-        case .genre: return "Genre"
-        case .trackNumber: return "Track"
-        case .trackTotal: return "Total Tracks"
-        case .discNumber: return "Disc"
-        case .discTotal: return "Total Discs"
-        case .bpm: return "BPM"
-        case .comment: return "Comment"
-        case .composer: return "Composer"
-        case .isrc: return "ISRC"
-        case .label: return "Label"
-        case .catalogNumber: return "Catalog #"
-        case .artwork: return "Artwork"
+        case .title: return String(localized: "Title")
+        case .artist: return String(localized: "Artist")
+        case .album: return String(localized: "Album")
+        case .albumArtist: return String(localized: "Album Artist")
+        case .year: return String(localized: "Year")
+        case .genre: return String(localized: "Genre")
+        case .trackNumber: return String(localized: "Track")
+        case .trackTotal: return String(localized: "Total Tracks")
+        case .discNumber: return String(localized: "Disc")
+        case .discTotal: return String(localized: "Total Discs")
+        case .bpm: return String(localized: "BPM")
+        case .comment: return String(localized: "Comment")
+        case .composer: return String(localized: "Composer")
+        case .isrc: return String(localized: "ISRC")
+        case .label: return String(localized: "Label")
+        case .catalogNumber: return String(localized: "Catalog #")
+        case .artwork: return String(localized: "Artwork")
         }
     }
 }

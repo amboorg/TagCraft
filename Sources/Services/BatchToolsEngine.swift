@@ -305,13 +305,13 @@ public enum BatchTextFieldScope: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .allText: return "All text fields"
-        case .title: return "Title"
-        case .artist: return "Artist"
-        case .album: return "Album"
-        case .albumArtist: return "Album Artist"
-        case .genre: return "Genre"
-        case .comment: return "Comment"
+        case .allText: return String(localized: "All text fields")
+        case .title: return String(localized: "Title")
+        case .artist: return String(localized: "Artist")
+        case .album: return String(localized: "Album")
+        case .albumArtist: return String(localized: "Album Artist")
+        case .genre: return String(localized: "Genre")
+        case .comment: return String(localized: "Comment")
         }
     }
 
@@ -341,13 +341,13 @@ public enum BatchTextTransform: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .none: return "None"
-        case .titleCase: return "Title Case"
-        case .sentenceCase: return "Sentence case"
-        case .uppercase: return "UPPERCASE"
-        case .lowercase: return "lowercase"
-        case .trimCollapse: return "Trim & collapse spaces"
-        case .swapArtistTitle: return "Swap Artist ↔ Title"
+        case .none: return String(localized: "None")
+        case .titleCase: return String(localized: "Title Case")
+        case .sentenceCase: return String(localized: "Sentence case")
+        case .uppercase: return String(localized: "UPPERCASE")
+        case .lowercase: return String(localized: "lowercase")
+        case .trimCollapse: return String(localized: "Trim & collapse spaces")
+        case .swapArtistTitle: return String(localized: "Swap Artist ↔ Title")
         }
     }
 }
@@ -762,8 +762,8 @@ public enum OrganizeMode: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .move: return "Move"
-        case .copy: return "Copy"
+        case .move: return String(localized: "Move")
+        case .copy: return String(localized: "Copy")
         }
     }
 }
@@ -776,8 +776,8 @@ public enum CollisionPolicy: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .suffix: return "Add suffix (2)"
-        case .skip: return "Skip colliding"
+        case .suffix: return String(localized: "Add suffix (2)")
+        case .skip: return String(localized: "Skip colliding")
         }
     }
 }
@@ -1516,9 +1516,9 @@ public enum TracklistExportFormat: String, CaseIterable, Identifiable, Sendable 
 
     public var displayName: String {
         switch self {
-        case .csv: return "CSV (RFC 4180)"
-        case .m3u8: return "M3U8 Playlist (UTF-8)"
-        case .txt: return "TXT Tracklist"
+        case .csv: return String(localized: "CSV (RFC 4180)")
+        case .m3u8: return String(localized: "M3U8 Playlist (UTF-8)")
+        case .txt: return String(localized: "TXT Tracklist")
         }
     }
 

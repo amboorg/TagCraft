@@ -96,7 +96,7 @@ Or simply open `TagCraft.xcodeproj` in Xcode and press `⌘R`.
 
 ## amboorg Audio Toolkit
 
-- [**Seek**](https://github.com/amboorg/seek-macos): *Native Soulseek P2P client for macOS & Windows*
+- [**Seek**](https://github.com/amboorg/seek-macos): *Native Soulseek P2P client for macOS (Windows coming soon)*
 
 ## License
 

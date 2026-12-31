@@ -1682,6 +1682,13 @@ export default function App() {
                           </button>
                           <span style={{ fontSize: 10.5, color: "var(--text-ter)" }}>v{currentVersion}</span>
                         </div>
+
+                        <div className="menu-sep" />
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>amboorg Audio Toolkit</div>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: "0 4px", fontSize: 11.5 }}>
+                          <a href="https://github.com/amboorg/seek-macos" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>Seek (P2P Music Client)</a>
+                          <a href="https://ko-fi.com/amboorg" target="_blank" rel="noreferrer" style={{ color: "#9ba8ff" }}>Support on Ko-fi</a>
+                        </div>
                       </div>
                     )}
                   </div>

@@ -10,6 +10,7 @@ public struct FetchLyricsSheet: View {
     @State private var onlySelected = false
     @State private var model = LyricsFetchModel()
     @State private var openRowID: UUID?
+    @State private var showEndpoint = false
 
     public var body: some View {
         let hasSelection = !store.selectedIDs.isEmpty
@@ -31,6 +32,7 @@ public struct FetchLyricsSheet: View {
         .onChange(of: preference) { model.reset() }
         .onChange(of: overwrite) { model.reset() }
         .onChange(of: onlySelected) { model.reset() }
+        .onChange(of: store.lyricsSources.signature) { model.reset() }
     }
 
     // MARK: - Header and options
@@ -40,7 +42,7 @@ public struct FetchLyricsSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Fetch Lyrics", comment: "Sheet title for finding lyrics")
                     .font(.system(size: 16, weight: .semibold))
-                Text("Search LRCLIB and check the results. Tags change on disk only after you Save.", comment: "Subtitle in Fetch Lyrics sheet")
+                Text("Search lyrics services and check the results. Tags change on disk only after you Save.", comment: "Subtitle in Fetch Lyrics sheet")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
@@ -74,6 +76,22 @@ public struct FetchLyricsSheet: View {
                     Text("Overwrite existing lyrics / .lrc", comment: "Option in Fetch Lyrics sheet")
                 }
                 .toggleStyle(.checkbox)
+            }
+            .font(.system(size: 12))
+
+            HStack(spacing: 14) {
+                Text("Sources:", comment: "Label before the switches of lyrics services")
+                    .foregroundStyle(.secondary)
+                LyricsSourceToggles(sources: $store.lyricsSources)
+                Spacer()
+                Button(String(localized: "Custom URL…", comment: "Button that opens the address field of a lyrics server")) {
+                    showEndpoint = true
+                }
+                .popover(isPresented: $showEndpoint, arrowEdge: .bottom) {
+                    LyricsEndpointField(text: $store.lyricsSources.customURL)
+                        .frame(width: 320)
+                        .padding(14)
+                }
             }
             .font(.system(size: 12))
         }
@@ -118,6 +136,7 @@ public struct FetchLyricsSheet: View {
                     Text(row.query.artist).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                if let source = row.source { sourceBadge(source) }
                 statusBadge(row.status)
             }
             .contentShape(Rectangle())
@@ -145,6 +164,10 @@ public struct FetchLyricsSheet: View {
         case .failed:
             badge(String(localized: "Error", comment: "Row status when an error occurred"), color: TC.danger, background: TC.danger.opacity(0.11))
         }
+    }
+
+    private func sourceBadge(_ source: String) -> some View {
+        badge(LyricsSources.displayName(source), color: .secondary, background: TC.surfaceSubtle)
     }
 
     private var syncedLabel: String { String(localized: "Synced", comment: "Lyrics status: text with timestamps") }
@@ -230,6 +253,7 @@ public struct FetchLyricsSheet: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
+                sourceBadge(candidate.source)
                 statusBadge(.found(result))
             }
             .font(.system(size: 11.5))
@@ -267,10 +291,13 @@ public struct FetchLyricsSheet: View {
             } else {
                 Button(String(localized: "Find Lyrics", comment: "Button that starts the search in Fetch Lyrics sheet")) {
                     openRowID = nil
-                    model.start(tracks: targets, destination: destination, preference: preference, overwrite: overwrite)
+                    model.start(
+                        tracks: targets, destination: destination, preference: preference, overwrite: overwrite,
+                        sources: store.lyricsSources
+                    )
                 }
                 .buttonStyle(PillButtonStyle(tint: TC.accent, prominent: forTags.isEmpty && forFiles.isEmpty))
-                .disabled(targets.isEmpty)
+                .disabled(targets.isEmpty || store.lyricsSources.providers().isEmpty)
             }
 
             if destination.includesSidecar {

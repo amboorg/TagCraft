@@ -20,14 +20,18 @@
 		395FF20E13D875726C6C450F /* SearchCandidate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71FFDD20545BF58FAD3DDBB /* SearchCandidate.swift */; };
 		41DB16D76A2C5392C50678CC /* CacheAndMultiDiscTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */; };
 		51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */; };
+		53CDE8CA7E0672E70876A0B3 /* ImportURLSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90E2D94FE295B2A176FE5DB7 /* ImportURLSheet.swift */; };
 		5B8243443EF8690B3BBB7772 /* ID3Codec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D3F7677E6C05945B7227513 /* ID3Codec.swift */; };
 		6115C0711EC5E6EB8E92EE72 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */; };
+		62E97BAF7FA4A0F7A852F559 /* BandcampImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 474325989290E727DD0421C9 /* BandcampImportTests.swift */; };
+		653031D49347775721A88DEF /* LyricsSourceControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D291931741A16011867DE19E /* LyricsSourceControls.swift */; };
 		67982720992A09B31261C1EC /* BatchToolsSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C7C704EB798A9F4A286A039 /* BatchToolsSheets.swift */; };
 		6FF29FEF1DFD907BACD2EFD6 /* RIFFCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A7161BC43D4C12D30BFCB00 /* RIFFCodec.swift */; };
 		745FA82B3B15C684EE553DA2 /* AcoustIDService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A27244C73B3857844B0EB1F /* AcoustIDService.swift */; };
 		7D07D48EBBCAA89001658C9C /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37FBC42609870BE02B299A7E /* UpdateChecker.swift */; };
 		84A198587647B04075226CA0 /* LyricsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED7AC91754F048B18208BE0A /* LyricsProvider.swift */; };
 		9C3739CEDF333F11F1983D19 /* MP4Codec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 552F344DD89FCE71A0B116AF /* MP4Codec.swift */; };
+		A0018C93A22EF207244EC2DB /* LyricsSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = E048B6D44F68B9BD140019F7 /* LyricsSources.swift */; };
 		A11DC78B48B963426C58F3AC /* BatchToolsEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AAFC31901A3AD223483EF7C /* BatchToolsEngine.swift */; };
 		A190AEADE17CEA13E4C5B3E4 /* AudioPlayerService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */; };
 		A2301757CD2A621B1968A436 /* ReleaseFirstMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */; };
@@ -48,11 +52,14 @@
 		BF8FE0DE32B97F89BBAD2A88 /* MiniPlayerBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */; };
 		C39C0C39AE6F8CB24653D047 /* OnlineProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */; };
 		C93B5005F61F97EE3D29FE34 /* EmptyDropZoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B699661F11C944E898A6AA1 /* EmptyDropZoneView.swift */; };
+		D6900917C102DEA25E16E95F /* LyricsOvhProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 375EC9C919D78F41FEBAD642 /* LyricsOvhProvider.swift */; };
 		DA74C4B78C831CF471314E75 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = FB5C1945CDD899E7689DB846 /* Localizable.xcstrings */; };
 		DED593C7394587A07F2D336F /* DiscogsProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */; };
+		E3E016A54895EC6F7648B10A /* LyricsChainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E347E71CC4A3F717A5C716D8 /* LyricsChainTests.swift */; };
 		E64DB81F72746C3C7E2ED8AB /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42AA20B44AC9EBF33725DDF5 /* InspectorView.swift */; };
 		EE7DCD8E071E030A56BBE2BC /* OggCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F7B131283D73C5F9B5A2CAB /* OggCodec.swift */; };
 		F4C5A58DD7B1377532C685C6 /* BatchAutoTagger.swift in Sources */ = {isa = PBXBuildFile; fileRef = A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */; };
+		F72CC70D626C676D41B740FF /* BandcampImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88ABD68842BB42FF0E8F3D99 /* BandcampImport.swift */; };
 		FDBD0386015D1EF15741F996 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 54B2D6D9F40AC3DAF3AFEA9A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -81,10 +88,12 @@
 		3072329D806D77C48DADCE4F /* TagCraftApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagCraftApp.swift; sourceTree = "<group>"; };
 		314180250F16C1D360F4D89C /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
 		316000A0E55CA04E8D73529C /* AutoTagSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AutoTagSettingsView.swift; sourceTree = "<group>"; };
+		375EC9C919D78F41FEBAD642 /* LyricsOvhProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsOvhProvider.swift; sourceTree = "<group>"; };
 		37FBC42609870BE02B299A7E /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataMatcher.swift; sourceTree = "<group>"; };
 		42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniPlayerBar.swift; sourceTree = "<group>"; };
 		42AA20B44AC9EBF33725DDF5 /* InspectorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InspectorView.swift; sourceTree = "<group>"; };
+		474325989290E727DD0421C9 /* BandcampImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandcampImportTests.swift; sourceTree = "<group>"; };
 		4994EA9C00562CBFE29EFAF0 /* LookupCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookupCache.swift; sourceTree = "<group>"; };
 		4C4A5B32B2C2944E12B6AA8E /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>"; };
 		52810581799F5529E2D9FE04 /* AudioMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMetadata.swift; sourceTree = "<group>"; };
@@ -97,9 +106,11 @@
 		7427E29EA4332A9340CBD958 /* FetchLyricsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FetchLyricsSheet.swift; sourceTree = "<group>"; };
 		7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReleaseLookupAndProvidersTests.swift; sourceTree = "<group>"; };
 		888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumConsensusTests.swift; sourceTree = "<group>"; };
+		88ABD68842BB42FF0E8F3D99 /* BandcampImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BandcampImport.swift; sourceTree = "<group>"; };
 		8BEDCDEEE3DBFC5B4F463554 /* TagCraftTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TagCraftTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8F7B131283D73C5F9B5A2CAB /* OggCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OggCodec.swift; sourceTree = "<group>"; };
 		90271E77C0BF98AD8BD86F5D /* WaveformService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformService.swift; sourceTree = "<group>"; };
+		90E2D94FE295B2A176FE5DB7 /* ImportURLSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportURLSheet.swift; sourceTree = "<group>"; };
 		92B122DF21A974FA5CFECDA8 /* CredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialStore.swift; sourceTree = "<group>"; };
 		999C44E8B9FF150AE2635F2E /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		9D3F7677E6C05945B7227513 /* ID3Codec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ID3Codec.swift; sourceTree = "<group>"; };
@@ -108,7 +119,10 @@
 		CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CacheAndMultiDiscTests.swift; sourceTree = "<group>"; };
 		CF85D35A0F07F18816DE669A /* TrackListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackListView.swift; sourceTree = "<group>"; };
 		D1F2C98A029BC86D8141DDC5 /* AudioTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioTrack.swift; sourceTree = "<group>"; };
+		D291931741A16011867DE19E /* LyricsSourceControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsSourceControls.swift; sourceTree = "<group>"; };
 		D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodecPreservationTests.swift; sourceTree = "<group>"; };
+		E048B6D44F68B9BD140019F7 /* LyricsSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsSources.swift; sourceTree = "<group>"; };
+		E347E71CC4A3F717A5C716D8 /* LyricsChainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsChainTests.swift; sourceTree = "<group>"; };
 		EBC10C74CBB25901C162DF29 /* AudioPlayerService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayerService.swift; sourceTree = "<group>"; };
 		ED7AC91754F048B18208BE0A /* LyricsProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsProvider.swift; sourceTree = "<group>"; };
 		EDB3570AE26D1041279D4BDB /* TagCraft.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TagCraft.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -147,12 +161,15 @@
 			isa = PBXGroup;
 			children = (
 				2A27244C73B3857844B0EB1F /* AcoustIDService.swift */,
+				88ABD68842BB42FF0E8F3D99 /* BandcampImport.swift */,
 				A48479146AC87DB65DC49E71 /* BatchAutoTagger.swift */,
 				13990C46DB8DF76BA36F2DEF /* DiscogsProvider.swift */,
 				2D3A20D4BE34FDBDEE9E6085 /* FilenameParser.swift */,
 				4994EA9C00562CBFE29EFAF0 /* LookupCache.swift */,
 				C7813CD3B0795D986C560D8C /* LrcLibProvider.swift */,
+				375EC9C919D78F41FEBAD642 /* LyricsOvhProvider.swift */,
 				ED7AC91754F048B18208BE0A /* LyricsProvider.swift */,
+				E048B6D44F68B9BD140019F7 /* LyricsSources.swift */,
 				3D24DAC260D21F1AD65AED5D /* MetadataMatcher.swift */,
 				24F2AAA7DE5B673089BFBF8A /* OnlineProviders.swift */,
 				5A5E69F6C4998E5E00D9D115 /* ReleaseFirstMatcher.swift */,
@@ -227,9 +244,11 @@
 			isa = PBXGroup;
 			children = (
 				888B912C60DC5CB28356CB70 /* AlbumConsensusTests.swift */,
+				474325989290E727DD0421C9 /* BandcampImportTests.swift */,
 				1C72F0443085CB965BA04AA3 /* BatchToolsTests.swift */,
 				CB829E30F78E513A5AE1C901 /* CacheAndMultiDiscTests.swift */,
 				D39DB4F553B7F2C2BF45ABA0 /* CodecPreservationTests.swift */,
+				E347E71CC4A3F717A5C716D8 /* LyricsChainTests.swift */,
 				73BDEB6AEE0D96EEA03BA4A4 /* LyricsTests.swift */,
 				7992F63644D700A1B5F689AE /* ReleaseLookupAndProvidersTests.swift */,
 			);
@@ -245,7 +264,9 @@
 				999C44E8B9FF150AE2635F2E /* DesignSystem.swift */,
 				0B699661F11C944E898A6AA1 /* EmptyDropZoneView.swift */,
 				7427E29EA4332A9340CBD958 /* FetchLyricsSheet.swift */,
+				90E2D94FE295B2A176FE5DB7 /* ImportURLSheet.swift */,
 				42AA20B44AC9EBF33725DDF5 /* InspectorView.swift */,
+				D291931741A16011867DE19E /* LyricsSourceControls.swift */,
 				314180250F16C1D360F4D89C /* MainWindowView.swift */,
 				42277D56AAB345D6C7FEAE45 /* MiniPlayerBar.swift */,
 				FAFF4D543F35AEB0821E4E27 /* TopToolbarView.swift */,
@@ -348,9 +369,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				BF1E34E0798F961AD59D4FAF /* AlbumConsensusTests.swift in Sources */,
+				62E97BAF7FA4A0F7A852F559 /* BandcampImportTests.swift in Sources */,
 				215DFD86A9E6F086C8926BF9 /* BatchToolsTests.swift in Sources */,
 				41DB16D76A2C5392C50678CC /* CacheAndMultiDiscTests.swift in Sources */,
 				51BBF4188C89BE93D0285DC5 /* CodecPreservationTests.swift in Sources */,
+				E3E016A54895EC6F7648B10A /* LyricsChainTests.swift in Sources */,
 				227D394F284A89E3505B2596 /* LyricsTests.swift in Sources */,
 				3151D1ADC50B50763ED34C3E /* ReleaseLookupAndProvidersTests.swift in Sources */,
 			);
@@ -367,6 +390,7 @@
 				091D7499BB79BFF301EB83D6 /* AudioTagEngine.swift in Sources */,
 				A89DBC67F3AC80639205B857 /* AudioTrack.swift in Sources */,
 				A9C2FD347CF072171ED2601A /* AutoTagSettingsView.swift in Sources */,
+				F72CC70D626C676D41B740FF /* BandcampImport.swift in Sources */,
 				F4C5A58DD7B1377532C685C6 /* BatchAutoTagger.swift in Sources */,
 				A11DC78B48B963426C58F3AC /* BatchToolsEngine.swift in Sources */,
 				67982720992A09B31261C1EC /* BatchToolsSheets.swift in Sources */,
@@ -379,12 +403,16 @@
 				AC37AC0A47D3C06FE172CB3E /* FetchLyricsSheet.swift in Sources */,
 				100A155738C62ED0EADD5D00 /* FilenameParser.swift in Sources */,
 				5B8243443EF8690B3BBB7772 /* ID3Codec.swift in Sources */,
+				53CDE8CA7E0672E70876A0B3 /* ImportURLSheet.swift in Sources */,
 				E64DB81F72746C3C7E2ED8AB /* InspectorView.swift in Sources */,
 				B4A23D92EEC9713307A5E978 /* LookupCache.swift in Sources */,
 				27B930852DA4694CC1ADCE2D /* LrcLibProvider.swift in Sources */,
 				AB86672F39C4450CF2B3710F /* LyricsFetchModel.swift in Sources */,
+				D6900917C102DEA25E16E95F /* LyricsOvhProvider.swift in Sources */,
 				84A198587647B04075226CA0 /* LyricsProvider.swift in Sources */,
 				B3C6FEB1B14DF8860ECF641D /* LyricsSidecar.swift in Sources */,
+				653031D49347775721A88DEF /* LyricsSourceControls.swift in Sources */,
+				A0018C93A22EF207244EC2DB /* LyricsSources.swift in Sources */,
 				9C3739CEDF333F11F1983D19 /* MP4Codec.swift in Sources */,
 				029C0E6BF8E336E8C5204A57 /* MainWindowView.swift in Sources */,
 				AAF75FE86CAB95B8BCB919F4 /* MetadataMatcher.swift in Sources */,

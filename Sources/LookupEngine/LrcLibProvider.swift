@@ -16,6 +16,10 @@ public struct LyricsHTTPResponse: Sendable {
 public actor RequestGate {
     /// LRCLIB allows about 90 requests per minute
     public static let lrclib = RequestGate(limit: 85, window: 60)
+    /// Karalyr allows 600 requests per 5 minutes
+    public static let karalyr = RequestGate(limit: 100, window: 60)
+    /// A mirror or a server of the user's own sets its limit with "429 Too Many Requests"
+    public static let customLyrics = RequestGate(limit: 300, window: 60)
     /// Longer pauses are reported as an error instead of keeping the user waiting
     static let longestPause: TimeInterval = 60
 
@@ -51,11 +55,16 @@ public actor RequestGate {
     }
 }
 
-/// https://lrclib.net/docs
+/// https://lrclib.net/docs; Karalyr and mirrors speak the same language under another address
 public struct LrcLibProvider: LyricsProvider {
     public typealias Transport = @Sendable (URLRequest) async throws -> LyricsHTTPResponse
 
-    public let name = "LRCLIB"
+    public static let defaultBaseURL = "https://lrclib.net"
+
+    public let name: String
+    /// Without a trailing slash
+    let baseURL: String
+    private let headers: [String: String]
 
     private static let maxAttempts = 3
     /// Lyrics are added all the time, so "not found" is remembered for a shorter time than lyrics
@@ -70,8 +79,14 @@ public struct LrcLibProvider: LyricsProvider {
         transport: @escaping Transport = LrcLibProvider.send,
         cache: LookupCache = .shared,
         gate: RequestGate = .lrclib,
-        bypassCache: Bool = false
+        bypassCache: Bool = false,
+        name: String = "LRCLIB",
+        baseURL: String = LrcLibProvider.defaultBaseURL,
+        headers: [String: String] = [:]
     ) {
+        self.name = name
+        self.baseURL = baseURL
+        self.headers = headers
         self.transport = transport
         self.cache = cache
         self.gate = gate
@@ -130,9 +145,10 @@ public struct LrcLibProvider: LyricsProvider {
         _ items: [URLQueryItem],
         decode: (Data) throws -> [Record]
     ) async throws -> [Record] {
-        let key = LookupCache.makeKey(
-            provider: name, kind: endpoint, parts: items.map { "\($0.name)=\($0.value ?? "")" }
-        )
+        var parts = items.map { "\($0.name)=\($0.value ?? "")" }
+        // Two mirrors of the user's own must not share answers
+        if name == LyricsSources.customName { parts.append("base=\(baseURL)") }
+        let key = LookupCache.makeKey(provider: name, kind: endpoint, parts: parts)
         if !bypassCache, let data = await cache.get(key: key),
            let cached = try? JSONDecoder().decode(CachedAnswer.self, from: data),
            !cached.records.isEmpty || Date().timeIntervalSince1970 - cached.fetchedAt < Self.notFoundLifetime {
@@ -155,7 +171,7 @@ public struct LrcLibProvider: LyricsProvider {
     }
 
     private func request(_ endpoint: String, _ items: [URLQueryItem]) async throws -> LyricsHTTPResponse {
-        var components = URLComponents(string: "https://lrclib.net/api/\(endpoint)")
+        var components = URLComponents(string: "\(baseURL)/api/\(endpoint)")
         components?.queryItems = items
         // URLComponents leaves "+" as it is, but servers read it as a space
         let encoded = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -163,6 +179,7 @@ public struct LrcLibProvider: LyricsProvider {
         guard let url = components?.url else { throw LyricsError.service("invalid request") }
         var request = URLRequest(url: url)
         request.setValue(AppUserAgent.lrclib, forHTTPHeaderField: "User-Agent")
+        for (field, value) in headers { request.setValue(value, forHTTPHeaderField: field) }
 
         for attempt in 1... {
             try await gate.waitTurn()

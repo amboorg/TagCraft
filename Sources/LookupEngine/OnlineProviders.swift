@@ -7,6 +7,10 @@ public enum AppUserAgent {
     public static let value = "TagCraft/\(version) (+https://github.com/amboorg/TagCraft)"
     /// LRCLIB asks for "name version (homepage)"
     public static let lrclib = "TagCraft/\(version) (https://github.com/amboorg/TagCraft)"
+    /// Sent to Karalyr in `X-Karalyr-Client`
+    public static let karalyrClient = "TagCraft/\(version)"
+    /// Bandcamp pages are asked for like a browser does
+    public static let web = "Mozilla/5.0 (compatible; TagCraft/\(version); +https://github.com/amboorg/TagCraft)"
 }
 
 public actor ArtworkImageCache {

@@ -86,6 +86,9 @@ public struct MainWindowView: View {
         .sheet(isPresented: $store.showOrganizeFilesSheet) {
             OrganizeFilesSheet(store: store)
         }
+        .sheet(isPresented: $store.showImportURLSheet) {
+            ImportURLSheet(store: store)
+        }
         .sheet(isPresented: $store.showFetchLyricsSheet) {
             FetchLyricsSheet(store: store)
         }

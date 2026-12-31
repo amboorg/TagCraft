@@ -10,6 +10,7 @@ import {
   chooseLyrics,
   isFinished,
   lyricsInput,
+  rowSource,
   startLyricsRows,
   type LyricsCandidate,
   type LyricsDestination,
@@ -19,8 +20,10 @@ import {
   type LyricsStatus,
   type LyricsTrackResult,
 } from "../lyricsLogic";
+import { hasLyricsSource, sourcesSignature, type LyricsSources } from "../lyricsSources";
 import { formatDuration, type TrackState } from "../types";
 import { ScopeToggle } from "./BatchToolsModals";
+import { LyricsEndpointField, LyricsSourceToggles } from "./LyricsSourceControls";
 
 const DESTINATIONS: { value: LyricsDestination; label: string }[] = [
   { value: "tags", label: "Embed in audio tags" },
@@ -49,11 +52,17 @@ function StatusBadge({ status }: { status: LyricsStatus }) {
   return badge ? <span className={`badge ${badge.style}`}>{tr(badge.label)}</span> : null;
 }
 
+function SourceBadge({ source }: { source: string }) {
+  return <span className="badge badge-muted">{source === "Custom" ? tr("Custom") : source}</span>;
+}
+
 /** Nothing here changes tags or files by itself: `onStage` changes drafts, "Save .lrc Files" writes. */
 export function FetchLyricsModal({
   tracks,
   selectedTracks,
   isFileOpBusy,
+  sources,
+  onSourcesChange,
   onNotify,
   onStage,
   onBeginSave,
@@ -63,6 +72,8 @@ export function FetchLyricsModal({
   tracks: TrackState[];
   selectedTracks: TrackState[];
   isFileOpBusy: boolean;
+  sources: LyricsSources;
+  onSourcesChange: (next: LyricsSources) => void;
   onNotify: (msg: string, isError?: boolean) => void;
   onStage: (rows: LyricsRow[], overwrite: boolean) => void;
   onBeginSave: () => boolean;
@@ -76,6 +87,7 @@ export function FetchLyricsModal({
   const [rows, setRows] = useState<LyricsRow[]>([]);
   const [running, setRunning] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [showEndpoint, setShowEndpoint] = useState(false);
   const [loadingId, setLoadingId] = useState<string | null>(null);
 
   const runRef = useRef<string | null>(null);
@@ -93,6 +105,15 @@ export function FetchLyricsModal({
       runRef.current = null;
     };
   }, []);
+
+  const signature = sourcesSignature(sources);
+  useEffect(() => {
+    if (runRef.current) void invoke("cancel_lyrics", { runId: runRef.current });
+    runRef.current = null;
+    setRunning(false);
+    setRows([]);
+    setOpenId(null);
+  }, [signature]);
 
   const targets = useMemo(
     () => (onlySelected && selectedTracks.length > 0 ? selectedTracks : tracks),
@@ -133,6 +154,7 @@ export function FetchLyricsModal({
         runId,
         inputs: targets.map(lyricsInput),
         options: { toTags, toSidecar, preference, overwrite },
+        sources,
       });
     } catch (e) {
       if (runRef.current === runId) onNotify(tr("Error: %@", trError(e)), true);
@@ -149,7 +171,11 @@ export function FetchLyricsModal({
     const runId = runRef.current;
     setLoadingId(id);
     try {
-      const more = await invoke<LyricsCandidate[]>("search_lyrics", { input: lyricsInput(track) });
+      const more = await invoke<LyricsCandidate[]>("search_lyrics", {
+        input: lyricsInput(track),
+        sources,
+        preference,
+      });
       if (runRef.current === runId) updateRow(id, (r) => addCandidates(r, more));
     } catch (e) {
       onNotify(tr("Error: %@", trError(e)), true);
@@ -223,6 +249,7 @@ export function FetchLyricsModal({
                   {[c.artist, c.title, c.album].filter(Boolean).join(" — ")}
                 </span>
                 {c.duration !== null && <span className="lyrics-note">{formatDuration(c.duration)}</span>}
+                <SourceBadge source={c.source} />
                 <StatusBadge status={status} />
               </label>
             );
@@ -246,7 +273,7 @@ export function FetchLyricsModal({
           <div>
             <div style={{ fontSize: 15.5, fontWeight: 600 }}>{tr("Fetch Lyrics")}</div>
             <div style={{ fontSize: 11.5, color: "var(--text-sec)", marginTop: 2 }}>
-              {tr("Search LRCLIB and check the results. Tags change on disk only after you Save.")}
+              {tr("Search lyrics services and check the results. Tags change on disk only after you Save.")}
             </div>
           </div>
           <fieldset className="lyrics-options" disabled={running}>
@@ -290,6 +317,24 @@ export function FetchLyricsModal({
               {tr("Overwrite existing lyrics / .lrc")}
             </label>
           </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 14, fontSize: 12, marginTop: 10 }}>
+            <span className="lyrics-note">{tr("Sources:")}</span>
+            <LyricsSourceToggles sources={sources} onChange={onSourcesChange} />
+            <button
+              type="button"
+              className="btn"
+              style={{ marginLeft: "auto" }}
+              aria-expanded={showEndpoint}
+              onClick={() => setShowEndpoint((v) => !v)}
+            >
+              {tr("Custom URL…")}
+            </button>
+          </div>
+          {showEndpoint && (
+            <div style={{ marginTop: 8 }}>
+              <LyricsEndpointField sources={sources} onChange={onSourcesChange} />
+            </div>
+          )}
         </fieldset>
 
         <div className="preview-list" style={{ height: 330 }}>
@@ -311,6 +356,7 @@ export function FetchLyricsModal({
                   <span style={{ fontWeight: 500 }}>{row.title}</span>
                   <span style={{ color: "var(--text-sec)" }}>{row.artist && ` — ${row.artist}`}</span>
                 </span>
+                {rowSource(row) && <SourceBadge source={rowSource(row)!} />}
                 <StatusBadge status={row.status} />
               </button>
               {openId === row.trackId && details(row)}
@@ -331,7 +377,7 @@ export function FetchLyricsModal({
             ) : (
               <button
                 className={`btn ${forTags.length + forFiles.length === 0 ? "btn-primary" : ""}`}
-                disabled={targets.length === 0}
+                disabled={targets.length === 0 || !hasLyricsSource(sources)}
                 onClick={start}
               >
                 <Search size={13} /> {tr("Find Lyrics")}

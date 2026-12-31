@@ -226,7 +226,7 @@ public enum ReleaseFirstMatcher {
         )
     }
 
-    private static func pairMatchScore(
+    static func pairMatchScore(
         localTitle: String,
         localTrackNum: Int?,
         localDiscNum: Int?,

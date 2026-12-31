@@ -15,6 +15,7 @@ import {
   FolderInput,
   FolderOpen,
   ImagePlus,
+  Link,
   ListOrdered,
   Loader2,
   MicVocal,
@@ -99,6 +100,10 @@ import {
   OrganizeFilesModal,
 } from "./components/BatchToolsModals";
 import { FetchLyricsModal } from "./components/FetchLyricsModal";
+import { ImportUrlModal } from "./components/ImportUrlModal";
+import { LyricsEndpointField, LyricsSourceToggles } from "./components/LyricsSourceControls";
+import { type ImportRelease, stageImport } from "./importLogic";
+import { LYRICS_SOURCES_KEY, parseLyricsSources } from "./lyricsSources";
 import { type LyricsRow, stageLyrics } from "./lyricsLogic";
 
 const FORMATS = ["MP3", "FLAC", "M4A", "ALAC", "WAV", "AIFF", "OGG", "OPUS"];
@@ -230,6 +235,15 @@ export default function App() {
   const [showOrganizeModal, setShowOrganizeModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLyricsModal, setShowLyricsModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  // In portable mode the web storage lives in ./data as well
+  const [lyricsSources, setLyricsSources] = useState(() => {
+    try {
+      return parseLyricsSources(localStorage.getItem(LYRICS_SOURCES_KEY));
+    } catch {
+      return parseLyricsSources(null);
+    }
+  });
   const [showRenameModal, setShowRenameModal] = useState(false);
   const [customQueryModal, setCustomQueryModal] = useState<{ id: string; query: string } | null>(null);
 
@@ -852,6 +866,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "l" && tracks.length > 0) {
         e.preventDefault();
         setShowLyricsModal(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "u" && tracks.length > 0) {
+        e.preventDefault();
+        setShowImportModal(true);
       } else if (e.key === " " && !editing) {
         const target = isPlaying
           ? tracks.find((t) => t.id === playingId) ?? playingTrack
@@ -1191,6 +1208,25 @@ export default function App() {
     notify(tr("Tracks with staged lyrics: %lld", staged));
   };
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(LYRICS_SOURCES_KEY, JSON.stringify(lyricsSources));
+    } catch {
+      // The choice still holds until the app is closed
+    }
+  }, [lyricsSources]);
+
+  const applyImport = (
+    release: ImportRelease,
+    matches: Record<string, number>,
+    artwork: ArtworkPayload | null,
+    overwrite: boolean
+  ) => {
+    const { staged } = stageImport(tracksRef.current, release, matches, artwork, overwrite);
+    setTracks((prev) => stageImport(prev, release, matches, artwork, overwrite).tracks);
+    notify(tr("Tracks with imported tags: %lld", staged));
+  };
+
   const stopAndUnloadPlayer = useCallback(() => {
     const el = audioRef.current;
     if (el) {
@@ -1398,6 +1434,10 @@ export default function App() {
                     <FolderOpen size={14} /> {tr("Rename Files from Tags…")}
                   </button>
                   <div className="menu-sep" />
+                  <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowImportModal(true); }}>
+                    <Link size={14} /> <span style={{ flex: 1 }}>{tr("Import from URL…")}</span>
+                    <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧U</span>
+                  </button>
                   <button className="menu-item" onClick={() => { setShowToolsMenu(false); setShowLyricsModal(true); }}>
                     <MicVocal size={14} /> <span style={{ flex: 1 }}>{tr("Fetch Lyrics…")}</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧L</span>
@@ -1509,6 +1549,14 @@ export default function App() {
                             onChange={(e) => setOptions({ ...options, fetchArtwork: e.target.checked })}
                           />
                         </label>
+                        <div className="menu-sep" />
+                        <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>{tr("Lyrics Sources")}</div>
+                        <div style={{ display: "flex", gap: 14, padding: "2px 4px 8px", fontSize: 12 }}>
+                          <LyricsSourceToggles sources={lyricsSources} onChange={setLyricsSources} />
+                        </div>
+                        <div style={{ padding: "0 4px 4px" }}>
+                          <LyricsEndpointField sources={lyricsSources} onChange={setLyricsSources} />
+                        </div>
                         <div className="menu-sep" />
                         <div style={{ fontSize: 11, color: "var(--text-sec)", padding: "2px 4px 4px", fontWeight: 600 }}>{tr("Metadata Sources")}</div>
                         <label className="settings-row">
@@ -1990,6 +2038,9 @@ export default function App() {
                           >
                             <AudioWaveform size={13} />
                           </button>
+                          <button className="btn btn-icon" onClick={() => setShowImportModal(true)} title={tr("Import from URL…")}>
+                            <Link size={13} />
+                          </button>
                           {diff.size > 0 && (
                             <button className="btn btn-icon" title={tr("Revert track changes")} onClick={() => revertTracks(new Set([singleSelected.id]))}>
                               <RotateCcw size={13} />
@@ -2258,11 +2309,23 @@ export default function App() {
           tracks={tracks}
           selectedTracks={selectedTracks}
           isFileOpBusy={isFileOpBusy}
+          sources={lyricsSources}
+          onSourcesChange={setLyricsSources}
           onNotify={notify}
           onStage={applyLyrics}
           onBeginSave={() => tryBeginFileOp("savingLyrics")}
           onEndSave={() => endFileOp("savingLyrics")}
           onClose={() => setShowLyricsModal(false)}
+        />
+      )}
+
+      {showImportModal && (
+        <ImportUrlModal
+          targets={selectedTracks.length > 0 ? selectedTracks : tracks}
+          defaultOverwrite={options.overwriteExistingTags}
+          defaultArtwork={options.fetchArtwork}
+          onApply={applyImport}
+          onClose={() => setShowImportModal(false)}
         />
       )}
 

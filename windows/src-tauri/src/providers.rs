@@ -1306,7 +1306,7 @@ pub fn match_folder_to_releases(
     })
 }
 
-fn pair_match_score(
+pub(crate) fn pair_match_score(
     local_title: &str,
     local_track_num: Option<u32>,
     local_disc_num: Option<u32>,

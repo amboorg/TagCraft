@@ -1,5 +1,5 @@
-//! Lyrics from LRCLIB and `.lrc` files, the counterpart of `LyricsProvider.swift`,
-//! `LrcLibProvider.swift` and `LyricsSidecar.swift`.
+//! Lyrics from LRCLIB and other services, and `.lrc` files: the counterpart of `LyricsProvider.swift`,
+//! `LrcLibProvider.swift`, `LyricsOvhProvider.swift`, `LyricsSources.swift` and `LyricsSidecar.swift`.
 
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
@@ -72,10 +72,12 @@ impl LyricsCandidate {
     /// Cleans both texts. Some entries hold text without a single timestamp in the synced field.
     fn cleaned(mut self) -> Self {
         let synced = self.synced.as_deref().and_then(normalized);
+        // Word times of "enhanced LRC" belong to the synced text only
         self.plain = self
             .plain
             .as_deref()
             .and_then(normalized)
+            .map(|p| if WORD_TIMESTAMP_RE.is_match(&p) { plain_text(&p) } else { p })
             .or_else(|| synced.as_deref().and_then(|s| normalized(&plain_text(s))));
         self.synced = synced.filter(|s| has_timestamps(s));
         self
@@ -105,11 +107,22 @@ pub trait LyricsProvider: Send + Sync {
     fn exact_match<'a>(&'a self, query: &'a LyricsQuery) -> BoxFuture<'a, Result<Option<LyricsCandidate>, LyricsError>>;
     /// Everything similar, in the order of the service
     fn search<'a>(&'a self, query: &'a LyricsQuery) -> BoxFuture<'a, Result<Vec<LyricsCandidate>, LyricsError>>;
+    /// False for a service that only has text without timestamps
+    fn provides_synced(&self) -> bool {
+        true
+    }
+    /// False for a service that can only be asked for one exact track
+    fn has_search(&self) -> bool {
+        true
+    }
 }
 
 // MARK: - LRC text
 
 static TIMESTAMP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]").unwrap());
+/// `<mm:ss.xx>` before single words
+static WORD_TIMESTAMP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>").unwrap());
+static SPACES_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r" {2,}").unwrap());
 static HEADER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*\[[A-Za-z#]+:.*\]\s*$").unwrap());
 
 /// "\n" line ends and no blank lines around the text; `None` when nothing is left
@@ -127,7 +140,14 @@ pub fn has_timestamps(text: &str) -> bool {
 pub fn plain_text(text: &str) -> String {
     text.split('\n')
         .filter(|line| !HEADER_RE.is_match(line))
-        .map(|line| TIMESTAMP_RE.replace_all(line, "").trim().to_string())
+        .map(|line| {
+            let mut text = TIMESTAMP_RE.replace_all(line, "").into_owned();
+            if WORD_TIMESTAMP_RE.is_match(&text) {
+                // Spaces stood on both sides of a removed time
+                text = SPACES_RE.replace_all(&WORD_TIMESTAMP_RE.replace_all(&text, ""), " ").into_owned();
+            }
+            text.trim().to_string()
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -243,6 +263,9 @@ pub async fn find(
         return Ok(LyricsMatch { result: LyricsResult::NotFound, selected_id: None, candidates });
     }
     for provider in providers {
+        if preference == LyricsPreference::SyncedOnly && !provider.provides_synced() {
+            continue;
+        }
         if !query.artist.is_empty() {
             match provider.exact_match(query).await {
                 Ok(Some(exact)) => {
@@ -259,6 +282,9 @@ pub async fn find(
                     continue;
                 }
             }
+        }
+        if !provider.has_search() {
+            continue;
         }
         match provider.search(query).await {
             Ok(found) => {
@@ -278,22 +304,46 @@ pub async fn find(
     }
 }
 
+/// Everything every source has; one that fails only matters when nothing was found at all
 pub async fn alternatives(
     providers: &[Arc<dyn LyricsProvider>],
     query: &LyricsQuery,
+    preference: LyricsPreference,
 ) -> Result<Vec<LyricsCandidate>, LyricsError> {
     let mut all = Vec::new();
+    let mut failure = None;
     for provider in providers {
-        all.extend(provider.search(query).await?);
+        if preference == LyricsPreference::SyncedOnly && !provider.provides_synced() {
+            continue;
+        }
+        let found = if provider.has_search() {
+            provider.search(query).await
+        } else if query.artist.is_empty() {
+            continue;
+        } else {
+            provider.exact_match(query).await.map(|exact| exact.into_iter().collect())
+        };
+        match found {
+            Ok(found) => all.extend(found),
+            Err(e) => failure = failure.or(Some(e)),
+        }
     }
-    Ok(all)
+    match failure {
+        Some(error) if all.is_empty() => Err(error),
+        _ => Ok(all),
+    }
 }
 
 // MARK: - LRCLIB (https://lrclib.net/docs)
 
 /// LRCLIB asks for "name version (homepage)"
 const USER_AGENT: &str = concat!("TagCraft/", env!("CARGO_PKG_VERSION"), " (https://github.com/amboorg/TagCraft)");
-const PROVIDER_NAME: &str = "LRCLIB";
+const LRCLIB: &str = "LRCLIB";
+const CUSTOM: &str = "Custom";
+const LRCLIB_URL: &str = "https://lrclib.net";
+const KARALYR_URL: &str = "https://www.karalyr.com";
+/// Sent to Karalyr in `X-Karalyr-Client`
+const KARALYR_CLIENT: &str = concat!("TagCraft/", env!("CARGO_PKG_VERSION"));
 const MAX_ATTEMPTS: u32 = 3;
 /// Lyrics are added all the time, so "not found" is remembered for a shorter time than lyrics
 const NOT_FOUND_LIFETIME_SECS: u64 = 24 * 3600;
@@ -307,7 +357,13 @@ pub struct HttpResponse {
     pub body: String,
 }
 
-pub type Transport = Arc<dyn Fn(Url) -> BoxFuture<'static, Result<HttpResponse, LyricsError>> + Send + Sync>;
+#[derive(Debug, Clone)]
+pub struct HttpRequest {
+    pub url: Url,
+    pub headers: Vec<(&'static str, String)>,
+}
+
+pub type Transport = Arc<dyn Fn(HttpRequest) -> BoxFuture<'static, Result<HttpResponse, LyricsError>> + Send + Sync>;
 
 /// Keeps requests below the limit of a service and pauses all of them after "429 Too Many Requests"
 pub struct RequestGate {
@@ -401,18 +457,18 @@ struct Record {
     synced_lyrics: Option<String>,
 }
 
-impl From<Record> for LyricsCandidate {
-    fn from(r: Record) -> Self {
-        Self {
-            id: format!("{PROVIDER_NAME}-{}", r.id),
-            source: PROVIDER_NAME.into(),
-            title: r.track_name.unwrap_or_default(),
-            artist: r.artist_name.unwrap_or_default(),
-            album: r.album_name.unwrap_or_default(),
-            duration: r.duration,
-            instrumental: r.instrumental.unwrap_or(false),
-            synced: r.synced_lyrics,
-            plain: r.plain_lyrics,
+impl Record {
+    fn candidate(self, source: &str) -> LyricsCandidate {
+        LyricsCandidate {
+            id: format!("{source}-{}", self.id),
+            source: source.into(),
+            title: self.track_name.unwrap_or_default(),
+            artist: self.artist_name.unwrap_or_default(),
+            album: self.album_name.unwrap_or_default(),
+            duration: self.duration,
+            instrumental: self.instrumental.unwrap_or(false),
+            synced: self.synced_lyrics,
+            plain: self.plain_lyrics,
         }
         .cleaned()
     }
@@ -425,7 +481,12 @@ struct CachedAnswer {
     records: Vec<Record>,
 }
 
+/// LRCLIB, and Karalyr or a mirror that speak the same language under another address
 pub struct LrcLibProvider<'c> {
+    name: &'static str,
+    /// Without a trailing slash
+    base_url: String,
+    headers: Vec<(&'static str, String)>,
     transport: Transport,
     cache: &'c LookupCache,
     gate: Arc<RequestGate>,
@@ -442,6 +503,15 @@ static CLIENT: Lazy<Client> = Lazy::new(|| {
 /// LRCLIB allows about 90 requests per minute
 static LRCLIB_GATE: Lazy<Arc<RequestGate>> =
     Lazy::new(|| Arc::new(RequestGate::new(85, Duration::from_secs(60))));
+/// Karalyr allows 600 requests per 5 minutes
+static KARALYR_GATE: Lazy<Arc<RequestGate>> =
+    Lazy::new(|| Arc::new(RequestGate::new(100, Duration::from_secs(60))));
+/// A mirror or a server of the user's own sets its limit with "429 Too Many Requests"
+static CUSTOM_GATE: Lazy<Arc<RequestGate>> =
+    Lazy::new(|| Arc::new(RequestGate::new(300, Duration::from_secs(60))));
+static OVH_GATE: Lazy<Arc<RequestGate>> =
+    Lazy::new(|| Arc::new(RequestGate::new(60, Duration::from_secs(60))));
+const OVH_TIMEOUT: Duration = Duration::from_secs(7);
 
 fn request_error(error: reqwest::Error) -> LyricsError {
     if error.is_timeout() {
@@ -451,8 +521,15 @@ fn request_error(error: reqwest::Error) -> LyricsError {
     }
 }
 
-async fn send(url: Url) -> Result<HttpResponse, LyricsError> {
-    let response = CLIENT.get(url).send().await.map_err(request_error)?;
+async fn send(request: HttpRequest, timeout: Option<Duration>) -> Result<HttpResponse, LyricsError> {
+    let mut builder = CLIENT.get(request.url);
+    for (name, value) in request.headers {
+        builder = builder.header(name, value);
+    }
+    if let Some(timeout) = timeout {
+        builder = builder.timeout(timeout);
+    }
+    let response = builder.send().await.map_err(request_error)?;
     let status = response.status().as_u16();
     let retry_after = response
         .headers()
@@ -463,13 +540,76 @@ async fn send(url: Url) -> Result<HttpResponse, LyricsError> {
     Ok(HttpResponse { status, retry_after, body })
 }
 
-/// All sources that are asked, in this order
-pub fn providers() -> Vec<Arc<dyn LyricsProvider>> {
-    vec![Arc::new(LrcLibProvider {
-        transport: Arc::new(|url| Box::pin(send(url))),
-        cache: cache::shared(),
-        gate: LRCLIB_GATE.clone(),
-    })]
+/// Which services are asked for lyrics. They are asked in this order: the user's own server,
+/// LRCLIB, Karalyr, Lyrics.ovh.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LyricsSources {
+    pub use_lrclib: bool,
+    pub use_karalyr: bool,
+    pub use_lyrics_ovh: bool,
+    /// As typed; only used when `normalized_endpoint` accepts it
+    pub custom_url: String,
+}
+
+impl Default for LyricsSources {
+    fn default() -> Self {
+        Self { use_lrclib: true, use_karalyr: false, use_lyrics_ovh: true, custom_url: String::new() }
+    }
+}
+
+/// An `http` or `https` address without trailing slashes; `None` for anything else
+pub fn normalized_endpoint(text: &str) -> Option<String> {
+    let text = text.trim().trim_end_matches('/');
+    if text.chars().any(char::is_whitespace) || !text.contains("://") {
+        return None;
+    }
+    let url = Url::parse(text).ok()?;
+    let usable = matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some_and(|h| !h.is_empty())
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none();
+    usable.then(|| text.to_string())
+}
+
+fn transport() -> Transport {
+    Arc::new(|request| Box::pin(send(request, None)))
+}
+
+impl LyricsSources {
+    pub fn providers(&self) -> Vec<Arc<dyn LyricsProvider>> {
+        let lrc = |name, base_url, headers, gate: &Arc<RequestGate>| -> Arc<dyn LyricsProvider> {
+            Arc::new(LrcLibProvider {
+                name,
+                base_url,
+                headers,
+                transport: transport(),
+                cache: cache::shared(),
+                gate: gate.clone(),
+            })
+        };
+        let mut list = Vec::new();
+        if let Some(endpoint) = normalized_endpoint(&self.custom_url) {
+            list.push(lrc(CUSTOM, endpoint, Vec::new(), &CUSTOM_GATE));
+        }
+        if self.use_lrclib {
+            list.push(lrc(LRCLIB, LRCLIB_URL.into(), Vec::new(), &LRCLIB_GATE));
+        }
+        if self.use_karalyr {
+            let headers = vec![("X-Karalyr-Client", KARALYR_CLIENT.to_string())];
+            list.push(lrc("Karalyr", KARALYR_URL.into(), headers, &KARALYR_GATE));
+        }
+        if self.use_lyrics_ovh {
+            list.push(Arc::new(LyricsOvhProvider {
+                transport: Arc::new(|request| Box::pin(send(request, Some(OVH_TIMEOUT)))),
+                cache: cache::shared(),
+                gate: OVH_GATE.clone(),
+            }));
+        }
+        list
+    }
 }
 
 impl LrcLibProvider<'_> {
@@ -479,9 +619,13 @@ impl LrcLibProvider<'_> {
         params: &[(&str, String)],
         decode: fn(&str) -> serde_json::Result<Vec<Record>>,
     ) -> Result<Vec<Record>, LyricsError> {
-        let parts: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let mut parts: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        // Two mirrors of the user's own must not share answers
+        if self.name == CUSTOM {
+            parts.push(format!("base={}", self.base_url));
+        }
         let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-        let key = cache::make_key(PROVIDER_NAME, endpoint, &parts);
+        let key = cache::make_key(self.name, endpoint, &parts);
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         if let Some(cached) = self.cache.get(&key).and_then(|s| serde_json::from_str::<CachedAnswer>(&s).ok()) {
             if !cached.records.is_empty() || now.saturating_sub(cached.fetched_at) < NOT_FOUND_LIFETIME_SECS {
@@ -489,7 +633,7 @@ impl LrcLibProvider<'_> {
             }
         }
 
-        let url = Url::parse_with_params(&format!("https://lrclib.net/api/{endpoint}"), params)
+        let url = Url::parse_with_params(&format!("{}/api/{endpoint}", self.base_url), params)
             .map_err(|e| LyricsError::Service(e.to_string()))?;
         let response = self.request(url).await?;
         let records = match response.status {
@@ -507,7 +651,8 @@ impl LrcLibProvider<'_> {
     async fn request(&self, url: Url) -> Result<HttpResponse, LyricsError> {
         for attempt in 1..=MAX_ATTEMPTS {
             self.gate.wait_turn().await?;
-            let response = (self.transport)(url.clone()).await?;
+            let request = HttpRequest { url: url.clone(), headers: self.headers.clone() };
+            let response = (self.transport)(request).await?;
             match response.status {
                 429 => {
                     let pause = retry_delay(response.retry_after.as_deref(), SystemTime::now());
@@ -534,7 +679,7 @@ impl LyricsProvider for LrcLibProvider<'_> {
                 params.push(("duration", duration.to_string()));
             }
             let records = self.records("get", &params, |s| serde_json::from_str(s).map(|r| vec![r])).await?;
-            Ok(records.into_iter().next().map(Into::into))
+            Ok(records.into_iter().next().map(|r| r.candidate(self.name)))
         })
     }
 
@@ -545,8 +690,116 @@ impl LyricsProvider for LrcLibProvider<'_> {
                 params.push(("artist_name", query.primary_artist().to_string()));
             }
             let records = self.records("search", &params, |s| serde_json::from_str(s)).await?;
-            Ok(records.into_iter().map(Into::into).collect())
+            Ok(records.into_iter().map(|r| r.candidate(self.name)).collect())
         })
+    }
+}
+
+// MARK: - Lyrics.ovh (https://lyricsovh.docs.apiary.io)
+
+const OVH: &str = "Lyrics.ovh";
+
+/// Text without timestamps, looked up by artist and title only. It is the last resort, so whatever
+/// goes wrong here counts as "nothing found".
+pub struct LyricsOvhProvider<'c> {
+    transport: Transport,
+    cache: &'c LookupCache,
+    gate: Arc<RequestGate>,
+}
+
+static OVH_HEADER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^Paroles de la chanson [^\n]*\n").unwrap());
+static BLANK_LINES_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\n{3,}").unwrap());
+
+/// Some answers start with "Paroles de la chanson … par …" and leave several blank lines
+fn cleaned_ovh(text: &str) -> Option<String> {
+    let text = normalized(text)?;
+    normalized(&BLANK_LINES_RE.replace_all(&OVH_HEADER_RE.replace(&text, ""), "\n\n"))
+}
+
+/// Both names are single path segments, so "/", "?" and "#" in them are escaped too
+fn ovh_url(artist: &str, title: &str) -> Option<Url> {
+    // "." and ".." would change the path
+    if [artist, title].iter().any(|s| matches!(*s, "" | "." | "..")) {
+        return None;
+    }
+    let mut url = Url::parse("https://api.lyrics.ovh/v1").ok()?;
+    url.path_segments_mut().ok()?.push(artist).push(title);
+    Some(url)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CachedText {
+    fetched_at: u64,
+    lyrics: Option<String>,
+}
+
+impl LyricsOvhProvider<'_> {
+    async fn lyrics(&self, artist: &str, title: &str) -> Option<String> {
+        #[derive(Deserialize)]
+        struct Answer {
+            lyrics: String,
+        }
+        let url = ovh_url(artist, title)?;
+        let key = cache::make_key(OVH, "v1", &[artist, title]);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if let Some(cached) = self.cache.get(&key).and_then(|s| serde_json::from_str::<CachedText>(&s).ok()) {
+            if cached.lyrics.is_some() || now.saturating_sub(cached.fetched_at) < NOT_FOUND_LIFETIME_SECS {
+                return cached.lyrics;
+            }
+        }
+        self.gate.wait_turn().await.ok()?;
+        let response = (self.transport)(HttpRequest { url, headers: Vec::new() }).await.ok()?;
+        let lyrics = match response.status {
+            200 => cleaned_ovh(&serde_json::from_str::<Answer>(&response.body).ok()?.lyrics),
+            404 => None,
+            status => {
+                if status == 429 {
+                    let pause = retry_delay(response.retry_after.as_deref(), SystemTime::now());
+                    self.gate.block(pause.unwrap_or(Duration::from_secs(30)));
+                }
+                return None;
+            }
+        };
+        let answer = CachedText { fetched_at: now, lyrics };
+        if let Ok(json) = serde_json::to_string(&answer) {
+            self.cache.set(&key, &json);
+        }
+        answer.lyrics
+    }
+}
+
+impl LyricsProvider for LyricsOvhProvider<'_> {
+    fn exact_match<'a>(&'a self, query: &'a LyricsQuery) -> BoxFuture<'a, Result<Option<LyricsCandidate>, LyricsError>> {
+        Box::pin(async move {
+            let artist = query.primary_artist();
+            Ok(self.lyrics(artist, &query.title).await.map(|text| {
+                LyricsCandidate {
+                    id: OVH.into(),
+                    source: OVH.into(),
+                    title: query.title.clone(),
+                    artist: artist.into(),
+                    album: String::new(),
+                    duration: None,
+                    instrumental: false,
+                    synced: None,
+                    plain: Some(text),
+                }
+                .cleaned()
+            }))
+        })
+    }
+
+    fn search<'a>(&'a self, _query: &'a LyricsQuery) -> BoxFuture<'a, Result<Vec<LyricsCandidate>, LyricsError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn provides_synced(&self) -> bool {
+        false
+    }
+
+    fn has_search(&self) -> bool {
+        false
     }
 }
 
@@ -726,8 +979,8 @@ mod tests {
             let requests = Arc::new(Mutex::new(Vec::new()));
             let log = requests.clone();
             let answers = Arc::new(Mutex::new(VecDeque::from(answers)));
-            let transport: Transport = Arc::new(move |url| {
-                log.lock().unwrap().push(url);
+            let transport: Transport = Arc::new(move |request: HttpRequest| {
+                log.lock().unwrap().push(request.url);
                 let mut answers = answers.lock().unwrap();
                 let answer = if answers.len() > 1 { answers.pop_front() } else { answers.front().cloned() };
                 Box::pin(async move { answer.unwrap() })
@@ -735,7 +988,14 @@ mod tests {
             let gate = Arc::new(RequestGate::new(1000, Duration::from_secs(1)));
             Self {
                 requests,
-                providers: vec![Arc::new(LrcLibProvider { transport, cache, gate })],
+                providers: vec![Arc::new(LrcLibProvider {
+                    name: LRCLIB,
+                    base_url: LRCLIB_URL.into(),
+                    headers: Vec::new(),
+                    transport,
+                    cache,
+                    gate,
+                })],
                 _folder: folder,
             }
         }
@@ -1006,5 +1266,183 @@ mod tests {
         assert_eq!(run(track("b.mp3", ""), false).await, (LyricsStatus::Synced, true, false));
         assert_eq!(run(track("b.mp3", "Mine"), false).await, (LyricsStatus::Skipped, false, false));
         assert_eq!(run(track("b.mp3", "Mine"), true).await, (LyricsStatus::Synced, true, true));
+    }
+
+    // MARK: - The chain of sources
+
+    /// Answers by host; a host without an answer says 404
+    #[derive(Default)]
+    struct Hosts {
+        answers: Mutex<std::collections::HashMap<&'static str, Result<HttpResponse, LyricsError>>>,
+        requests: Mutex<Vec<HttpRequest>>,
+    }
+
+    impl Hosts {
+        fn answer(&self, host: &'static str, answer: Result<HttpResponse, LyricsError>) {
+            self.answers.lock().unwrap().insert(host, answer);
+        }
+
+        fn hosts(&self) -> Vec<String> {
+            self.requests.lock().unwrap().iter().map(|r| r.url.host_str().unwrap().to_string()).collect()
+        }
+    }
+
+    struct Chain {
+        server: Arc<Hosts>,
+        cache: &'static LookupCache,
+        _folder: TempFolder,
+    }
+
+    impl Chain {
+        fn new() -> Self {
+            let folder = TempFolder::new();
+            let cache = Box::leak(Box::new(LookupCache::new(folder.0.clone(), 3600, 1000, 10_000_000)));
+            Self { server: Arc::default(), cache, _folder: folder }
+        }
+
+        fn transport(&self) -> Transport {
+            let server = self.server.clone();
+            Arc::new(move |request: HttpRequest| {
+                let host = request.url.host_str().unwrap().to_string();
+                server.requests.lock().unwrap().push(request);
+                let answer = server.answers.lock().unwrap().get(host.as_str()).cloned();
+                Box::pin(async move { answer.unwrap_or_else(|| status(404, None)) })
+            })
+        }
+
+        fn lrc(&self, name: &'static str, base_url: &str) -> Arc<dyn LyricsProvider> {
+            let headers = if name == "Karalyr" { vec![("X-Karalyr-Client", "TagCraft/test".to_string())] } else { vec![] };
+            Arc::new(LrcLibProvider {
+                name,
+                base_url: base_url.into(),
+                headers,
+                transport: self.transport(),
+                cache: self.cache,
+                gate: Arc::new(RequestGate::new(100, Duration::from_secs(1))),
+            })
+        }
+
+        fn providers(&self) -> Vec<Arc<dyn LyricsProvider>> {
+            vec![
+                self.lrc(LRCLIB, LRCLIB_URL),
+                self.lrc("Karalyr", KARALYR_URL),
+                Arc::new(LyricsOvhProvider {
+                    transport: self.transport(),
+                    cache: self.cache,
+                    gate: Arc::new(RequestGate::new(100, Duration::from_secs(1))),
+                }),
+            ]
+        }
+    }
+
+    fn song(title: &str) -> LyricsQuery {
+        LyricsQuery::new(title, "Artist", "", 200.0)
+    }
+
+    #[tokio::test]
+    async fn falls_back_when_the_first_source_has_nothing() {
+        let chain = Chain::new();
+        let enhanced = "[00:01.00]<00:01.00>Hello <00:01.50>world";
+        chain.server.answer(
+            "www.karalyr.com",
+            ok(json!({"id": 7, "trackName": "Song", "artistName": "Artist", "duration": 200, "syncedLyrics": enhanced})),
+        );
+        let found = find(&chain.providers(), &song("Song"), PREFER).await.unwrap();
+        assert_eq!(found.result, LyricsResult::Synced(enhanced.into()));
+        assert_eq!(found.candidates[0].source, "Karalyr");
+        assert_eq!(found.candidates[0].plain.as_deref(), Some("Hello world"));
+        assert_eq!(chain.server.hosts(), ["lrclib.net", "lrclib.net", "www.karalyr.com"]);
+        let requests = chain.server.requests.lock().unwrap();
+        assert!(requests[0].headers.is_empty());
+        assert_eq!(requests[2].headers, [("X-Karalyr-Client", "TagCraft/test".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn lyrics_ovh_is_the_last_resort_and_only_for_plain_text() {
+        let chain = Chain::new();
+        chain.server.answer(
+            "api.lyrics.ovh",
+            ok(json!({"lyrics": "Paroles de la chanson Song par Artist\r\nOne\n\n\n\nTwo"})),
+        );
+        let found = find(&chain.providers(), &song("Song"), PREFER).await.unwrap();
+        assert_eq!(found.result, LyricsResult::Plain("One\n\nTwo".into()));
+        assert_eq!(found.selected_id.as_deref(), Some("Lyrics.ovh"));
+
+        let before = chain.server.hosts().len();
+        let synced = find(&chain.providers(), &song("Other"), LyricsPreference::SyncedOnly).await.unwrap();
+        assert_eq!(synced.result, LyricsResult::NotFound);
+        assert!(!chain.server.hosts()[before..].iter().any(|h| h == "api.lyrics.ovh"));
+    }
+
+    #[tokio::test]
+    async fn failures_of_lyrics_ovh_count_as_nothing_found() {
+        let chain = Chain::new();
+        let not_json = Ok(HttpResponse { status: 200, body: "<html>".into(), ..Default::default() });
+        for failure in [status(503, None), Err(LyricsError::TimedOut), not_json] {
+            chain.server.answer("api.lyrics.ovh", failure);
+            let found = find(&chain.providers(), &song("Song"), PREFER).await.unwrap();
+            assert_eq!(found.result, LyricsResult::NotFound);
+        }
+        // None of them was cached
+        assert_eq!(chain.server.hosts().iter().filter(|h| *h == "api.lyrics.ovh").count(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_broken_source_does_not_stop_the_others() {
+        let chain = Chain::new();
+        chain.server.answer("lrclib.net", Err(LyricsError::TimedOut));
+        chain.server.answer(
+            "www.karalyr.com",
+            ok(json!({"id": 1, "trackName": "Song", "artistName": "Artist", "duration": 200, "syncedLyrics": "[00:01.00]Line"})),
+        );
+        let found = find(&chain.providers(), &song("Song"), PREFER).await.unwrap();
+        assert_eq!(found.result, LyricsResult::Synced("[00:01.00]Line".into()));
+
+        // Nothing anywhere: the failure is reported for this track
+        chain.server.answer("www.karalyr.com", status(500, None));
+        let failed = find(&chain.providers(), &song("Other"), PREFER).await;
+        assert_eq!(failed, Err(LyricsError::TimedOut));
+
+        chain.server.answer("api.lyrics.ovh", ok(json!({"lyrics": "Words"})));
+        let all = alternatives(&chain.providers(), &song("Third"), PREFER).await.unwrap();
+        assert_eq!(all.iter().map(|c| c.source.as_str()).collect::<Vec<_>>(), ["Lyrics.ovh"]);
+    }
+
+    #[test]
+    fn custom_address() {
+        assert_eq!(normalized_endpoint(" https://my.host/lrc// ").as_deref(), Some("https://my.host/lrc"));
+        assert_eq!(normalized_endpoint("http://192.168.1.5:3000").as_deref(), Some("http://192.168.1.5:3000"));
+        for bad in [
+            "", "my.host", "ftp://my.host", "https://", "https://my.host/?a=1", "https://my.host#x",
+            "https://user:secret@my.host", "https://my host",
+        ] {
+            assert_eq!(normalized_endpoint(bad), None, "{bad}");
+        }
+        let sources: LyricsSources =
+            serde_json::from_value(json!({"useKaralyr": true, "customUrl": "http://localhost:3000/"})).unwrap();
+        assert_eq!(sources.providers().len(), 4);
+        assert_eq!(LyricsSources::default().providers().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn every_server_has_its_own_cache() {
+        let chain = Chain::new();
+        let record = |text: &str| ok(json!({"id": 1, "trackName": "Song", "artistName": "Artist", "plainLyrics": text}));
+        chain.server.answer("one.test", record("One"));
+        chain.server.answer("two.test", record("Two"));
+        let one = chain.lrc(CUSTOM, "https://one.test").exact_match(&song("Song")).await.unwrap().unwrap();
+        let two = chain.lrc(CUSTOM, "https://two.test").exact_match(&song("Song")).await.unwrap().unwrap();
+        assert_eq!((one.plain.as_deref(), two.plain.as_deref()), (Some("One"), Some("Two")));
+        assert_eq!(chain.server.requests.lock().unwrap()[0].url.path(), "/api/get");
+    }
+
+    #[test]
+    fn lyrics_ovh_address() {
+        assert_eq!(
+            ovh_url("AC/DC", "Who? #1 100%").unwrap().as_str(),
+            "https://api.lyrics.ovh/v1/AC%2FDC/Who%3F%20%231%20100%25"
+        );
+        assert!(ovh_url("..", "a").is_none());
+        assert!(ovh_url("", "a").is_none());
     }
 }

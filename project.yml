@@ -51,6 +51,9 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # Same look whether the app is built with Xcode 16 or 26
         UIDesignRequiresCompatibility: true
+        # A lyrics server of the user's own (Custom URL) may only speak http
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
         CFBundleLocalizations:
           - en
           - ru

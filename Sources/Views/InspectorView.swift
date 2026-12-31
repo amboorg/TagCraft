@@ -113,6 +113,14 @@ public struct InspectorView: View {
                     .buttonStyle(PillButtonStyle(prominent: false))
                     .help(String(localized: "Fingerprint Lookup (AcoustID)", comment: "Tooltip for AcoustID fingerprint lookup button"))
 
+                    Button {
+                        store.showImportURLSheet = true
+                    } label: {
+                        Image(systemName: "link")
+                    }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .help(String(localized: "Import from URL…", comment: "Menu item to take tags from a link"))
+
                     if track.hasChanges {
                         Button {
                             store.revertTracks(ids: [track.id])

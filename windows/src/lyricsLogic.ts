@@ -123,6 +123,12 @@ export function chooseLyrics(
   };
 }
 
+/** The service of the result a row shows */
+export function rowSource(row: LyricsRow): string | null {
+  if (!isFinished(row)) return null;
+  return row.candidates.find((c) => c.id === row.selectedId)?.source ?? null;
+}
+
 export function addCandidates(row: LyricsRow, found: LyricsCandidate[]): LyricsRow {
   const known = new Set(row.candidates.map((c) => c.id));
   return { ...row, candidates: [...row.candidates, ...found.filter((c) => !known.has(c.id))], loadedMore: true };

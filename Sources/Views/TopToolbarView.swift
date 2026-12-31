@@ -49,6 +49,12 @@ public struct TopToolbarView: View {
                             Divider()
 
                             Button {
+                                store.showImportURLSheet = true
+                            } label: {
+                                Label(String(localized: "Import from URL…", comment: "Menu item to take tags from a link"), systemImage: "link")
+                            }
+
+                            Button {
                                 store.showFetchLyricsSheet = true
                             } label: {
                                 Label(String(localized: "Fetch Lyrics…", comment: "Menu item to find lyrics for tracks"), systemImage: "quote.bubble")

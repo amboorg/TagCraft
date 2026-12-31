@@ -1,4 +1,5 @@
 mod audio;
+mod bandcamp;
 mod batch_tools;
 mod cache;
 mod credentials;
@@ -378,9 +379,10 @@ async fn fetch_lyrics(
     run_id: String,
     inputs: Vec<LookupTrackInput>,
     options: lyrics::LyricsOptions,
+    sources: lyrics::LyricsSources,
 ) -> Result<(), String> {
     let cancel = runs.0.begin(&run_id);
-    let providers = Arc::new(lyrics::providers());
+    let providers = Arc::new(sources.providers());
     let slots = Arc::new(Semaphore::new(LYRICS_JOBS));
     let mut handles = Vec::with_capacity(inputs.len());
     for input in inputs {
@@ -412,8 +414,12 @@ fn cancel_lyrics(runs: State<'_, LyricsRuns>, run_id: String) {
 
 /// Everything the lyrics services have for a track, to pick another version by hand
 #[tauri::command]
-async fn search_lyrics(input: LookupTrackInput) -> Result<Vec<lyrics::LyricsCandidate>, String> {
-    lyrics::alternatives(&lyrics::providers(), &lyrics::LyricsQuery::from_track(&input))
+async fn search_lyrics(
+    input: LookupTrackInput,
+    sources: lyrics::LyricsSources,
+    preference: lyrics::LyricsPreference,
+) -> Result<Vec<lyrics::LyricsCandidate>, String> {
+    lyrics::alternatives(&sources.providers(), &lyrics::LyricsQuery::from_track(&input), preference)
         .await
         .map_err(|e| e.to_string())
 }
@@ -426,6 +432,12 @@ async fn save_lyrics_files(
     tokio::task::spawn_blocking(move || lyrics::save_files(inputs, overwrite))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Reads a release from a Bandcamp link and suggests which file gets which track. Changes nothing.
+#[tauri::command]
+async fn load_bandcamp(url: String, inputs: Vec<LookupTrackInput>) -> Result<bandcamp::BandcampImport, String> {
+    bandcamp::load(&url, &inputs).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -581,6 +593,7 @@ pub fn run() {
             cancel_lyrics,
             search_lyrics,
             save_lyrics_files,
+            load_bandcamp,
             enrich_candidate,
             search_covers,
             fetch_artwork_url,

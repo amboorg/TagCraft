@@ -46,6 +46,16 @@ public struct AutoTagSettingsView: View {
 
                 Divider()
 
+                Text("Lyrics Sources", comment: "Section header for lyrics services")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    LyricsSourceToggles(sources: $store.lyricsSources)
+                }
+                LyricsEndpointField(text: $store.lyricsSources.customURL)
+
+                Divider()
+
                 // Discogs Token
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {

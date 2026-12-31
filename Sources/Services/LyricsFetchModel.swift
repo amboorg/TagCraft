@@ -54,6 +54,12 @@ public final class LyricsFetchModel {
             if case .found(let result) = status { return result.text }
             return nil
         }
+
+        /// Which service the shown result came from
+        public var source: String? {
+            guard case .found = status else { return nil }
+            return candidates.first { $0.id == selectedID }?.source
+        }
     }
 
     public private(set) var rows: [Row] = []
@@ -61,12 +67,14 @@ public final class LyricsFetchModel {
     public private(set) var preference: LyricsPreference = .preferSynced
     private var overwrite = false
 
-    private let finder: LyricsFinder
+    /// Replaces the sources of the settings, for tests
+    private let fixedFinder: LyricsFinder?
+    private var finder = LyricsFinder(providers: [])
     private var task: Task<Void, Never>?
     private var runID = UUID()
 
-    public init(finder: LyricsFinder = LyricsFinder(providers: [LrcLibProvider()])) {
-        self.finder = finder
+    public init(finder: LyricsFinder? = nil) {
+        fixedFinder = finder
     }
 
     public var finishedCount: Int {
@@ -90,8 +98,10 @@ public final class LyricsFetchModel {
     // MARK: - Search
 
     public func start(
-        tracks: [AudioTrack], destination: LyricsDestination, preference: LyricsPreference, overwrite: Bool
+        tracks: [AudioTrack], destination: LyricsDestination, preference: LyricsPreference, overwrite: Bool,
+        sources: LyricsSources = LyricsSources()
     ) {
+        finder = fixedFinder ?? LyricsFinder(providers: sources.providers())
         task?.cancel()
         let run = UUID()
         runID = run
@@ -163,7 +173,7 @@ public final class LyricsFetchModel {
         let run = runID
         update(id, run: run) { $0.isLoadingMore = true }
         do {
-            let found = try await finder.alternatives(for: row.query)
+            let found = try await finder.alternatives(for: row.query, preference: preference)
             update(id, run: run) {
                 let known = Set($0.candidates.map(\.id))
                 $0.candidates += found.filter { !known.contains($0.id) }

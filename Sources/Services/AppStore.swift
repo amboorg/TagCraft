@@ -126,6 +126,10 @@ public final class AppStore {
     public var showOrganizeFilesSheet: Bool = false
     public var showExportTracklistSheet: Bool = false
     public var showFetchLyricsSheet: Bool = false
+    public var showImportURLSheet: Bool = false
+    public var lyricsSources = LyricsSources.load() {
+        didSet { lyricsSources.save() }
+    }
     public var showSearchOptionsPopover: Bool = false
 
     public let player = AudioPlayerService()
@@ -1002,6 +1006,46 @@ public final class AppStore {
         tracks[idx].draft = merged.merged
         lookupSnapshots[trackID] = (initial, merged.nextLastApplied)
         lookupRuns[trackID] = nil
+    }
+
+    /// Puts an imported release into the drafts, like a search result; Save writes it
+    public func stageImport(
+        _ release: BandcampRelease, matches: [UUID: Int], artwork: ArtworkData?, overwrite: Bool
+    ) {
+        var applied = 0
+        for (trackID, index) in matches where release.tracks.indices.contains(index) {
+            guard let idx = tracks.firstIndex(where: { $0.id == trackID }) else { continue }
+            var metadata = BandcampImport.metadata(of: release, track: index)
+            metadata.artwork = artwork?.normalizedForEmbedding(maxDimension: 1200)
+            let draft = tracks[idx].draft
+            let (initial, lastApplied) = lookupSnapshots[trackID] ?? (draft, draft)
+            let merged = AudioMetadata.mergedPreservingUserEdits(
+                initial: initial,
+                lastApplied: lastApplied,
+                current: draft,
+                incoming: metadata,
+                overwriteExisting: overwrite,
+                includeArtwork: metadata.artwork != nil
+            )
+            tracks[idx].draft = merged.merged
+            lookupSnapshots[trackID] = (initial, merged.nextLastApplied)
+            // A search that is still running must not replace what the user chose here
+            lookupRuns[trackID] = nil
+            let candidate = SearchCandidate(
+                id: "bandcamp-\(release.pageURL.absoluteString)-\(index)",
+                source: .bandcamp,
+                metadata: metadata,
+                artworkURL: release.imageURL,
+                thumbnailURL: release.imageURL,
+                duration: release.tracks[index].duration,
+                score: 1
+            )
+            tracks[idx].candidates = [candidate] + tracks[idx].candidates.filter { $0.source != .bandcamp }
+            tracks[idx].selectedCandidateID = candidate.id
+            tracks[idx].status = .matched(confidence: 1, source: .bandcamp)
+            applied += 1
+        }
+        showToast(String(localized: "Tracks with imported tags: \(applied)", comment: "Toast after applying tags from a link"))
     }
 
     // MARK: - Manual & Batch Editing

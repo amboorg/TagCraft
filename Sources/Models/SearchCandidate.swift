@@ -6,6 +6,8 @@ public enum MetadataSource: String, CaseIterable, Identifiable, Sendable {
     case musicBrainz = "MusicBrainz"
     case discogs = "Discogs"
     case acoustID = "AcoustID"
+    /// Only by a link the user gives
+    case bandcamp = "Bandcamp"
 
     public var id: String { rawValue }
 
@@ -16,6 +18,7 @@ public enum MetadataSource: String, CaseIterable, Identifiable, Sendable {
         case .musicBrainz: return "orange"
         case .discogs: return "blue"
         case .acoustID: return "green"
+        case .bandcamp: return "teal"
         }
     }
 }

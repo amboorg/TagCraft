@@ -218,6 +218,12 @@ struct TagCraftApp: App {
                 }
                 .disabled(store.tracks.isEmpty || store.isFileOperationInProgress)
 
+                Button(String(localized: "Import from URL…", comment: "Menu item to take tags from a link")) {
+                    store.showImportURLSheet = true
+                }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+                .disabled(store.tracks.isEmpty)
+
                 Button(String(localized: "Fetch Lyrics…", comment: "Menu item to find lyrics for tracks")) {
                     store.showFetchLyricsSheet = true
                 }

@@ -56,7 +56,8 @@ public struct LyricsCandidate: Identifiable, Equatable, Sendable {
         self.duration = duration
         self.isInstrumental = isInstrumental
         let synced = synced.flatMap(LRC.normalized)
-        let plain = plain.flatMap(LRC.normalized)
+        // Word times of "enhanced LRC" belong to the synced text only
+        let plain = plain.flatMap(LRC.normalized).map { LRC.hasWordTimestamps($0) ? LRC.plainText(from: $0) : $0 }
         // Some entries hold text without a single timestamp in the field for synced lyrics
         let hasTimestamps = synced.map(LRC.hasTimestamps) ?? false
         self.synced = hasTimestamps ? synced : nil
@@ -74,10 +75,19 @@ public struct LyricsCandidate: Identifiable, Equatable, Sendable {
 /// A source of lyrics. `LyricsFinder` asks several of them one after another.
 public protocol LyricsProvider: Sendable {
     var name: String { get }
+    /// False for a service that only has text without timestamps
+    var providesSynced: Bool { get }
+    /// False for a service that can only be asked for one exact track
+    var hasSearch: Bool { get }
     /// The entry for exactly this recording; nil when the service does not have it
     func exactMatch(for query: LyricsQuery) async throws -> LyricsCandidate?
     /// Everything similar, in the order of the service
     func search(for query: LyricsQuery) async throws -> [LyricsCandidate]
+}
+
+public extension LyricsProvider {
+    var providesSynced: Bool { true }
+    var hasSearch: Bool { true }
 }
 
 public enum LyricsError: LocalizedError, Equatable {
@@ -101,6 +111,8 @@ public enum LyricsError: LocalizedError, Equatable {
 
 public enum LRC {
     private static let timestamp = #"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]"#
+    /// `<mm:ss.xx>` before single words
+    private static let wordTimestamp = #"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>"#
 
     /// "\n" line ends and no blank lines around the text; nil when nothing is left
     public static func normalized(_ text: String) -> String? {
@@ -115,13 +127,22 @@ public enum LRC {
         text.range(of: timestamp, options: .regularExpression) != nil
     }
 
+    public static func hasWordTimestamps(_ text: String) -> Bool {
+        text.range(of: wordTimestamp, options: .regularExpression) != nil
+    }
+
     /// Text without timestamps and without header lines such as `[ar:Artist]`
     public static func plainText(from text: String) -> String {
         text.components(separatedBy: "\n")
             .filter { $0.range(of: #"^\s*\[[A-Za-z#]+:.*\]\s*$"#, options: .regularExpression) == nil }
-            .map {
-                $0.replacingOccurrences(of: timestamp, with: "", options: .regularExpression)
-                    .trimmingCharacters(in: .whitespaces)
+            .map { line in
+                var text = line.replacingOccurrences(of: timestamp, with: "", options: .regularExpression)
+                if hasWordTimestamps(text) {
+                    // Spaces stood on both sides of a removed time
+                    text = text.replacingOccurrences(of: wordTimestamp, with: "", options: .regularExpression)
+                        .replacingOccurrences(of: #" {2,}"#, with: " ", options: .regularExpression)
+                }
+                return text.trimmingCharacters(in: .whitespaces)
             }
             .joined(separator: "\n")
     }
@@ -199,7 +220,7 @@ public struct LyricsFinder: Sendable {
         var match = LyricsMatch()
         guard !query.title.isEmpty else { return match }
         var failure: Error?
-        for provider in providers {
+        for provider in providers where provider.providesSynced || preference != .syncedOnly {
             do {
                 if !query.artist.isEmpty, let exact = try await provider.exactMatch(for: query) {
                     match.candidates.append(exact)
@@ -208,6 +229,7 @@ public struct LyricsFinder: Sendable {
                         return LyricsMatch(result: result, selectedID: exact.id, candidates: match.candidates)
                     }
                 }
+                guard provider.hasSearch else { continue }
                 let known = Set(match.candidates.map(\.id))
                 let found = try await provider.search(for: query)
                 match.candidates += found.filter { !known.contains($0.id) }
@@ -226,11 +248,27 @@ public struct LyricsFinder: Sendable {
         return match
     }
 
-    public func alternatives(for query: LyricsQuery) async throws -> [LyricsCandidate] {
+    /// Everything every source has; one that fails only matters when nothing was found at all
+    public func alternatives(
+        for query: LyricsQuery,
+        preference: LyricsPreference = .preferSynced
+    ) async throws -> [LyricsCandidate] {
         var all: [LyricsCandidate] = []
-        for provider in providers {
-            all += try await provider.search(for: query)
+        var failure: Error?
+        for provider in providers where provider.providesSynced || preference != .syncedOnly {
+            do {
+                if provider.hasSearch {
+                    all += try await provider.search(for: query)
+                } else if let exact = try await provider.exactMatch(for: query) {
+                    all.append(exact)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                failure = failure ?? error
+            }
         }
+        if all.isEmpty, let failure { throw failure }
         return all
     }
 

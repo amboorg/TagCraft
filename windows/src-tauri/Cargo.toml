@@ -1,6 +1,6 @@
 [package]
 name = "tagcraft"
-version = "1.4.2"
+version = "1.4.3"
 description = "Modern batch audio tag & HD cover art editor for Windows 10/11"
 authors = ["amboorg"]
 license = "GPL-3.0-only"

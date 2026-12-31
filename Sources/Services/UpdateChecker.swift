@@ -39,7 +39,7 @@ public final class UpdateChecker {
     }
 
     public var currentVersion: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.2"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.4.3"
         return short.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

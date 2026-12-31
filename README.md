@@ -19,14 +19,14 @@ xattr -dr com.apple.quarantine /Applications/TagCraft.app
 ```
 
 #### Manual Download
-1. Download `TagCraft-1.4.1-macOS.zip` (Universal `x86_64 arm64`) and extract it.
+1. Download `TagCraft-1.4.2-macOS.zip` (Universal `x86_64 arm64`) and extract it.
 2. Drag `TagCraft.app` into **Applications**.
 3. On first launch (since the build is locally signed without a paid Apple Developer ID): right-click `TagCraft.app` → **Open** (or run `xattr -dr com.apple.quarantine /Applications/TagCraft.app` in Terminal).
 
 ### Windows 10 / 11 (x64)
 
 #### Installer
-1. Download the `TagCraft_1.4.1_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
+1. Download the `TagCraft_1.4.2_x64-setup.exe` installer from **[Releases](https://github.com/amboorg/TagCraft/releases/latest)**.
 2. Run the installer — no administrator privileges required.
 3. On first launch, Windows SmartScreen may show a warning (build without a paid EV certificate) — click **More info → Run anyway**.
 

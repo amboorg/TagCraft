@@ -13,6 +13,8 @@ import {
   applyCandidateChoice,
   applyLookupResult,
   applyRenameOutcomes,
+  applyRelocatedTracks,
+  isPathInside,
   beginCandidateChoice,
   beginTrackLookup,
   buildSaveRequest,
@@ -513,5 +515,20 @@ describe("Track list window", () => {
     assert.equal(centeredScrollTop(100, 520, 5000, 52), 5200 - 234);
     assert.equal(centeredScrollTop(4999, 520, 5000, 52), 5000 * 52 - 520);
     assert.equal(centeredScrollTop(2, 520, 4, 52), 0);
+  });
+});
+
+describe("folder rename", () => {
+  it("finds the tracks below a folder regardless of separators and letter case", () => {
+    assert.equal(isPathInside("C:\\Music\\Album\\01.flac", "c:\\music\\album"), true);
+    assert.equal(isPathInside("/Music/Album/CD1/01.flac", "/Music/Album/"), true);
+    assert.equal(isPathInside("/Music/Album 2/01.flac", "/Music/Album"), false);
+  });
+
+  it("moves only the relocated tracks and keeps their other state", () => {
+    const tracks = ["a", "b"].map((id) => ({ id, path: `/m/old/${id}`, parentFolder: "old" }) as TrackState);
+    const next = applyRelocatedTracks(tracks, [{ id: "a", path: "/m/new/a", parentFolder: "new" }]);
+    assert.deepEqual(next[0], { id: "a", path: "/m/new/a", parentFolder: "new" });
+    assert.equal(next[1], tracks[1]);
   });
 });

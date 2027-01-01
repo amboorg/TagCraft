@@ -84,7 +84,7 @@ public struct MainWindowView: View {
             FindReplaceSheet(store: store)
         }
         .sheet(isPresented: $store.showOrganizeFilesSheet) {
-            OrganizeFilesSheet(store: store)
+            OrganizeSheet(store: store)
         }
         .sheet(isPresented: $store.showImportURLSheet) {
             ImportURLSheet(store: store)

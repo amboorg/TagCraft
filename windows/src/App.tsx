@@ -13,6 +13,7 @@ import {
   Download,
   ExternalLink,
   FolderInput,
+  FolderPen,
   FolderOpen,
   ImagePlus,
   Link,
@@ -55,6 +56,7 @@ import {
   LoadedTracks,
   OrganizeExecutionSummary,
   OrganizeMode,
+  FolderRenameSummary,
   RenameTrackOutcome,
   SaveTrackOutcome,
   SearchCandidate,
@@ -69,6 +71,8 @@ import {
   applyCandidateChoice,
   applyLookupResult,
   applyRenameOutcomes,
+  applyRelocatedTracks,
+  isPathInside,
   applySaveOutcomes,
   beginCandidateChoice,
   beginTrackLookup,
@@ -99,6 +103,7 @@ import {
   FindReplaceModal,
   OrganizeFilesModal,
 } from "./components/BatchToolsModals";
+import { OrganizeTabs, RenameFoldersModal, type OrganizeTab } from "./components/RenameFoldersModal";
 import { FetchLyricsModal } from "./components/FetchLyricsModal";
 import { ImportUrlModal } from "./components/ImportUrlModal";
 import { LyricsEndpointField, LyricsSourceToggles } from "./components/LyricsSourceControls";
@@ -233,6 +238,7 @@ export default function App() {
   const [showFilenameModal, setShowFilenameModal] = useState(false);
   const [showFindReplaceModal, setShowFindReplaceModal] = useState(false);
   const [showOrganizeModal, setShowOrganizeModal] = useState(false);
+  const [organizeTab, setOrganizeTab] = useState<OrganizeTab>("files");
   const [showExportModal, setShowExportModal] = useState(false);
   const [showLyricsModal, setShowLyricsModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -859,7 +865,7 @@ export default function App() {
         setShowFindReplaceModal(true);
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m" && tracks.length > 0) {
         e.preventDefault();
-        if (!fileOpLockRef.current.isBusy()) setShowOrganizeModal(true);
+        if (!fileOpLockRef.current.isBusy()) openOrganize("files");
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "e" && tracks.length > 0) {
         e.preventDefault();
         setShowExportModal(true);
@@ -1345,6 +1351,33 @@ export default function App() {
     }
   };
 
+  const openOrganize = (tab: OrganizeTab) => {
+    setOrganizeTab(tab);
+    setShowOrganizeModal(true);
+  };
+
+  // The player must let go of its file before the folder around it gets another name
+  const handleBeforeFolderRename = (folders: string[]) => {
+    const playing = tracksRef.current.find((t) => t.id === playingId);
+    if (playing && folders.some((folder) => isPathInside(playing.path, folder))) {
+      stopAndUnloadPlayer();
+    }
+  };
+
+  const handleFoldersRenamed = (summary: FolderRenameSummary) => {
+    tracksRef.current = applyRelocatedTracks(tracksRef.current, summary.tracks);
+    setTracks((prev) => applyRelocatedTracks(prev, summary.tracks));
+    setOpenedFolders(summary.openedFolders);
+    const { renamedCount, skippedCount, failedCount } = summary;
+    if (failedCount > 0) {
+      const reason = summary.outcomes.find((o) => !o.ok)?.error;
+      const counts = tr("Renamed folders: %lld, skipped: %lld, failed: %lld", renamedCount, skippedCount, failedCount);
+      notify(reason ? `${counts} — ${trError(reason)}` : counts, true);
+    } else {
+      notify(renamedCount > 0 ? tr("Renamed folders: %lld", renamedCount) : tr("No folders to rename"));
+    }
+  };
+
   const applyRenameFiles = async () => {
     if (!tryBeginFileOp("renaming")) {
       notify(tr("Another file operation is already in progress"), true);
@@ -1426,9 +1459,12 @@ export default function App() {
                     <Replace size={14} /> <span style={{ flex: 1 }}>{tr("Find & Replace / Transform")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧F</span>
                   </button>
-                  <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); setShowOrganizeModal(true); }}>
+                  <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); openOrganize("files"); }}>
                     <FolderInput size={14} /> <span style={{ flex: 1 }}>{tr("Organize / Move to Folders")}…</span>
                     <span style={{ fontSize: 10, color: "var(--text-ter)" }}>Ctrl+⇧M</span>
+                  </button>
+                  <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); openOrganize("folders"); }}>
+                    <FolderPen size={14} /> {tr("Rename Folder from Tags…")}
                   </button>
                   <button className="menu-item" disabled={isFileOpBusy} onClick={() => { setShowToolsMenu(false); setShowRenameModal(true); }}>
                     <FolderOpen size={14} /> {tr("Rename Files from Tags…")}
@@ -2288,8 +2324,24 @@ export default function App() {
       )}
 
       {/* Organize / Move to Folders Modal */}
-      {showOrganizeModal && (
+      {showOrganizeModal && organizeTab === "folders" && (
+        <RenameFoldersModal
+          tracks={tracks}
+          selectedTracks={selectedTracks}
+          openedFolders={openedFolders}
+          isFileOpBusy={isFileOpBusy}
+          tabs={<OrganizeTabs tab={organizeTab} onChange={setOrganizeTab} />}
+          onNotify={notify}
+          onBegin={() => tryBeginFileOp("renaming")}
+          onEnd={() => endFileOp("renaming")}
+          onBeforeRename={handleBeforeFolderRename}
+          onExecuted={handleFoldersRenamed}
+          onClose={() => setShowOrganizeModal(false)}
+        />
+      )}
+      {showOrganizeModal && organizeTab === "files" && (
         <OrganizeFilesModal
+          tabs={<OrganizeTabs tab={organizeTab} onChange={setOrganizeTab} />}
           tracks={tracks}
           selectedTracks={selectedTracks}
           openedFolders={openedFolders}

@@ -526,6 +526,24 @@ async fn execute_organize_files(
 }
 
 #[tauri::command]
+async fn preview_folder_renames(
+    request: batch_tools::FolderRenameRequest,
+) -> Result<Vec<batch_tools::FolderRenamePreviewItem>, String> {
+    tokio::task::spawn_blocking(move || batch_tools::preview_folder_renames(&request))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn execute_folder_renames(
+    request: batch_tools::FolderRenameRequest,
+) -> Result<batch_tools::FolderRenameSummary, String> {
+    tokio::task::spawn_blocking(move || batch_tools::execute_folder_renames(&request))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn render_tracklist_export(
     tracks: Vec<batch_tools::ExportTrackInput>,
     format: batch_tools::TracklistExportFormat,
@@ -603,6 +621,8 @@ pub fn run() {
             preview_batch_find_replace,
             preview_organize_files,
             execute_organize_files,
+            preview_folder_renames,
+            execute_folder_renames,
             render_tracklist_export,
             export_tracklist_to_file,
             get_credentials,

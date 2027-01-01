@@ -3,6 +3,7 @@ import { getModifiedFields, mergeMetadata } from "./types.ts";
 import type {
   AudioMetadata,
   EditableField,
+  RelocatedTrack,
   RenameTrackOutcome,
   SaveTrackOutcome,
   SearchCandidate,
@@ -11,6 +12,22 @@ import type {
 } from "./types.ts";
 
 export type FileOperationKind = "importing" | "saving" | "organizing" | "renaming" | "savingLyrics";
+
+/** Whether `path` lies below `folder`; Windows does not tell letter case apart */
+export function isPathInside(path: string, folder: string): boolean {
+  const key = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return key(path).startsWith(`${key(folder)}/`);
+}
+
+/** New location of the tracks that moved with their folder; tags and unsaved edits stay */
+export function applyRelocatedTracks(tracks: TrackState[], moved: RelocatedTrack[]): TrackState[] {
+  if (!moved.length) return tracks;
+  const byId = new Map(moved.map((m) => [m.id, m]));
+  return tracks.map((t) => {
+    const to = byId.get(t.id);
+    return to ? { ...t, path: to.path, parentFolder: to.parentFolder } : t;
+  });
+}
 
 export interface FileOperationLock {
   current(): FileOperationKind | null;

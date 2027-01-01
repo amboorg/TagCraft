@@ -33,9 +33,16 @@ public struct TopToolbarView: View {
                             }
 
                             Button {
-                                store.showOrganizeFilesSheet = true
+                                store.presentOrganizeSheet(.files)
                             } label: {
                                 Label(String(localized: "Organize / Move to Folders…", comment: "Tools menu item to organize audio files into folders by template"), systemImage: "folder.badge.gearshape")
+                            }
+                            .disabled(store.isFileOperationInProgress)
+
+                            Button {
+                                store.presentOrganizeSheet(.folders)
+                            } label: {
+                                Label(String(localized: "Rename Folder from Tags…", comment: "Menu item to rename album folders in place using tags"), systemImage: "folder.badge.questionmark")
                             }
                             .disabled(store.isFileOperationInProgress)
 

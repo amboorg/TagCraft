@@ -40,6 +40,11 @@ public enum FileOperationKind: Equatable, Sendable {
     }
 }
 
+public enum OrganizeTab: Equatable, Sendable {
+    case files
+    case folders
+}
+
 public enum CloseGuardAction: Equatable, Sendable {
     case allow
     case blockBusy
@@ -124,6 +129,7 @@ public final class AppStore {
     public var showRenameFilesSheet: Bool = false
     public var showFindReplaceSheet: Bool = false
     public var showOrganizeFilesSheet: Bool = false
+    public var organizeTab: OrganizeTab = .files
     public var showExportTracklistSheet: Bool = false
     public var showFetchLyricsSheet: Bool = false
     public var showImportURLSheet: Bool = false
@@ -1341,6 +1347,75 @@ public final class AppStore {
                 } else {
                     self.showToast(String(localized: "All files are already organized or skipped", comment: "Toast when file organize had nothing to move or copy"))
                 }
+            }
+        }
+    }
+
+    public func presentOrganizeSheet(_ tab: OrganizeTab) {
+        organizeTab = tab
+        showOrganizeFilesSheet = true
+    }
+
+    /// Renames the parent folders of the selected (or all) tracks where they are
+    @discardableResult
+    public func renameFolders(
+        template: String,
+        collisionPolicy: CollisionPolicy,
+        onlySelected: Bool,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Task<Void, Never>? {
+        guard !tracks.isEmpty else { return nil }
+        guard beginFileOperation(.renaming) else {
+            showToast(String(localized: "Another file operation is already in progress", comment: "Toast when file operation is blocked by another active operation"), isError: true)
+            return nil
+        }
+
+        let allTracks = tracks
+        let scope = onlySelected && !selectedIDs.isEmpty ? selectedIDs : nil
+        let opened = openedFolders
+
+        return Task {
+            // The player must let go of its file before the folder around it gets another name
+            let plan = await Task.detached(priority: .userInitiated) {
+                FolderRenameEngine.preview(
+                    tracks: allTracks, selectedIDs: scope, template: template,
+                    collisionPolicy: collisionPolicy, homeDirectory: homeDirectory)
+            }.value
+            if let playingID = self.player.currentTrackID,
+               let playing = allTracks.first(where: { $0.id == playingID }),
+               plan.contains(where: { $0.status.willRename && FolderRenameEngine.isPath(playing.url, inside: $0.sourceURL) }) {
+                self.player.stop()
+            }
+
+            let summary = await Task.detached(priority: .userInitiated) {
+                FolderRenameEngine.execute(
+                    tracks: allTracks,
+                    selectedIDs: scope,
+                    template: template,
+                    collisionPolicy: collisionPolicy,
+                    openedFolders: opened,
+                    homeDirectory: homeDirectory
+                )
+            }.value
+
+            defer { self.endFileOperation(.renaming) }
+            for idx in self.tracks.indices {
+                if let url = summary.trackURLs[self.tracks[idx].id] {
+                    self.tracks[idx].url = url
+                }
+            }
+            self.openedFolders = summary.openedFolders
+
+            if summary.failedCount > 0 {
+                let reason = summary.outcomes.first(where: { !$0.ok })?.error ?? ""
+                self.showToast(
+                    String(localized: "Renamed folders: \(summary.renamedCount), skipped: \(summary.skippedCount), failed: \(summary.failedCount)", comment: "Toast after renaming folders with some failures") + " — " + reason,
+                    isError: true
+                )
+            } else if summary.renamedCount > 0 {
+                self.showToast(String(localized: "Renamed folders: \(summary.renamedCount)", comment: "Toast after renaming folders on disk"))
+            } else {
+                self.showToast(String(localized: "No folders to rename", comment: "Toast when folder rename had nothing to do"))
             }
         }
     }

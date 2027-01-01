@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { AlertTriangle, ArrowRight, Copy, Download, FolderOpen } from "lucide-react";
@@ -68,7 +68,7 @@ const TRANSFORM_OPTIONS: { value: BatchTextTransform; label: string }[] = [
   { value: "swapArtistTitle", label: "Swap Artist ↔ Title" },
 ];
 
-function stripArtwork(meta: AudioMetadata): AudioMetadata {
+export function stripArtwork(meta: AudioMetadata): AudioMetadata {
   return { ...meta, artwork: null };
 }
 
@@ -558,6 +558,7 @@ export function OrganizeFilesModal({
   onExecuted,
   onBeforeMove,
   onClose,
+  tabs,
 }: {
   tracks: TrackState[];
   selectedTracks: TrackState[];
@@ -569,6 +570,7 @@ export function OrganizeFilesModal({
   onBeforeMove: (movingIds: Set<string>) => void;
   onExecuted: (summary: OrganizeExecutionSummary, mode: OrganizeMode) => void;
   onClose: () => void;
+  tabs: ReactNode;
 }) {
   const [onlySelected, setOnlySelected] = useState(selectedTracks.length > 0);
   const [destinationRoot, setDestinationRoot] = useState<string>(() => {
@@ -689,6 +691,7 @@ export function OrganizeFilesModal({
   return (
     <div className="modal-backdrop" onClick={() => { if (!isRunning) onClose(); }}>
       <div className="modal-card" style={{ width: 780, padding: 18, gap: 12 }} onClick={(e) => e.stopPropagation()}>
+        {tabs}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
           <div>
             <div style={{ fontSize: 15.5, fontWeight: 600 }}>{tr("Organize / Move to Folders")}</div>

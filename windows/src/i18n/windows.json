@@ -763,5 +763,35 @@
     "ko": "Discogs 요청 실패",
     "it": "Richiesta a Discogs non riuscita",
     "pl": "Żądanie do Discogs nie powiodło się"
+  },
+  "A folder or file with this name already exists": {
+    "ru": "Папка или файл с таким именем уже есть",
+    "uk": "Папка або файл із такою назвою вже є",
+    "be": "Папка або файл з такой назвай ужо ёсць",
+    "de": "Ein Ordner oder eine Datei mit diesem Namen ist bereits vorhanden",
+    "fr": "Un dossier ou un fichier de ce nom existe déjà",
+    "es": "Ya existe una carpeta o un archivo con este nombre",
+    "ja": "同じ名前のフォルダまたはファイルが既にあります",
+    "zh-Hans": "已存在同名的文件夹或文件",
+    "th": "มีโฟลเดอร์หรือไฟล์ชื่อนี้อยู่แล้ว",
+    "pt-BR": "Já existe uma pasta ou um arquivo com este nome",
+    "ko": "같은 이름의 폴더나 파일이 이미 있습니다",
+    "it": "Esiste già una cartella o un file con questo nome",
+    "pl": "Folder lub plik o tej nazwie już istnieje"
+  },
+  "Could not rename the folder": {
+    "ru": "Не удалось переименовать папку",
+    "uk": "Не вдалося перейменувати папку",
+    "be": "Не ўдалося перайменаваць папку",
+    "de": "Der Ordner konnte nicht umbenannt werden",
+    "fr": "Impossible de renommer le dossier",
+    "es": "No se pudo renombrar la carpeta",
+    "ja": "フォルダ名を変更できませんでした",
+    "zh-Hans": "无法重命名文件夹",
+    "th": "เปลี่ยนชื่อโฟลเดอร์ไม่ได้",
+    "pt-BR": "Não foi possível renomear a pasta",
+    "ko": "폴더 이름을 바꾸지 못했습니다",
+    "it": "Impossibile rinominare la cartella",
+    "pl": "Nie udało się zmienić nazwy folderu"
   }
 }

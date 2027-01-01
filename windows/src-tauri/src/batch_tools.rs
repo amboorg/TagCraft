@@ -1383,6 +1383,566 @@ pub fn prune_empty_directories(
     removed
 }
 
+// MARK: - 3b. Rename Folders In-Place
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRenameTrackInput {
+    pub id: String,
+    pub path: String,
+    pub current: AudioMetadata,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRenameRequest {
+    /// All loaded tracks: they name the folders and move with them
+    pub tracks: Vec<FolderRenameTrackInput>,
+    /// Tracks whose folders are renamed; `None` means all of them
+    #[serde(default)]
+    pub selected_ids: Option<Vec<String>>,
+    pub template: String,
+    pub collision_policy: CollisionPolicy,
+    #[serde(default)]
+    pub opened_folders: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRenamePreviewItem {
+    pub folder_path: String,
+    pub parent_path: String,
+    pub old_name: String,
+    pub new_name: String,
+    pub destination_path: String,
+    /// Loaded tracks inside the folder, subfolders included
+    pub track_count: usize,
+    /// "ready" | "unchanged" | "collisionSuffix" | "collisionSkip" | "protected" | "mixedAlbums"
+    /// | "emptyName" | "missing"
+    pub status: String,
+}
+
+impl FolderRenamePreviewItem {
+    fn will_rename(&self) -> bool {
+        self.status == "ready" || self.status == "collisionSuffix"
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRenameOutcome {
+    pub folder_path: String,
+    pub destination_path: String,
+    pub old_name: String,
+    pub status: String,
+    pub ok: bool,
+    pub renamed: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelocatedTrack {
+    pub id: String,
+    pub path: String,
+    pub parent_folder: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRenameSummary {
+    pub outcomes: Vec<FolderRenameOutcome>,
+    pub renamed_count: usize,
+    pub skipped_count: usize,
+    pub failed_count: usize,
+    /// Every loaded track that moved with its folder
+    pub tracks: Vec<RelocatedTrack>,
+    pub opened_folders: Vec<String>,
+}
+
+/// Longest folder name in UTF-8 bytes, leaving room for a " (2)" suffix within the 255 of the file system
+const MAX_FOLDER_NAME_BYTES: usize = 240;
+
+static FOLDER_TOKEN_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)%(albumartist|artist|album|year|genre|disc)%").unwrap());
+static EMPTY_BRACKETS_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"[\(\[\{]\s*(?:\x01[\s\-–—_,.]*)+[\)\]\}]").unwrap());
+
+/// The distinct non-empty values, most frequent first; letter case does not make a difference
+fn ranked<'a>(values: impl Iterator<Item = &'a str>) -> Vec<(String, usize)> {
+    let mut found: Vec<(String, usize)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for value in values.map(str::trim).filter(|v| !v.is_empty()) {
+        let at = *index.entry(value.to_lowercase()).or_insert_with(|| {
+            found.push((value.to_string(), 0));
+            found.len() - 1
+        });
+        found[at].1 += 1;
+    }
+    // Stable sort: the first value wins a tie
+    found.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    found
+}
+
+fn majority(values: &[(String, usize)]) -> Option<&str> {
+    let total: usize = values.iter().map(|(_, count)| count).sum();
+    let (first, count) = values.first()?;
+    (values.len() == 1 || count * 2 > total).then_some(first.as_str())
+}
+
+/// `None` when the template needs an album and the folder holds several without a main one
+fn folder_token_values(
+    tracks: &[&FolderRenameTrackInput],
+    template: &str,
+) -> Option<HashMap<&'static str, String>> {
+    let field = |get: fn(&AudioMetadata) -> &str| ranked(tracks.iter().map(|t| get(&t.current)));
+    let artists = field(|m| &m.artist);
+    let album_artists = field(|m| &m.album_artist);
+    let albums = field(|m| &m.album);
+    if albums.len() > 1 && majority(&albums).is_none() && template.to_lowercase().contains("%album%") {
+        return None;
+    }
+
+    let artist = match artists.as_slice() {
+        [] => "Unknown Artist".to_string(),
+        [(only, _)] => only.clone(),
+        _ => "Various Artists".to_string(),
+    };
+    let album_artist = match album_artists.as_slice() {
+        [(only, count)] if artists.is_empty() || count * 2 > tracks.len() => only.clone(),
+        [_, _, ..] if artists.is_empty() => "Various Artists".to_string(),
+        _ => artist.clone(),
+    };
+    let album = majority(&albums)
+        .map(str::to_string)
+        .or_else(|| albums.first().map(|a| a.0.clone()))
+        .unwrap_or_else(|| "Unknown Album".to_string());
+
+    let years: Vec<String> = tracks.iter().map(|t| audio::extract_year(&t.current.year)).collect();
+    let discs: Vec<String> = tracks
+        .iter()
+        .map(|t| {
+            let raw = t.current.disc_number.trim();
+            match raw.parse::<u32>() {
+                Ok(number) if number > 0 => number.to_string(),
+                _ => raw.to_string(),
+            }
+        })
+        .collect();
+    let discs = ranked(discs.iter().map(String::as_str));
+    let disc = match discs.as_slice() {
+        [(only, _)] => only.clone(),
+        _ => String::new(),
+    };
+    let main = |values: Vec<(String, usize)>| majority(&values).unwrap_or_default().to_string();
+
+    Some(HashMap::from([
+        ("%albumartist%", album_artist),
+        ("%artist%", artist),
+        ("%album%", album),
+        ("%year%", main(ranked(years.iter().map(String::as_str)))),
+        ("%genre%", main(field(|m| &m.genre))),
+        ("%disc%", disc),
+    ]))
+}
+
+/// One safe path component: separators in the template or in tags never create another folder
+fn folder_name(template: &str, values: &HashMap<&'static str, String>) -> String {
+    let expanded = FOLDER_TOKEN_RE.replace_all(template, |captures: &Captures| {
+        let token = captures[0].to_ascii_lowercase();
+        let raw = values.get(token.as_str()).map(String::as_str).unwrap_or_default();
+        let value: String = raw.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        match value.trim() {
+            "" => "\u{1}".to_string(),
+            trimmed => trimmed.to_string(),
+        }
+    });
+    // Brackets that only held empty tags go with them; brackets inside a tag stay
+    let cleaned = EMPTY_BRACKETS_RE.replace_all(&expanded, "").replace('\u{1}', "");
+
+    let mut name = sanitize_path_component(&cleaned);
+    if name.len() > MAX_FOLDER_NAME_BYTES {
+        let mut end = MAX_FOLDER_NAME_BYTES;
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name = sanitize_path_component(&name[..end]);
+    }
+    name
+}
+
+fn is_same_entry(a: &Path, b: &Path) -> bool {
+    a == b || (path_key(a) == path_key(b) && same_file::is_same_file(a, b).unwrap_or(false))
+}
+
+fn home_directory() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Drives, the home folder and everything above it, and the standard folders of the user
+pub fn is_protected_folder(folder: &Path, home: Option<&Path>) -> bool {
+    let folder = normalize_lexical(folder);
+    if folder.parent().is_none() {
+        return true;
+    }
+    let names: Vec<String> = folder
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+            _ => None,
+        })
+        .collect();
+    let system = if cfg!(windows) {
+        names.len() == 1
+            && matches!(
+                names[0].as_str(),
+                "windows" | "program files" | "program files (x86)" | "programdata" | "users"
+            )
+    } else {
+        // "/Users", "/Volumes" and every "/Volumes/<disk>"
+        names.len() < 2 || (names.len() == 2 && names[0] == "volumes")
+    };
+    if system {
+        return true;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(own), Some(Ok(parent))) =
+            (folder.symlink_metadata(), folder.parent().map(Path::symlink_metadata))
+        {
+            if own.dev() != parent.dev() {
+                return true;
+            }
+        }
+    }
+
+    let Some(home) = home else {
+        return false;
+    };
+    let home = normalize_lexical(home);
+    let standard = [
+        "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "OneDrive", "Pictures",
+        "Public", "Videos",
+    ];
+    home.ancestors()
+        .map(Path::to_path_buf)
+        .chain(standard.iter().map(|name| home.join(name)))
+        .any(|protected| {
+            path_key(&protected) == path_key(&folder)
+                || same_file::is_same_file(&protected, &folder).unwrap_or(false)
+        })
+}
+
+pub fn preview_folder_renames(request: &FolderRenameRequest) -> Vec<FolderRenamePreviewItem> {
+    preview_folder_renames_in(request, home_directory().as_deref())
+}
+
+/// One item per folder that holds a selected track. The name comes from all loaded tracks lying
+/// directly in that folder.
+fn preview_folder_renames_in(
+    request: &FolderRenameRequest,
+    home: Option<&Path>,
+) -> Vec<FolderRenamePreviewItem> {
+    let selected: Option<HashSet<&str>> = request
+        .selected_ids
+        .as_ref()
+        .map(|ids| ids.iter().map(String::as_str).collect());
+    let parents: Vec<PathBuf> = request
+        .tracks
+        .iter()
+        .map(|t| {
+            let path = normalize_lexical(Path::new(&t.path));
+            path.parent().map(Path::to_path_buf).unwrap_or(path)
+        })
+        .collect();
+
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut folder_index: HashMap<String, Vec<usize>> = HashMap::new();
+    let find = |folders: &[PathBuf], index: &HashMap<String, Vec<usize>>, path: &Path| {
+        index
+            .get(&path_key(path))?
+            .iter()
+            .copied()
+            .find(|&i| is_same_entry(&folders[i], path))
+    };
+    for (track, parent) in request.tracks.iter().zip(&parents) {
+        if selected.as_ref().is_some_and(|ids| !ids.contains(track.id.as_str())) {
+            continue;
+        }
+        if find(&folders, &folder_index, parent).is_none() {
+            folder_index.entry(path_key(parent)).or_default().push(folders.len());
+            folders.push(parent.clone());
+        }
+    }
+
+    // Every loaded track counts for its own folder and for the listed folders above it
+    let mut direct: Vec<Vec<&FolderRenameTrackInput>> = vec![Vec::new(); folders.len()];
+    let mut counts = vec![0usize; folders.len()];
+    let mut cache: HashMap<&Path, Vec<(usize, bool)>> = HashMap::new();
+    for (track, parent) in request.tracks.iter().zip(&parents) {
+        let hits = cache.entry(parent.as_path()).or_insert_with(|| {
+            parent
+                .ancestors()
+                .filter_map(|a| find(&folders, &folder_index, a).map(|i| (i, a == parent.as_path())))
+                .collect()
+        });
+        for &(index, is_parent) in hits.iter() {
+            counts[index] += 1;
+            if is_parent {
+                direct[index].push(track);
+            }
+        }
+    }
+
+    let mut claimed: HashSet<String> = HashSet::new();
+    let mut items = Vec::with_capacity(folders.len());
+    for (number, folder) in folders.iter().enumerate() {
+        let old_name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let parent = folder.parent().unwrap_or(folder);
+        let item = |status: &str, new_name: Option<&str>| FolderRenamePreviewItem {
+            folder_path: folder.to_string_lossy().into_owned(),
+            parent_path: parent.to_string_lossy().into_owned(),
+            old_name: old_name.clone(),
+            new_name: new_name.unwrap_or(&old_name).to_string(),
+            destination_path: new_name
+                .map(|n| parent.join(n))
+                .unwrap_or_else(|| folder.clone())
+                .to_string_lossy()
+                .into_owned(),
+            track_count: counts[number],
+            status: status.to_string(),
+        };
+
+        if is_protected_folder(folder, home) {
+            items.push(item("protected", None));
+            continue;
+        }
+        if !folder.is_dir() {
+            items.push(item("missing", None));
+            continue;
+        }
+        let Some(values) = folder_token_values(&direct[number], &request.template) else {
+            items.push(item("mixedAlbums", None));
+            continue;
+        };
+        let name = folder_name(&request.template, &values);
+        if name.is_empty() {
+            items.push(item("emptyName", None));
+            continue;
+        }
+
+        let is_free = |claimed: &HashSet<String>, component: &str| {
+            let candidate = parent.join(component);
+            !claimed.contains(&path_key(&candidate))
+                && (is_same_entry(&candidate, folder) || candidate.symlink_metadata().is_err())
+        };
+        if name == old_name {
+            claimed.insert(path_key(folder));
+            items.push(item("unchanged", None));
+        } else if is_free(&claimed, &name) {
+            claimed.insert(path_key(&parent.join(&name)));
+            items.push(item("ready", Some(&name)));
+        } else if request.collision_policy == CollisionPolicy::Skip {
+            items.push(item("collisionSkip", Some(&name)));
+        } else {
+            let mut suffix = 2usize;
+            let resolved = loop {
+                let candidate = format!("{name} ({suffix})");
+                if candidate == old_name || is_free(&claimed, &candidate) {
+                    break candidate;
+                }
+                suffix += 1;
+            };
+            claimed.insert(path_key(&parent.join(&resolved)));
+            if resolved == old_name {
+                items.push(item("unchanged", None));
+            } else {
+                items.push(item("collisionSuffix", Some(&resolved)));
+            }
+        }
+    }
+    items
+}
+
+fn rename_folder(src: &Path, dest: &Path) -> std::io::Result<()> {
+    if !file_ops::is_case_rename(src, dest) {
+        // Unix would silently replace an empty folder
+        if dest.symlink_metadata().is_ok() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        return file_ops::rename(src, dest);
+    }
+    // Only the letter case differs: go through another name in the same parent
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let temp = src.with_file_name(format!("tagcraft-rename-{}", &id[..8]));
+    file_ops::rename(src, &temp)?;
+    file_ops::rename(&temp, dest).inspect_err(|_| {
+        let _ = file_ops::rename(&temp, src);
+    })
+}
+
+/// Windows keeps the working folder of a process open, and "Open with" sets it to the album folder
+fn leave_folders(folders: &[&str]) {
+    if !cfg!(windows) {
+        return;
+    }
+    let Ok(current) = std::env::current_dir() else {
+        return;
+    };
+    let current = PathBuf::from(path_key(&current));
+    if folders.iter().any(|f| current.starts_with(path_key(Path::new(f)))) {
+        let _ = std::env::set_current_dir(std::env::temp_dir());
+    }
+}
+
+pub fn execute_folder_renames(request: &FolderRenameRequest) -> FolderRenameSummary {
+    execute_folder_renames_in(request, home_directory().as_deref())
+}
+
+fn execute_folder_renames_in(
+    request: &FolderRenameRequest,
+    home: Option<&Path>,
+) -> FolderRenameSummary {
+    let plan = preview_folder_renames_in(request, home);
+
+    // Which renames carry which path; decided while the old folders still exist
+    let paths: Vec<PathBuf> = request
+        .tracks
+        .iter()
+        .map(|t| t.path.as_str())
+        .chain(request.opened_folders.iter().map(String::as_str))
+        .map(|p| normalize_lexical(Path::new(p)))
+        .collect();
+    let mut carried_by: Vec<Vec<usize>> = vec![Vec::new(); paths.len()];
+    let mut known: HashMap<(usize, PathBuf), bool> = HashMap::new();
+    for (plan_index, item) in plan.iter().enumerate().filter(|(_, i)| i.will_rename()) {
+        let folder = Path::new(&item.folder_path);
+        let depth = folder.components().count();
+        for (index, path) in paths.iter().enumerate() {
+            let count = path.components().count();
+            // A track is inside a folder; an opened folder may be that folder itself
+            if count < depth || (index < request.tracks.len() && count == depth) {
+                continue;
+            }
+            let prefix: PathBuf = path.components().take(depth).collect();
+            let matches = *known
+                .entry((plan_index, prefix))
+                .or_insert_with_key(|(_, prefix)| is_same_entry(prefix, folder));
+            if matches {
+                carried_by[index].push(plan_index);
+            }
+        }
+    }
+
+    // Deepest folders first, so renaming a parent never breaks the path of a child
+    let mut order: Vec<usize> = (0..plan.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(Path::new(&plan[i].folder_path).components().count()));
+
+    let renaming: Vec<&str> = plan
+        .iter()
+        .filter(|i| i.will_rename())
+        .map(|i| i.folder_path.as_str())
+        .collect();
+    leave_folders(&renaming);
+
+    let mut outcomes = Vec::with_capacity(plan.len());
+    let mut succeeded: HashSet<usize> = HashSet::new();
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    for index in order {
+        let item = &plan[index];
+        let outcome = |ok: bool, renamed: bool, error: Option<String>| FolderRenameOutcome {
+            folder_path: item.folder_path.clone(),
+            destination_path: item.destination_path.clone(),
+            old_name: item.old_name.clone(),
+            status: item.status.clone(),
+            ok,
+            renamed,
+            error,
+        };
+        if !item.will_rename() {
+            skipped += 1;
+            outcomes.push(outcome(true, false, None));
+            continue;
+        }
+        match rename_folder(Path::new(&item.folder_path), Path::new(&item.destination_path)) {
+            Ok(()) => {
+                succeeded.insert(index);
+                outcomes.push(outcome(true, true, None));
+            }
+            Err(e) => {
+                failed += 1;
+                let error = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    "A folder or file with this name already exists".to_string()
+                } else {
+                    format!("Could not rename the folder: {e}")
+                };
+                outcomes.push(outcome(false, false, Some(error)));
+            }
+        }
+    }
+
+    let relocated: Vec<Option<PathBuf>> = paths
+        .iter()
+        .zip(&carried_by)
+        .map(|(path, carried)| {
+            let mut parts: Vec<_> = path.components().map(|c| c.as_os_str().to_owned()).collect();
+            let mut changed = false;
+            for &plan_index in carried.iter().filter(|i| succeeded.contains(i)) {
+                let item = &plan[plan_index];
+                let depth = Path::new(&item.folder_path).components().count();
+                parts[depth - 1] = item.new_name.clone().into();
+                changed = true;
+            }
+            changed.then(|| parts.iter().collect())
+        })
+        .collect();
+
+    let tracks = request
+        .tracks
+        .iter()
+        .zip(&relocated)
+        .filter_map(|(track, path)| {
+            let path = path.as_ref()?;
+            Some(RelocatedTrack {
+                id: track.id.clone(),
+                path: path.to_string_lossy().into_owned(),
+                parent_folder: path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+    let opened_folders = request
+        .opened_folders
+        .iter()
+        .zip(&relocated[request.tracks.len()..])
+        .map(|(old, new)| {
+            new.as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| old.clone())
+        })
+        .collect();
+
+    FolderRenameSummary {
+        outcomes,
+        renamed_count: succeeded.len(),
+        skipped_count: skipped,
+        failed_count: failed,
+        tracks,
+        opened_folders,
+    }
+}
+
 // MARK: - 4. Export Tracklist
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2068,5 +2628,250 @@ mod tests {
         assert_eq!(safe_file_name("a\nb.flac"), "a b.flac");
         assert_eq!(single_line("a\r\nb"), "a b");
         assert!(export_file_content(&[], TracklistExportFormat::Csv).starts_with('\u{FEFF}'));
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    struct Tree(PathBuf);
+
+    impl Tree {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("tagcraft-folders-{}", uuid::Uuid::new_v4()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            name.split('/').fold(self.0.clone(), |path, part| path.join(part))
+        }
+
+        fn file(&self, name: &str) -> String {
+            let path = self.path(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, name).unwrap();
+            path.to_string_lossy().into_owned()
+        }
+
+        /// `tags`: artist, album, album artist, year
+        fn track(&self, name: &str, tags: [&str; 4]) -> FolderRenameTrackInput {
+            FolderRenameTrackInput {
+                id: name.to_string(),
+                path: self.file(name),
+                current: AudioMetadata {
+                    artist: tags[0].into(),
+                    album: tags[1].into(),
+                    album_artist: tags[2].into(),
+                    year: tags[3].into(),
+                    ..Default::default()
+                },
+            }
+        }
+
+        fn names(&self, folder: &str) -> Vec<String> {
+            let path = if folder.is_empty() { self.0.clone() } else { self.path(folder) };
+            let mut names: Vec<String> = fs::read_dir(path)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn request(tracks: &[FolderRenameTrackInput], template: &str) -> FolderRenameRequest {
+        FolderRenameRequest {
+            tracks: tracks.to_vec(),
+            selected_ids: None,
+            template: template.into(),
+            collision_policy: CollisionPolicy::Suffix,
+            opened_folders: Vec::new(),
+        }
+    }
+
+    fn preview(tracks: &[FolderRenameTrackInput], template: &str) -> Vec<FolderRenamePreviewItem> {
+        preview_folder_renames(&request(tracks, template))
+    }
+
+    fn first_name(tracks: &[FolderRenameTrackInput], template: &str) -> String {
+        preview(tracks, template)[0].new_name.clone()
+    }
+
+    #[test]
+    fn one_rename_per_folder_keeps_sidecars_and_relocates_every_track() {
+        let tree = Tree::new();
+        let tracks: Vec<_> = (1..=3)
+            .map(|n| tree.track(&format!("old/0{n}.flac"), ["Band", "Record", "", "1999-05-01"]))
+            .collect();
+        for name in ["old/cover.jpg", "old/01.lrc", "old/rip.log", "old/Scans/back.png"] {
+            tree.file(name);
+        }
+        let mut wanted = request(&tracks, "%albumartist% - %album% (%year%)");
+        // Only one track is selected: its whole folder moves, and all loaded tracks with it
+        wanted.selected_ids = Some(vec![tracks[1].id.clone()]);
+        wanted.opened_folders = vec![tree.path("old").to_string_lossy().into_owned()];
+
+        let items = preview_folder_renames(&wanted);
+        assert_eq!(items.len(), 1);
+        assert_eq!((items[0].new_name.as_str(), items[0].track_count), ("Band - Record (1999)", 3));
+        assert_eq!(items[0].status, "ready");
+        assert_eq!(tree.names(""), ["old"], "a preview renames nothing");
+
+        let summary = execute_folder_renames(&wanted);
+        assert_eq!((summary.renamed_count, summary.failed_count), (1, 0));
+        assert_eq!(tree.names(""), ["Band - Record (1999)"]);
+        assert_eq!(
+            tree.names("Band - Record (1999)"),
+            ["01.flac", "01.lrc", "02.flac", "03.flac", "Scans", "cover.jpg", "rip.log"]
+        );
+        assert_eq!(summary.tracks.len(), 3);
+        assert!(summary
+            .tracks
+            .iter()
+            .all(|t| Path::new(&t.path).is_file() && t.parent_folder == "Band - Record (1999)"));
+        assert!(Path::new(&summary.opened_folders[0]).ends_with("Band - Record (1999)"));
+    }
+
+    #[test]
+    fn folder_tags_and_empty_values() {
+        let tree = Tree::new();
+        let compilation = [
+            tree.track("a/1.flac", ["One", "Hits", "", ""]),
+            tree.track("a/2.flac", ["Two", "Hits", "", ""]),
+        ];
+        assert_eq!(first_name(&compilation, "%albumartist% - %album%"), "Various Artists - Hits");
+
+        let shared = [
+            tree.track("b/1.flac", ["One", "Hits", "DJ", ""]),
+            tree.track("b/2.flac", ["Two", "Hits", "DJ", ""]),
+        ];
+        assert_eq!(first_name(&shared, "%albumartist% - %album%"), "DJ - Hits");
+
+        let bare = [tree.track("c/1.flac", ["", "", "", ""])];
+        for template in ["%albumartist% - %album% (%year%)", "[%year%] %artist% - %year% - %album%"] {
+            assert_eq!(first_name(&bare, template), "Unknown Artist - Unknown Album");
+        }
+        assert_eq!(preview(&bare, "%year%")[0].status, "emptyName");
+
+        // Brackets that belong to a tag stay
+        let brackets = [tree.track("d/1.flac", ["Sigur", "( )", "", ""])];
+        assert_eq!(first_name(&brackets, "%album% (%year%)"), "( )");
+
+        let mixed = [
+            tree.track("e/1.flac", ["One", "First", "", ""]),
+            tree.track("e/2.flac", ["One", "Second", "", ""]),
+        ];
+        assert_eq!(preview(&mixed, "%album%")[0].status, "mixedAlbums");
+        assert_eq!(first_name(&mixed, "%artist%"), "One");
+    }
+
+    #[test]
+    fn case_only_rename() {
+        let tree = Tree::new();
+        let tracks = [tree.track("demo/1.flac", ["", "Demo", "", ""])];
+        tree.file("demo/cover.jpg");
+        assert_eq!(preview(&tracks, "%album%")[0].status, "ready");
+
+        let summary = execute_folder_renames(&request(&tracks, "%album%"));
+        assert_eq!((summary.renamed_count, summary.failed_count), (1, 0));
+        assert_eq!(tree.names(""), ["Demo"]);
+        assert_eq!(tree.names("Demo"), ["1.flac", "cover.jpg"]);
+        assert_eq!(summary.tracks[0].parent_folder, "Demo");
+    }
+
+    #[test]
+    fn collisions_are_skipped_or_numbered() {
+        let tree = Tree::new();
+        tree.file("Album/keep.txt");
+        let tracks = [
+            tree.track("x/1.flac", ["", "Album", "", ""]),
+            tree.track("y/1.flac", ["", "Album", "", ""]),
+        ];
+
+        let mut skip = request(&tracks, "%album%");
+        skip.collision_policy = CollisionPolicy::Skip;
+        assert!(preview_folder_renames(&skip).iter().all(|i| i.status == "collisionSkip"));
+        assert_eq!(execute_folder_renames(&skip).skipped_count, 2);
+        assert_eq!(tree.names(""), ["Album", "x", "y"]);
+
+        let items = preview(&tracks, "%album%");
+        let found: Vec<_> = items.iter().map(|i| (i.new_name.as_str(), i.status.as_str())).collect();
+        assert_eq!(found, [("Album (2)", "collisionSuffix"), ("Album (3)", "collisionSuffix")]);
+        assert_eq!(execute_folder_renames(&request(&tracks, "%album%")).renamed_count, 2);
+        assert_eq!(tree.names(""), ["Album", "Album (2)", "Album (3)"]);
+        assert_eq!(tree.names("Album"), ["keep.txt"], "folders are never merged");
+
+        // A second run keeps the number
+        let mut again = tracks[0].clone();
+        again.path = tree.path("Album (2)/1.flac").to_string_lossy().into_owned();
+        assert_eq!(preview(&[again], "%album%")[0].status, "unchanged");
+    }
+
+    #[test]
+    fn nested_folders_are_renamed_deepest_first() {
+        let tree = Tree::new();
+        let mut tracks = [
+            tree.track("Album/intro.flac", ["", "Record", "", ""]),
+            tree.track("Album/CD1/1.flac", ["", "Record", "", ""]),
+        ];
+        tracks[1].current.disc_number = "1".into();
+        tree.file("Album/CD1/disc.cue");
+        let mut wanted = request(&tracks, "%album% %disc%");
+        wanted.opened_folders = vec![tree.path("Album/CD1").to_string_lossy().into_owned()];
+
+        let summary = execute_folder_renames(&wanted);
+        assert_eq!((summary.renamed_count, summary.failed_count), (2, 0));
+        let order: Vec<_> = summary.outcomes.iter().map(|o| o.old_name.as_str()).collect();
+        assert_eq!(order, ["CD1", "Album"]);
+        assert_eq!(tree.names(""), ["Record"]);
+        assert_eq!(tree.names("Record"), ["Record 1", "intro.flac"]);
+        assert_eq!(tree.names("Record/Record 1"), ["1.flac", "disc.cue"]);
+        assert!(summary.tracks.iter().all(|t| Path::new(&t.path).is_file()));
+        assert!(Path::new(&summary.opened_folders[0]).is_dir());
+    }
+
+    #[test]
+    fn names_are_sanitized_and_important_folders_protected() {
+        let tree = Tree::new();
+        let tracks = [tree.track("in/1.flac", ["AC/DC", r#"..\Up: "Live"?..."#, "", ""])];
+        let item = preview(&tracks, "%artist%/%album%\\x").remove(0);
+        assert_eq!(item.new_name, "AC DC Up Live . x");
+        assert_eq!(Path::new(&item.destination_path).parent(), Some(Path::new(&item.parent_path)));
+        assert_eq!(first_name(&tracks, "CON"), "CON_");
+        assert_eq!(preview(&tracks, "..")[0].status, "emptyName");
+        assert!(first_name(&tracks, &"я".repeat(300)).len() <= MAX_FOLDER_NAME_BYTES);
+
+        let (home, protected, allowed): (&str, Vec<&str>, Vec<&str>) = if cfg!(windows) {
+            (
+                r"C:\Users\someone",
+                vec![r"C:\", r"C:\Users", r"C:\Windows", r"C:\Users\Someone", r"C:\Users\someone\Music", r"\\server\share\"],
+                vec![r"D:\Album", r"C:\Users\someone\Music\Album"],
+            )
+        } else {
+            (
+                "/Users/someone",
+                vec!["/", "/Users", "/Volumes", "/Volumes/Disk", "/Users/someone", "/Users/Someone/Music"],
+                vec!["/Volumes/Disk/Album", "/Users/someone/Music/Album"],
+            )
+        };
+        for path in protected {
+            assert!(is_protected_folder(Path::new(path), Some(Path::new(home))), "{path}");
+        }
+        for path in allowed {
+            assert!(!is_protected_folder(Path::new(path), Some(Path::new(home))), "{path}");
+        }
+
+        let summary = execute_folder_renames_in(&request(&tracks, "%album%"), Some(&tree.path("in")));
+        assert_eq!(summary.renamed_count, 0);
+        assert_eq!(summary.outcomes[0].status, "protected");
+        assert_eq!(tree.names(""), ["in"]);
     }
 }

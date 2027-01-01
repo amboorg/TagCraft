@@ -208,9 +208,14 @@ struct TagCraftApp: App {
                 .disabled(store.tracks.isEmpty)
 
                 Button(String(localized: "Organize / Move to Folders…", comment: "Menu item to organize audio files into folders by template")) {
-                    store.showOrganizeFilesSheet = true
+                    store.presentOrganizeSheet(.files)
                 }
                 .keyboardShortcut("m", modifiers: [.command, .shift])
+                .disabled(store.tracks.isEmpty || store.isFileOperationInProgress)
+
+                Button(String(localized: "Rename Folder from Tags…", comment: "Menu item to rename album folders in place using tags")) {
+                    store.presentOrganizeSheet(.folders)
+                }
                 .disabled(store.tracks.isEmpty || store.isFileOperationInProgress)
 
                 Button(String(localized: "Rename Files from Tags…", comment: "Menu item to rename audio files using tags")) {

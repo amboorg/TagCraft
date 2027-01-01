@@ -1319,7 +1319,7 @@ public enum FileOrganizerEngine {
 
     private static let systemJunkFiles: Set<String> = [".ds_store", "thumbs.db", "desktop.ini"]
 
-    private static func renameExclusive(from src: URL, to dest: URL, fileManager: FileManager) -> Int32 {
+    static func renameExclusive(from src: URL, to dest: URL, fileManager: FileManager) -> Int32 {
         let rc = src.path.withCString { srcPtr in
             dest.path.withCString { destPtr in
                 renamex_np(srcPtr, destPtr, UInt32(RENAME_EXCL))
@@ -1502,6 +1502,453 @@ public enum FileOrganizerEngine {
         }
 
         return removedCount
+    }
+}
+
+// MARK: - 3b. Rename Folders In-Place
+
+public enum FolderRenameStatus: Equatable, Sendable {
+    case ready
+    case unchanged
+    case collisionSuffix
+    case collisionSkip
+    /// A drive, the home folder or another folder that must keep its name
+    case protected
+    /// The template uses %album%, but no album holds the majority of the tracks
+    case mixedAlbums
+    case emptyName
+    case missing
+
+    public var willRename: Bool { self == .ready || self == .collisionSuffix }
+}
+
+public struct FolderRenameItem: Identifiable, Equatable, Sendable {
+    public var id: String { sourceURL.path }
+    public let sourceURL: URL
+    public let destinationURL: URL
+    /// Loaded tracks inside the folder, subfolders included
+    public let trackCount: Int
+    public let status: FolderRenameStatus
+
+    public var oldName: String { sourceURL.lastPathComponent }
+    public var newName: String { destinationURL.lastPathComponent }
+    public var parentPath: String { sourceURL.deletingLastPathComponent().path }
+}
+
+public struct FolderRenameOutcome: Identifiable, Equatable, Sendable {
+    public var id: String { item.id }
+    public let item: FolderRenameItem
+    public let ok: Bool
+    public let renamed: Bool
+    public let error: String?
+}
+
+public struct FolderRenameSummary: Equatable, Sendable {
+    public let outcomes: [FolderRenameOutcome]
+    public let renamedCount: Int
+    public let skippedCount: Int
+    public let failedCount: Int
+    /// New location of every loaded track that moved with its folder
+    public let trackURLs: [UUID: URL]
+    public let openedFolders: [URL]
+}
+
+public enum FolderRenameEngine {
+    public static let presets: [FilenamePatternPreset] = [
+        FilenamePatternPreset(pattern: "%albumartist% - %album% (%year%)", description: "Album Artist - Album (Year)"),
+        FilenamePatternPreset(pattern: "%year% - %album%", description: "Year - Album"),
+        FilenamePatternPreset(pattern: "%albumartist% - %album%", description: "Album Artist - Album"),
+        FilenamePatternPreset(pattern: "[%year%] %albumartist% - %album%", description: "[Year] Album Artist - Album")
+    ]
+
+    /// Longest folder name in UTF-8 bytes, leaving room for a " (2)" suffix within the 255 of the file system
+    private static let maxNameBytes = 240
+    private static let emptyToken = "\u{1}"
+    private static let tokenRegex = try! NSRegularExpression(
+        pattern: #"%(albumartist|artist|album|year|genre|disc)%"#, options: [.caseInsensitive])
+
+    // MARK: Tags of a folder
+
+    /// The distinct non-empty values, most frequent first; letter case does not make a difference
+    private static func ranked(_ values: [String]) -> [(value: String, count: Int)] {
+        var order: [String] = []
+        var found: [String: (value: String, count: Int)] = [:]
+        for value in values.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !value.isEmpty {
+            let key = value.lowercased()
+            if found[key] == nil { order.append(key) }
+            found[key, default: (value, 0)].count += 1
+        }
+        // The first value wins a tie
+        return order.enumerated()
+            .sorted { (found[$0.element]!.count, $1.offset) > (found[$1.element]!.count, $0.offset) }
+            .map { found[$0.element]! }
+    }
+
+    private static func majority(_ values: [(value: String, count: Int)]) -> String? {
+        let total = values.reduce(0) { $0 + $1.count }
+        guard let first = values.first, values.count == 1 || first.count * 2 > total else { return nil }
+        return first.value
+    }
+
+    /// `nil` when the template needs an album and the folder holds several without a main one
+    private static func tokenValues(for tracks: [AudioTrack], template: String) -> [String: String]? {
+        let artists = ranked(tracks.map(\.draft.artist))
+        let albumArtists = ranked(tracks.map(\.draft.albumArtist))
+        let albums = ranked(tracks.map(\.draft.album))
+        if albums.count > 1 && majority(albums) == nil && template.lowercased().contains("%album%") {
+            return nil
+        }
+
+        let artist: String
+        switch artists.count {
+        case 0: artist = "Unknown Artist"
+        case 1: artist = artists[0].value
+        default: artist = "Various Artists"
+        }
+
+        let albumArtist: String
+        if albumArtists.count == 1 && (artists.isEmpty || albumArtists[0].count * 2 > tracks.count) {
+            albumArtist = albumArtists[0].value
+        } else if artists.isEmpty && albumArtists.count > 1 {
+            albumArtist = "Various Artists"
+        } else {
+            albumArtist = artist
+        }
+
+        let discs = ranked(tracks.map { track in
+            let raw = track.draft.discNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let number = Int(raw), number > 0 { return "\(number)" }
+            return raw
+        })
+
+        return [
+            "%albumartist%": albumArtist,
+            "%artist%": artist,
+            "%album%": majority(albums) ?? albums.first?.value ?? "Unknown Album",
+            "%year%": majority(ranked(tracks.map { ID3Codec.extractYear($0.draft.year) })) ?? "",
+            "%genre%": majority(ranked(tracks.map(\.draft.genre))) ?? "",
+            "%disc%": discs.count == 1 ? discs[0].value : ""
+        ]
+    }
+
+    // MARK: Folder name
+
+    /// One safe path component: separators in the template or in tags never create another folder
+    private static func folderName(template: String, values: [String: String]) -> String {
+        let ns = template as NSString
+        var expanded = ""
+        var cursor = 0
+        for match in tokenRegex.matches(in: template, range: NSRange(location: 0, length: ns.length)) {
+            expanded += ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))
+            let raw = values[ns.substring(with: match.range).lowercased()] ?? ""
+            let value = String(String.UnicodeScalarView(raw.unicodeScalars.map { $0.value < 0x20 ? " " : $0 }))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            expanded += value.isEmpty ? emptyToken : value
+            cursor = match.range.location + match.range.length
+        }
+        expanded += ns.substring(from: cursor)
+
+        // Brackets that only held empty tags go with them; brackets inside a tag stay
+        expanded = expanded
+            .replacingOccurrences(
+                of: #"[\(\[\{]\s*(?:\x{1}[\s\-–—_,.]*)+[\)\]\}]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: emptyToken, with: "")
+
+        var name = FileOrganizerEngine.sanitizePathComponent(expanded)
+        if name.utf8.count > maxNameBytes {
+            while name.utf8.count > maxNameBytes { name.removeLast() }
+            name = FileOrganizerEngine.sanitizePathComponent(name)
+        }
+        return name
+    }
+
+    // MARK: Safety
+
+    private static func key(_ path: String) -> String { path.lowercased() }
+
+    private static func isSameEntry(_ a: String, _ b: String) -> Bool {
+        a == b || (key(a) == key(b) && FileOrganizerEngine.isSameFile(
+            URL(fileURLWithPath: a), URL(fileURLWithPath: b)))
+    }
+
+    /// Whether `path` lies somewhere below `folder`
+    public static func isPath(_ path: URL, inside folder: URL) -> Bool {
+        let parts = path.standardizedFileURL.pathComponents
+        let folderParts = folder.standardizedFileURL.pathComponents
+        guard parts.count > folderParts.count else { return false }
+        return isSameEntry(
+            NSString.path(withComponents: Array(parts.prefix(folderParts.count))),
+            NSString.path(withComponents: folderParts))
+    }
+
+    public static func isProtectedFolder(
+        _ folder: URL,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> Bool {
+        let folder = folder.standardizedFileURL
+        let parts = folder.pathComponents
+        // "/", "/Users", "/Volumes" and every "/Volumes/<disk>"
+        if parts.count <= 2 || (parts.count == 3 && parts[1] == "Volumes") { return true }
+
+        var own = stat()
+        var parent = stat()
+        if lstat(folder.path, &own) == 0,
+           lstat(folder.deletingLastPathComponent().path, &parent) == 0,
+           own.st_dev != parent.st_dev {
+            return true
+        }
+
+        let home = homeDirectory.standardizedFileURL
+        var protected = [
+            "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "OneDrive", "Pictures",
+            "Public", "Videos"
+        ]
+            .map { home.appendingPathComponent($0) }
+        var ancestor = home
+        while ancestor.pathComponents.count > 1 {
+            protected.append(ancestor)
+            ancestor = ancestor.deletingLastPathComponent()
+        }
+        return protected.contains {
+            key($0.path) == key(folder.path) || FileOrganizerEngine.isSameFile($0, folder)
+        }
+    }
+
+    // MARK: Preview
+
+    /// One item per folder that holds a track of `selectedIDs` (`nil`: of the whole list).
+    /// The name comes from all loaded tracks lying directly in that folder.
+    public static func preview(
+        tracks: [AudioTrack],
+        selectedIDs: Set<UUID>? = nil,
+        template: String,
+        collisionPolicy: CollisionPolicy,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        fileManager: FileManager = .default
+    ) -> [FolderRenameItem] {
+        // Standardizing reads the disk, so do it once per parent folder
+        var parentCache: [String: URL] = [:]
+        let parents: [URL] = tracks.map { track in
+            let raw = track.url.deletingLastPathComponent()
+            if let cached = parentCache[raw.path] { return cached }
+            let standard = raw.standardizedFileURL
+            parentCache[raw.path] = standard
+            return standard
+        }
+
+        var folders: [URL] = []
+        var folderIndex: [String: [Int]] = [:]
+        func indexOfFolder(_ path: String) -> Int? {
+            folderIndex[key(path)]?.first { isSameEntry(folders[$0].path, path) }
+        }
+        for (track, parent) in zip(tracks, parents) where selectedIDs?.contains(track.id) ?? true {
+            if indexOfFolder(parent.path) == nil {
+                folderIndex[key(parent.path), default: []].append(folders.count)
+                folders.append(parent)
+            }
+        }
+
+        // Every loaded track counts for its own folder and for the listed folders above it
+        var direct = [[AudioTrack]](repeating: [], count: folders.count)
+        var counts = [Int](repeating: 0, count: folders.count)
+        var ancestorCache: [String: [(index: Int, isParent: Bool)]] = [:]
+        for (track, parent) in zip(tracks, parents) {
+            let hits: [(index: Int, isParent: Bool)]
+            if let cached = ancestorCache[parent.path] {
+                hits = cached
+            } else {
+                var found: [(index: Int, isParent: Bool)] = []
+                var path = parent.path
+                while true {
+                    if let index = indexOfFolder(path) { found.append((index, path == parent.path)) }
+                    let up = (path as NSString).deletingLastPathComponent
+                    if up == path || up.isEmpty { break }
+                    path = up
+                }
+                ancestorCache[parent.path] = found
+                hits = found
+            }
+            for hit in hits {
+                counts[hit.index] += 1
+                if hit.isParent { direct[hit.index].append(track) }
+            }
+        }
+
+        var claimed = Set<String>()
+        var items: [FolderRenameItem] = []
+        items.reserveCapacity(folders.count)
+
+        for (folderNumber, folder) in folders.enumerated() {
+            let count = counts[folderNumber]
+            func item(_ status: FolderRenameStatus, _ destination: URL? = nil) {
+                items.append(FolderRenameItem(
+                    sourceURL: folder, destinationURL: destination ?? folder, trackCount: count, status: status))
+            }
+
+            var isDirectory: ObjCBool = false
+            if isProtectedFolder(folder, homeDirectory: homeDirectory) {
+                item(.protected)
+                continue
+            }
+            guard fileManager.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                item(.missing)
+                continue
+            }
+            guard let values = tokenValues(for: direct[folderNumber], template: template) else {
+                item(.mixedAlbums)
+                continue
+            }
+            let name = folderName(template: template, values: values)
+            if name.isEmpty {
+                item(.emptyName)
+                continue
+            }
+
+            let oldName = folder.lastPathComponent
+            let parent = folder.deletingLastPathComponent()
+            func url(_ component: String) -> URL {
+                parent.appendingPathComponent(component, isDirectory: false)
+            }
+            func isFree(_ component: String) -> Bool {
+                let candidate = url(component)
+                if claimed.contains(key(candidate.path)) { return false }
+                if isSameEntry(candidate.path, folder.path) { return true }
+                // Also finds dangling links, which `fileExists` does not see
+                return (try? fileManager.attributesOfItem(atPath: candidate.path)) == nil
+            }
+
+            // Swift compares composed and decomposed letters as equal: such a folder keeps its name
+            if name == oldName {
+                claimed.insert(key(folder.path))
+                item(.unchanged)
+            } else if isFree(name) {
+                claimed.insert(key(url(name).path))
+                item(.ready, url(name))
+            } else if collisionPolicy == .skip {
+                item(.collisionSkip, url(name))
+            } else {
+                var suffix = 2
+                while "\(name) (\(suffix))" != oldName && !isFree("\(name) (\(suffix))") { suffix += 1 }
+                let resolved = "\(name) (\(suffix))"
+                claimed.insert(key(url(resolved).path))
+                if resolved == oldName {
+                    item(.unchanged)
+                } else {
+                    item(.collisionSuffix, url(resolved))
+                }
+            }
+        }
+        return items
+    }
+
+    // MARK: Execute
+
+    private static func posixError(_ code: Int32) -> POSIXError {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+
+    private static func renameFolder(from src: URL, to dest: URL, fileManager: FileManager) throws {
+        guard FileOrganizerEngine.isCaseRename(from: src, to: dest) else {
+            let err = FileOrganizerEngine.renameExclusive(from: src, to: dest, fileManager: fileManager)
+            if err != 0 { throw posixError(err) }
+            return
+        }
+        // Only the letter case differs: go through another name in the same parent
+        let temp = src.deletingLastPathComponent()
+            .appendingPathComponent("tagcraft-rename-\(UUID().uuidString.prefix(8))", isDirectory: false)
+        let first = FileOrganizerEngine.renameExclusive(from: src, to: temp, fileManager: fileManager)
+        if first != 0 { throw posixError(first) }
+        let second = FileOrganizerEngine.renameExclusive(from: temp, to: dest, fileManager: fileManager)
+        if second != 0 {
+            _ = FileOrganizerEngine.renameExclusive(from: temp, to: src, fileManager: fileManager)
+            throw posixError(second)
+        }
+    }
+
+    public static func execute(
+        tracks: [AudioTrack],
+        selectedIDs: Set<UUID>? = nil,
+        template: String,
+        collisionPolicy: CollisionPolicy,
+        openedFolders: [URL] = [],
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        fileManager: FileManager = .default
+    ) -> FolderRenameSummary {
+        let plan = preview(
+            tracks: tracks, selectedIDs: selectedIDs, template: template,
+            collisionPolicy: collisionPolicy, homeDirectory: homeDirectory, fileManager: fileManager)
+
+        // Which renames carry which path; decided while the old folders still exist
+        let paths = tracks.map(\.url) + openedFolders
+        let partsList = paths.map { $0.standardizedFileURL.pathComponents }
+        var carriedBy = [[Int]](repeating: [], count: paths.count)
+        var known: [String: Bool] = [:]
+        for (planIndex, item) in plan.enumerated() where item.status.willRename {
+            let depth = item.sourceURL.pathComponents.count
+            for (index, parts) in partsList.enumerated() where parts.count >= depth {
+                // A track is inside a folder; an opened folder may be that folder itself
+                if index < tracks.count && parts.count == depth { continue }
+                let prefix = NSString.path(withComponents: Array(parts.prefix(depth)))
+                let cacheKey = "\(planIndex)\u{0}\(prefix)"
+                let matches = known[cacheKey] ?? isSameEntry(prefix, item.sourceURL.path)
+                known[cacheKey] = matches
+                if matches { carriedBy[index].append(planIndex) }
+            }
+        }
+
+        // Deepest folders first, so renaming a parent never breaks the path of a child
+        let order = plan.indices.sorted {
+            let a = plan[$0].sourceURL.pathComponents.count
+            let b = plan[$1].sourceURL.pathComponents.count
+            return a != b ? a > b : $0 < $1
+        }
+
+        var outcomes: [FolderRenameOutcome] = []
+        var succeeded = Set<Int>()
+        var skipped = 0
+        var failed = 0
+        for index in order {
+            let item = plan[index]
+            guard item.status.willRename else {
+                skipped += 1
+                outcomes.append(FolderRenameOutcome(item: item, ok: true, renamed: false, error: nil))
+                continue
+            }
+            do {
+                try renameFolder(from: item.sourceURL, to: item.destinationURL, fileManager: fileManager)
+                succeeded.insert(index)
+                outcomes.append(FolderRenameOutcome(item: item, ok: true, renamed: true, error: nil))
+            } catch {
+                failed += 1
+                outcomes.append(FolderRenameOutcome(
+                    item: item, ok: false, renamed: false, error: error.localizedDescription))
+            }
+        }
+
+        var relocated: [URL?] = Array(repeating: nil, count: paths.count)
+        for index in paths.indices {
+            let applied = carriedBy[index].filter(succeeded.contains)
+            guard !applied.isEmpty else { continue }
+            var parts = partsList[index]
+            for planIndex in applied {
+                parts[plan[planIndex].sourceURL.pathComponents.count - 1] = plan[planIndex].newName
+            }
+            relocated[index] = URL(fileURLWithPath: NSString.path(withComponents: parts))
+        }
+
+        var trackURLs: [UUID: URL] = [:]
+        for (index, track) in tracks.enumerated() {
+            if let url = relocated[index] { trackURLs[track.id] = url }
+        }
+        let newOpened = openedFolders.enumerated().map { relocated[tracks.count + $0.offset] ?? $0.element }
+
+        return FolderRenameSummary(
+            outcomes: outcomes,
+            renamedCount: succeeded.count,
+            skippedCount: skipped,
+            failedCount: failed,
+            trackURLs: trackURLs,
+            openedFolders: newOpened)
     }
 }
 

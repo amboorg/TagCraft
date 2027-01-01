@@ -252,6 +252,59 @@ export interface OrganizeExecutionSummary {
   removedEmptyFolders: number;
 }
 
+export interface FolderRenameRequest {
+  tracks: { id: string; path: string; current: AudioMetadata }[];
+  selectedIds: string[] | null;
+  template: string;
+  collisionPolicy: CollisionPolicy;
+  openedFolders: string[];
+}
+
+export type FolderRenameStatus =
+  | "ready"
+  | "unchanged"
+  | "collisionSuffix"
+  | "collisionSkip"
+  | "protected"
+  | "mixedAlbums"
+  | "emptyName"
+  | "missing";
+
+export interface FolderRenamePreviewItem {
+  folderPath: string;
+  parentPath: string;
+  oldName: string;
+  newName: string;
+  destinationPath: string;
+  trackCount: number;
+  status: FolderRenameStatus;
+}
+
+export interface FolderRenameOutcome {
+  folderPath: string;
+  destinationPath: string;
+  oldName: string;
+  status: FolderRenameStatus;
+  ok: boolean;
+  renamed: boolean;
+  error: string | null;
+}
+
+export interface RelocatedTrack {
+  id: string;
+  path: string;
+  parentFolder: string;
+}
+
+export interface FolderRenameSummary {
+  outcomes: FolderRenameOutcome[];
+  renamedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  tracks: RelocatedTrack[];
+  openedFolders: string[];
+}
+
 export type TracklistExportFormat = "csv" | "m3u8" | "txt";
 
 export type TrackStatus =
